@@ -10,6 +10,8 @@ import { fakeChatBin, withoutDotenv } from "../agents/testing-chat.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { chatArgs } from "../runtimes/claude-code.ts";
+import { createSessionStore } from "../harness/session.ts";
+import { harnessHome } from "../runtimes/harness-transcript.ts";
 import { claudeLiveArgs } from "../runtimes/claude-live.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
@@ -466,7 +468,7 @@ describe("the routes", () => {
     home = join(root, "home");
     project = await repo("routes");
     const ws = workspacePaths(home);
-    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }] });
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: withoutDotenv(fakeChatBin("echo")), chatArgs: [] }, { name: "space", kind: "space-harness", gateway: "space" }] });
     // A run named in `running` reads as running, as the registry's would while a turn goes on.
     const runsPort = { get: (id: string) => (running.has(id) ? { status: "running" as const } : runs.get(id)) } as unknown as RunRegistry;
     rewind = new RewindService({ store, rewinds: new RewindStore(db), runs: runsPort, runtimeKind: (n) => runtimes.get(n)?.kind, claudeHome: home });
@@ -574,6 +576,19 @@ describe("the routes", () => {
     // Restore points list the turns and the two undo points (before the rewind, before the undo).
     const pts = (await call<{ points: { id: string; trigger: string | null }[] }>("GET", `/api/develop/sessions/${s.id}/rewind`)).body.points.map((p) => p.id).sort();
     expect(pts).toEqual(["turn:1", "turn:2", "turn:3", "undo:1", "undo:2"]);
+  });
+
+  test("a conversation of the Space harness: its own record is the transcript, and goes back to a message", async () => {
+    const id = (await seeded()).id;
+    const kept = createSessionStore(harnessHome()).create({ cwd: project });
+    const say = (role: "user" | "assistant", text: string) => kept.append({ type: "message", message: { role, content: [{ type: "text", text }] } }).uuid;
+    const written = [say("user", "one"), say("assistant", "did one"), say("user", "two"), say("assistant", "did two")];
+    store.updateSession(id, { sid: kept.head.id, runtime: "space" });
+    const shown = async () => (await call<{ events: { uuid?: string }[] }>("GET", `/api/develop/sessions/${id}/transcript`)).body.events.map((e) => e.uuid);
+    expect(await shown()).toEqual(written);
+    expect((await call("POST", `/api/develop/sessions/${id}/rewind`, { turn: written[2], what: "conversation" })).status).toBe(200);
+    expect(rewind.forkAt(id)).toBe(written[1]!);
+    expect(await shown()).toEqual(written.slice(0, 2));
   });
 
   test("a turn that starts after the preview refuses the rewind; a rewind that starts during a turn's snapshot refuses the turn", async () => {

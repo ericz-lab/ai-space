@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { isArchivedRollout } from "../runtimes/codex-rollouts.ts";
 import { personWords } from "../runtimes/tool-text.ts";
-import { abandonedLines, claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
+import { abandonedLines, readCodexTurns } from "../runtimes/transcripts.ts";
+import { readRawLines } from "./transcript.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
 import { topOf } from "./snapshots.ts";
@@ -273,23 +273,8 @@ export class RewindService {
   private async rawLines(s: DevelopSession): Promise<Line[] | null> {
     const sid = this.source(s);
     if (!sid) return null;
-    let path: string;
-    try {
-      path = claudeTranscriptPath(s.cwd, sid, this.opts.claudeHome ?? homedir());
-    } catch {
-      return null;
-    }
-    const f = Bun.file(path);
-    if (!(await f.exists())) return null;
-    const events: unknown[] = [];
-    for (const raw of (await f.text()).split("\n")) {
-      if (!raw.trim()) continue;
-      try {
-        events.push(JSON.parse(raw));
-      } catch {
-        // a torn last line while the CLI writes
-      }
-    }
+    const events = await readRawLines(s.cwd, sid, this.opts.claudeHome);
+    if (!events) return null;
     // As the page reads them (transcript.ts `pageLines`): a branch left in the CLI is nothing to resume at.
     const abandoned = abandonedLines(events);
     const out: Line[] = [];
@@ -396,7 +381,7 @@ export class RewindService {
       const resumeAt = i > 0 ? turns[i - 1]!.id : null;
       return { ability: { ok: true, how: resumeAt ? "fork" : "new" }, resumeAt, text: turns[i]!.text.trim().slice(0, 200), lines: null };
     }
-    if (rewind !== "claude-lines") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code and Codex can`);
+    if (rewind !== "claude-lines") return no("runtime", `${s.runtime ?? "this runtime"} cannot resume a conversation at an earlier message; only Claude Code, Codex and the Space harness can`);
     if (!uuid) return no("no-turn", "pick a message of yours to go back to");
     const lines = await this.rawLines(s);
     if (!lines) return no("no-transcript", "the conversation's record cannot be read");
