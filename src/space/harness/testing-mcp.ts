@@ -5,6 +5,8 @@
 type Message = { id?: number | string; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; cursor?: string } };
 type Say = (message: object) => void;
 
+/** One pixel. */
+export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const text = (text: string, more: object = {}) => ({ content: [{ type: "text", text }], ...more });
 export const tool = (name: string, properties: object = {}, more: object = {}) => ({ name, description: `Does ${name}`, inputSchema: { type: "object", properties }, ...more });
 
@@ -44,7 +46,7 @@ export function fakeMcp(o: FakeOptions = {}) {
       case "big":
         return reply(text(`start${"x".repeat(100_000)}end`));
       case "picture":
-        return reply({ content: [{ type: "image", mimeType: "image/png", data: "aGk=" }, { type: "audio", mimeType: "audio/wav", data: "aGk=" }, { type: "resource", resource: { uri: "a://b", text: "inside" } }] });
+        return reply({ content: [{ type: "image", mimeType: "image/png", data: PNG }, { type: "audio", mimeType: "audio/wav", data: "aGk=" }, { type: "resource", resource: { uri: "a://b", text: "inside" } }] });
       case "env":
         return reply(text(JSON.stringify({ cwd: process.cwd(), key: process.env.ANTHROPIC_AUTH_TOKEN ?? null, own: process.env.OWN ?? null, cancelled })));
     }

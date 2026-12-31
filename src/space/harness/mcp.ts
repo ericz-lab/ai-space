@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { array, boolean, type Decoder, decode, DecodeError, type Fields, fields, fieldsOrNull, isFields, number, object, optional, record, string } from "../decode.ts";
+import { sniffImage } from "../model/images.ts";
 import { cutText } from "../text.ts";
 import { cutMiddle, keepText, RESULT_CHARS } from "./output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
@@ -373,7 +374,17 @@ function json(text: string): unknown {
   }
 }
 
-const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** The API refuses a larger one, as tools/read.ts knows. */
+const MAX_IMAGE_BYTES = 3_750_000;
+
+/** A picture by its bytes: servers name a wrong type, or send a whole data URL, and the vendor then refuses the request. Undefined for what is none. */
+function pictureOf(data: string): ImageBlock | TextBlock | undefined {
+  const bytes = Buffer.from(data.replace(/^data:[^,]{0,100},/, ""), "base64");
+  const type = sniffImage(bytes);
+  if (!type) return undefined;
+  if (bytes.length > MAX_IMAGE_BYTES) return { type: "text", text: `[image: ${(bytes.length / 1e6).toFixed(1)} MB, and at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown; ask for a smaller one]` };
+  return { type: "image", source: { type: "base64", media_type: type, data: bytes.toString("base64") } };
+}
 
 async function outcomeOf(result: Fields, ctx: ToolContext): Promise<ToolOutcome> {
   const blocks = (Array.isArray(result.content) ? result.content : []).flatMap((raw): (TextBlock | ImageBlock)[] => {
@@ -381,7 +392,8 @@ async function outcomeOf(result: Fields, ctx: ToolContext): Promise<ToolOutcome>
     if (!b) return [];
     const type = String(b.mimeType ?? "");
     if (b.type === "text" && typeof b.text === "string") return [{ type: "text", text: b.text }];
-    if (b.type === "image" && typeof b.data === "string" && IMAGES.includes(type)) return [{ type: "image", source: { type: "base64", media_type: type, data: b.data } }];
+    const picture = b.type === "image" && typeof b.data === "string" ? pictureOf(b.data) : undefined;
+    if (picture) return [picture];
     if (b.type === "resource_link") return [{ type: "text", text: `[${String(b.name ?? "resource")}: ${String(b.uri ?? "")}]` }];
     const inner = b.type === "resource" ? fieldsOrNull(b.resource) : null;
     if (typeof inner?.text === "string") return [{ type: "text", text: inner.text }];

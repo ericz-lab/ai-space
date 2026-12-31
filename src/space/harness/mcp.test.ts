@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcp, loadMcpConfigs, type McpConfig, type McpOptions, type McpServers, toolName } from "./mcp.ts";
 import { loadSettings } from "./settings.ts";
-import { type FakeOptions, fakeMcp, tool } from "./testing-mcp.ts";
+import { type FakeOptions, fakeMcp, PNG, tool } from "./testing-mcp.ts";
 import type { ToolContext } from "./types.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-mcp-")));
@@ -73,7 +73,7 @@ describe("over stdio", () => {
     expect(await call(s, "mcp__my_server__fail")).toEqual({ content: "it went wrong", isError: true });
     expect(s.tools.find((t) => t.name.endsWith("need"))!.parse({})).toEqual({ ok: false, error: "a is missing" });
     expect(JSON.parse(String((await call(s, "mcp__my_server__env")).content))).toEqual({ cwd: base, key: null, own: "yes", cancelled: [] });
-    expect((await call(s, "mcp__my_server__picture")).content).toEqual([{ type: "text", text: "[audio: audio/wav that cannot be shown here]\ninside" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "aGk=" } }]);
+    expect((await call(s, "mcp__my_server__picture")).content).toEqual([{ type: "text", text: "[audio: audio/wav that cannot be shown here]\ninside" }, { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } }]);
   });
 
   test("keeps a long answer in a file", async () => {
@@ -232,6 +232,19 @@ test("a value sent as text becomes what the parameter takes, unless it takes tex
   const s = await connect({ s: web("json", { tools: [tool("q", {}, { inputSchema: { type: "object", properties, $defs: { R } } })], call: (_, input) => ({ content: [{ type: "text", text: JSON.stringify(input) }] }) }).config });
   const input = { limit: "5", ids: '["a"]', n: "5", on: "true", r: '{"a":1}', maybe: '{"a":1}', one: '{"a":1}', none: "null", text: "5", word: "5", any: "5", lost: "5", bad: "five" };
   expect(JSON.parse(String(await said(s, "mcp__s__q", input)))).toEqual({ ...input, limit: 5, ids: ["a"], n: 5, on: true, r: { a: 1 }, maybe: { a: 1 }, one: { a: 1 }, none: null });
+});
+
+test("a picture has the type of its bytes, and what is none or too large is said", async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20)]).toString("base64");
+  const large = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3_800_000)]).toString("base64");
+  const image = (data: string, mimeType?: string) => ({ type: "image", data, mimeType });
+  const content = [image(jpeg, "image/png"), image(jpeg, "image/jpg"), image(jpeg), image(`data:image/png;base64,${jpeg}`), image(`${jpeg.slice(0, 8)}\n${jpeg.slice(8)}`), image(large, "image/jpeg"), image("aGk=", "image/png"), image("<svg/>", "image/svg+xml")];
+  const s = await connect({ s: web("json", { tools: [tool("shot")], call: () => ({ content }) }).config });
+  const good = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } };
+  expect(await said(s, "mcp__s__shot")).toEqual([
+    { type: "text", text: "[image: 3.8 MB, and at most 3.75 MB can be shown; ask for a smaller one]\n[image: image/png that cannot be shown here]\n[image: image/svg+xml that cannot be shown here]" },
+    ...Array(5).fill(good),
+  ] as never);
 });
 
 test("names fit the model's API", () => {
