@@ -23,7 +23,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | P0 | AGENTS.md | AGENTS.md and CLAUDE.md of the home, the project and its folders; nearer wins | `agents-md` |
 | P0 | Skills | names and descriptions in the prompt, the whole skill when used, `/name` by the person | `skill-*` |
 | P0 | Sessions | stored, resumed, forked, rewound | `session-resume` |
-| P0 | Compaction | by itself near the limit, on `/compact`, and after an overflow; facts and the open steps survive | `compact-*` |
+| P0 | Compaction | by itself near the limit, on `/compact`, and after an overflow; facts, the open steps and the names of the skills in use survive; when no summary can be made the conversation stays as it was | `compact-*` |
 | P0 | Stop and steer | stop within a second, history stays valid; a message sent mid-turn is read before the next step | `steer`, `stop` |
 | P1 | BTW | a side question answered on a throwaway copy, also while a turn runs; the conversation never hears of it | `btw` |
 | P1 | Status | `/status`: model, context used, tokens, cost, mode, sandbox, jobs, steps | `status` |
