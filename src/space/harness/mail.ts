@@ -171,7 +171,7 @@ export const sessionLabel = (name: string | null | undefined, id: string): strin
 
 // ---------------------------------------------------------------- live registry
 
-export type SessionState = "starting" | "busy" | "idle" | "ended";
+type SessionState = "starting" | "busy" | "idle" | "ended";
 const record = d.object({
   id: d.refine(d.string, isSessionId, "must be a session id"),
   name: d.nullable(d.string),
