@@ -242,6 +242,14 @@ describe("the request", () => {
     expect(plain(later).slice(0, sent.length)).toEqual(plain(sent));
     expect(later.at(-1)!.content[0]).toMatchObject({ tool_use_id: "functions_Bash_0_3", content: "6" });
   });
+  test("a failed call that brings a picture says its failure in words: Claude takes no picture beside the flag", async () => {
+    const picture: Block = { type: "image", source: { type: "base64", media_type: "image/png", data: "AA" } };
+    const failed = async (content: (typeof picture | { type: "text"; text: string })[]) =>
+      (await body({ model: "claude-opus-5-6", messages: [user("a"), assistant({ type: "tool_use", id: "1", name: "click", input: {} }), user({ type: "tool_result", tool_use_id: "1", content, is_error: true }, "go on")] })).messages[2]!.content[0]!;
+    expect(await failed([{ type: "text", text: "Element not found" }, picture])).toEqual({ type: "tool_result", tool_use_id: "1", content: [{ type: "text", text: "Error: Element not found" }, picture] });
+    expect(await failed([picture])).toEqual({ type: "tool_result", tool_use_id: "1", content: [{ type: "text", text: "Error:" }, picture] });
+    expect(await failed([{ type: "text", text: "Element not found" }])).toMatchObject({ content: [{ text: "Element not found" }], is_error: true });
+  });
   test("uses the header of its key, and an address with /v1", async () => {
     const { model, sent } = client([ok()], { auth: "x-api-key", baseUrl: "http://m/anthropic/v1/" });
     await model.answer(request());

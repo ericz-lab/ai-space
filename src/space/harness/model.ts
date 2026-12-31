@@ -321,8 +321,10 @@ function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMes
       }
       case "tool_result": {
         const content = typeof block.content === "string" ? block.content.toWellFormed() : block.content.filter((b) => b.type !== "text" || b.text.trim()).map(image);
-        const said = block.is_error && !isClaude ? saidAsError(content) : content;
-        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? plainWord(block.tool_use_id), content: said.length ? said : "(no output)", ...(block.is_error ? { is_error: true } : {}) }];
+        // Claude refuses a result that has the flag and a picture.
+        const flagged = block.is_error && !(typeof content !== "string" && content.some((b) => b.type === "image"));
+        const said = block.is_error && !(isClaude && flagged) ? saidAsError(content) : content;
+        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? plainWord(block.tool_use_id), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
       }
     }
   };
