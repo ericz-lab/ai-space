@@ -560,7 +560,7 @@ What the model is told:
 What a tool call may do:
 
 - `permissions.ts` (the modes and the rules, in Claude Code's syntax), `hooks.ts` (the person's own commands around a call and a turn's end)
-- `command.ts` (what a shell command does, read without running it), `real-path.ts` (where a path really leads)
+- `command.ts` (what a shell command does, read without running it), `real-path.ts` (where a path really leads), `secrets.ts` (the files with keys or tokens and the Server's ports, which commands are kept from)
 - `sandbox.ts` (Seatbelt on macOS, bubblewrap on Linux)
 - `files.ts` (what the file tools share: paths, what the agent has seen of a file, whole writes), `walk.ts` (a directory's files without the ignored ones), `output.ts` (long output cut, the whole kept in a file), `html-text.ts` (a page as text)
 
