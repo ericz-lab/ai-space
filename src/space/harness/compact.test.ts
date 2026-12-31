@@ -267,7 +267,7 @@ test("a second compaction builds on the first and still has the person's first w
 
 test("old long results give way to a note at three quarters of the way, and stay away", () => {
   const long = "r".repeat(6600);
-  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}`), result("short"), result("skill", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
+  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}${long}`), result("short"), result("skill", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
   const trimmed = new Set<string>();
   const at = { trimmed, model: "m", env: env(40_000) };
   expect(trimOldResults(messages, { ...at, tokens: 10_000 })).toBe(messages);
@@ -275,7 +275,7 @@ test("old long results give way to a note at three quarters of the way, and stay
   expect([...trimmed]).toEqual(["old"]);
   valid(less);
   const note = less[2]!.content[0]!;
-  expect(note.type === "tool_result" && note.content).toStartWith("[This old Read result (6,605 characters) was removed to save room. Call Read again if you need it. It began with: head rrr");
+  expect(note.type === "tool_result" && note.content).toStartWith("[This old Read result (13,205 characters) was removed to save room. Call Read again if you need it. It began with: head rrr");
   expect(less[2]!.content.slice(1)).toEqual(messages[2]!.content.slice(1));
   // The same again although there is room now: the cache goes on matching.
   expect(trimOldResults(messages, { ...at, tokens: 5_000 })).toEqual(less);
@@ -294,4 +294,23 @@ test("what was trimmed is trimmed for a side question and after a resume too", (
     expect(again.due([], [])).toBe(false);
     expect(again.messages([], []).slice(0, sent.length)).toEqual(sent);
   }
+});
+
+test("old results are trimmed when it pays, not one at every step", () => {
+  const s = session(user("go"));
+  const fit = new Fit(s, { client: scriptedModel(), env: env(200_000), model: () => "m", effort: () => undefined, todos: () => [] });
+  let before = "";
+  let changes = 0;
+  let steps = 0;
+  for (; !fit.due([], []); steps++) {
+    const messages = fit.messages([], []);
+    const now = JSON.stringify(messages);
+    if (!now.startsWith(before.slice(0, -1))) changes++;
+    before = now;
+    // What it writes itself cannot be trimmed, so the size stays high.
+    say(s, assistant(call(`w${steps}`, "Write", { file_path: `/f${steps}`, content: "code ".repeat(1500) }), call(`r${steps}`)), { usage: { input_tokens: estimateTokens(messages), output_tokens: 2300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+    say(s, user(result(`w${steps}`), result(`r${steps}`, "line ".repeat(2000))));
+  }
+  expect(steps).toBeGreaterThan(40);
+  expect(changes).toBeWithin(1, 5);
 });

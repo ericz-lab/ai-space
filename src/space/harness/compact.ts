@@ -49,17 +49,29 @@ const LASTING = new Set(["Skill", "AskUserQuestion", "ExitPlanMode", "Agent"]);
 
 /**
  * The same messages with the long results of old tool calls replaced by a note. `tokens` is the size of the next request;
- * from three quarters of the way to a compaction on, every long result but the latest goes at once. `trimmed` remembers
+ * from three quarters of the way to a compaction on, every long result but the latest goes at once, when that frees a
+ * tenth of the window: each time costs the vendor's cache of all that comes after the first of them. `trimmed` remembers
  * which: hand in the same set each time, so that what was sent stays the same and a vendor's cache goes on matching.
  */
 export function trimOldResults(messages: Message[], { tokens, trimmed, model, env }: { tokens: number; trimmed: Set<string>; model: string; env?: Env }): Message[] {
   const names = new Map(messages.flatMap((m) => m.content.flatMap((b): [string, string][] => (b.type === "tool_use" ? [[b.id, b.name]] : []))));
   if (tokens >= compactAt(model, env) * 0.75) {
-    let recent = contextWindow(model, env) * 0.15;
+    const window = contextWindow(model, env);
+    const long: string[] = [];
+    let freed = 0;
+    let recent = window * 0.15;
     for (const m of messages.toReversed()) {
-      if (recent <= 0) for (const b of m.content) if (b.type === "tool_result" && !LASTING.has(names.get(b.tool_use_id) ?? "") && estimateTokens([{ role: "user", content: [b] }]) > 500) trimmed.add(b.tool_use_id);
+      if (recent <= 0)
+        for (const b of m.content) {
+          if (b.type !== "tool_result" || trimmed.has(b.tool_use_id) || LASTING.has(names.get(b.tool_use_id) ?? "")) continue;
+          const size = estimateTokens([{ role: "user", content: [b] }]);
+          if (size <= 500) continue;
+          long.push(b.tool_use_id);
+          freed += size;
+        }
       recent -= estimateTokens([m]);
     }
+    if (freed >= window * 0.1) for (const id of long) trimmed.add(id);
   }
   if (!trimmed.size) return messages;
   return messages.map((m) => {
