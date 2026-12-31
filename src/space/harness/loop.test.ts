@@ -173,6 +173,13 @@ describe("permission and hooks", () => {
     expect(results(r.events)[0]!.block).toMatchObject({ is_error: true, content: expect.stringContaining("nobody can be asked in this run (it writes)") });
   });
 
+  test("a tool can ask which files the rules hide", async () => {
+    const seen: unknown[] = [];
+    const look: Tool = { ...echo, name: "Look", run: async (_, ctx) => (seen.push(ctx.hides?.("/a/key"), ctx.hides?.("/a/b")), { content: "ok" }) };
+    await run([{ tools: [{ name: "Look", input: {} }] }, "ok"], { permissions: { decide: () => ({ decision: "allow" }), hides: (path) => path === "/a/key" } }, [look]).done;
+    expect(seen).toEqual([true, false]);
+  });
+
   test("a hook may refuse a call, change its input, and speak behind the result", async () => {
     const r = run([{ tools: [{ name: "Echo", input: { a: 1 } }, { name: "Echo", input: { a: 2 } }] }, "ok"], {
       hooks: {

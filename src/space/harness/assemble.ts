@@ -193,8 +193,11 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     agentKinds: () => spawner.kinds().map((k) => k.name),
     permissions: { ...permissions, decide: async (...call) => permissions.decide(...call) },
     // Made for each call: the rules the person adds on a card hold for an agent elsewhere, too.
-    permissionsIn: (at, more) => ({ decide: async (...call) => createPermissions({ ...rules, allow: permissions.rules(), cwd: at, dirs: more }).decide(...call) }),
-    readOnly: { decide: async (...call) => createPermissions({ ...rules, mode: () => "plan", allow: [] }).decide(...call) },
+    permissionsIn: (at, more) => {
+      const there = () => createPermissions({ ...rules, allow: permissions.rules(), cwd: at, dirs: more });
+      return { decide: async (...call) => there().decide(...call), hides: there().hides };
+    },
+    readOnly: { hides: permissions.hides, decide: async (...call) => createPermissions({ ...rules, mode: () => "plan", allow: [] }).decide(...call) },
     newFiles: createFileMemory,
     jobs,
     sandbox,

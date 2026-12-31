@@ -46,6 +46,8 @@ export type PermissionOptions = {
 
 export type Permissions = {
   decide(tool: string, input: unknown, access: Access): Verdict;
+  /** Whether a deny rule forbids to read the file; absent when there is no such rule. */
+  hides?: ((path: string) => boolean) | undefined;
   /** Rules that would allow a call like this one from now on; none when no rule could. */
   suggest(tool: string, input: unknown, access: Access): string[];
   /** Adds allow rules until the session ends; what is no rule is left out. */
@@ -91,8 +93,12 @@ export function createPermissions(o: PermissionOptions): Permissions {
   /** Whether a rule for files names the path, given by its real place or as typed. */
   const fileRule = (rule: Rule, kind: "read" | "write", tool: string, path: string, typed: string) => {
     const of = rule.tool === tool || (kind === "write" ? rule.tool === "Edit" || rule.tool === "Write" : rule.tool === "Read");
-    return of && (rule.content === undefined || [path, typed].some((p) => pathMatches(rule.content!, p, realTarget(o.cwd), person) || pathMatches(rule.content!, p, resolve(o.cwd), person)));
+    return of && (rule.content === undefined || [path, typed].some((p) => pathMatches(rule.content!, p, work[0]!, person) || pathMatches(rule.content!, p, resolve(o.cwd), person)));
   };
+
+  /** Whether the rules name a file, in any of its places. */
+  const names = (rules: Rule[], kind: "read" | "write", tool: string, path: string) => rules.length > 0 && places(path).some((p) => rules.some((r) => fileRule(r, kind, tool, p, resolve(o.cwd, path))));
+  const unread = denied.filter((r) => (r.tool === "Read" || r.tool === "Grep") && r.content !== undefined);
 
   function file(tool: string, kind: "read" | "write", path: string): Verdict {
     const real = places(path);
@@ -150,7 +156,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     const rules = denied.filter((r) => r.content !== undefined);
     if (!rules.length) return undefined;
     const words = parts.flatMap((p) => [...p.words.slice(1), ...p.redirects.map((r) => r.target)]).filter((w) => !w.dynamic && w.text && !w.text.startsWith("-"));
-    const forbidden = (path: string, kind: "read" | "write") => places(path).some((p) => rules.some((r) => fileRule(r, kind, kind === "read" ? "Read" : "Write", p, resolve(o.cwd, path))));
+    const forbidden = (path: string, kind: "read" | "write") => names(rules, kind, kind === "read" ? "Read" : "Write", path);
     return (reads ?? words.flatMap((w) => shellPath(w.text, cwd) ?? [])).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
   }
 
@@ -227,7 +233,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     return good.length && !rules.includes(null) && good.length <= 5 ? good : whole;
   }
 
-  return { decide, suggest, allowForSession: (rules) => void allowed.push(...read(rules)), rules: () => allowed.map((r) => (r.content === undefined ? r.tool : `${r.tool}(${r.content})`)) };
+  return { decide, hides: unread.length ? (path) => names(unread, "read", "Grep", path) : undefined, suggest, allowForSession: (rules) => void allowed.push(...read(rules)), rules: () => allowed.map((r) => (r.content === undefined ? r.tool : `${r.tool}(${r.content})`)) };
 }
 
 // ---------------------------------------------------------------- rules
