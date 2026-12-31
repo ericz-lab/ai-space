@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heightAbove, keyboardOf } from "./above-keyboard.ts";
+import { LEAST_LINUX, heightAbove, keyboardOf } from "./above-keyboard.ts";
 
 test("a keyboard is what takes more of the view than a browser's bars do", () => {
   // iPhone 18 Pro with an English and a nine-key Pinyin keyboard, iPhone SE; then the same in Safari, its bars shown.
@@ -24,4 +24,16 @@ test("in Safari the keyboard and the bar on it take more of a lower page", () =>
   expect(keyboardOf(384, 714)).toBe(330);
   expect(heightAbove(714, 0, 0, 0.53)!).toBeLessThanOrEqual(384 - 45);
   expect(heightAbove(714, 0, 330, 0.53)).toBe(384);
+});
+
+test("a Linux phone's low keyboard is one in the client, and not in a browser, whose bars take as much", () => {
+  // OnePlus 9 Pro with Phosh: 210 of 936.
+  expect(keyboardOf(726, 936, LEAST_LINUX)).toBe(210);
+  expect(keyboardOf(726, 936)).toBe(0);
+  // The client's bar and the system's are none.
+  expect(keyboardOf(936 - 44 - 60, 936, LEAST_LINUX)).toBe(0);
+  // The room is the same before one was seen and after, and a browser does not believe one kept that low.
+  expect(heightAbove(936, 0, 0, 210 / 936, LEAST_LINUX)).toBe(726);
+  expect(heightAbove(936, 0, 210, 210 / 936, LEAST_LINUX)).toBe(726);
+  expect(heightAbove(936, 0, 210)).toBe(heightAbove(936, 0, 0));
 });

@@ -8,6 +8,7 @@ import { type PlainBar, moveBox } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { cutText } from "../../space/text.ts";
+import { byFinger } from "../by-finger.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
@@ -385,7 +386,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             // On its way, the box is the conversation's already: as high, with the same things in it.
             placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
             rows={going ? 1 : 2}
-            autoFocus={!matchMedia("(pointer: coarse)").matches}
+            autoFocus={!byFinger()}
             prefill={prefill}
             heldBy={anyway === lack ? "" : lack}
             queue={queue}

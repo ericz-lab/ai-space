@@ -8,6 +8,15 @@ import { parseTarget, parseViewport } from "../control-space.ts";
 /** Where an action points: a CSS selector, `text=…` (contains) / `text="…"` (exact), or `role=<role>[name="…"]` / `[name^="…"]`. */
 export type Target = string;
 
+/**
+ * Devices the `viewport` step cannot name, for the rest of the case: what they say of themselves to the page.
+ * `linux-phone` is the desktop client on a phone with Phosh, as measured there: its main pointer is a mouse's, it can be
+ * touched, and its user agent is the client's.
+ */
+export const DEVICES = {
+  "linux-phone": { width: 419, height: 936, scale: 2.5, touchPoints: 10, agent: "AISpaceDesktop/0.6.7 AISpaceLinux/0.6.7" },
+} as const;
+
 export type Step =
   | { goto: string }
   | { click: Target }
@@ -21,6 +30,7 @@ export type Step =
   | { js: string }
   | { api: { path: string; method?: string; body?: unknown; status?: number; has?: string } }
   | { viewport: number | string }
+  | { device: keyof typeof DEVICES }
   | { safeArea: { top?: number; bottom?: number } }
   | { reload: true }
   | { shot: string };
@@ -41,7 +51,7 @@ export type Case = {
   speech?: boolean;
 };
 
-export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "safeArea", "reload", "shot"] as const;
+export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "device", "safeArea", "reload", "shot"] as const;
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -107,6 +117,9 @@ function checkStep(s: unknown, where: string): Step {
       } catch (e) {
         throw new Error(`${where}: ${(e as Error).message}`);
       }
+      break;
+    case "device":
+      if (typeof v !== "string" || !Object.hasOwn(DEVICES, v)) throw new Error(`${where}: device is one of ${Object.keys(DEVICES).join(", ")}`);
       break;
     case "safeArea": {
       const o = v as { top?: unknown; bottom?: unknown } | null;
