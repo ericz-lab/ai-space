@@ -181,8 +181,8 @@ function seatbelt({ writable, readOnly, network }: Rules): string[] {
     "(allow system-socket)",
     '(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))',
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${quoted(name)})`).join(" ")})`,
-    // Git and clang by way of xcrun keep a small database there, wherever TMPDIR points.
-    '(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/xcrun_db"))',
+    // Wherever TMPDIR points, `mktemp` and xcrun (git, clang) write to the person's own temporary directory.
+    '(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/xcrun_db") (regex #"^/private/var/folders/[^/]+/[^/]+/T/tmp\\.[A-Za-z0-9]+(/.*)?$"))',
     ...roots.map((p) => `(allow file-write* file-ioctl (subpath ${p}))`),
     ...kept.map((p) => `(deny file-write* (subpath ${p}))`),
     ...[...roots, ...above].map((p) => `(deny file-write-unlink (literal ${p}))`),
