@@ -1,7 +1,8 @@
 /**
  * `aispace://` links (core's `parseDeepLink`): `show` (or none) brings the window,
  * `open?app=<id>` that app's tab in the Space on show (a built-in's name, `settings` or
- * `builtin:settings`, that built-in's tab), `inbox` the Inbox's tab, `settings` the client's own settings, `chat?agent=&text=`
+ * `builtin:settings`, that built-in's tab), `open?place=/#/talk/<id>` that place of the Space on
+ * show, `inbox` the Inbox's tab, `settings` the client's own settings, `chat?agent=&text=`
  * Quick Chat on that agent with the text in its field, never sent (20,000 characters at most). The client registers itself for the scheme
  * (the packaged app also declares it, package.ts).
  */
@@ -41,6 +42,10 @@ export const deepLinksFeature: Feature = {
       ctx.log(`aispace: link ${l?.kind ?? "unknown"}`);
       if (!l || l.kind === "show") return ctx.windows.show(ctx.connections.all().length ? undefined : "/welcome");
       if (l.kind === "open") return openApp(l.app);
+      if (l.kind === "place") {
+        const sp = ctx.spaces.selected();
+        return sp ? ctx.nav.openUrl(new URL(l.place, sp.conn.url).href, sp.conn.id) : ctx.windows.show();
+      }
       if (l.kind === "inbox") return ctx.nav.perform(builtinPage("inbox"), ctx.spaces.selected()?.conn.id);
       if (l.kind === "settings") {
         ctx.windows.show();
