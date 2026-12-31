@@ -102,9 +102,14 @@ test("two processes that write to one session make two branches and no broken li
     `import { createSessionStore } from ${JSON.stringify(join(import.meta.dir, "session.ts"))};
 const [home, cwd, who] = process.argv.slice(2);
 const s = createSessionStore(home).open(cwd, "s");
+// Both have read the session before either writes: one that opens it later goes on after the other's lines.
+console.log("open");
+await Bun.stdin.text();
 for (let i = 0; i < 60; i++) s.append({ type: "message", message: { role: i % 2 ? "user" : "assistant", content: [{ type: "text", text: who + i + "x".repeat(20000) }] } });`,
   );
-  const both = ["a", "b"].map((who) => Bun.spawn([process.execPath, script, home, cwd, who], { stderr: "inherit" }));
+  const both = ["a", "b"].map((who) => Bun.spawn([process.execPath, script, home, cwd, who], { stdin: "pipe", stdout: "pipe", stderr: "inherit" }));
+  await Promise.all(both.map((p) => p.stdout.getReader().read()));
+  for (const p of both) p.stdin.end();
   expect(await Promise.all(both.map((p) => p.exited))).toEqual([0, 0]);
   const lines = readFileSync(fileOf(home, "s"), "utf8").trim().split("\n");
   expect(lines.length).toBe(2 + 120);
