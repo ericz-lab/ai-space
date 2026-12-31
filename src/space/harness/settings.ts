@@ -68,9 +68,9 @@ export async function loadSettings(o: SettingsOptions): Promise<Settings> {
   const person = o.env?.HOME || homedir();
   const out: Settings = { allow: [], deny: [], ask: [], dirs: [], env: {}, hooks: {}, mcpServers: {}, trustedDirectories: [], notes: [] };
   const own = join(o.home, "settings.json");
-  const mine = await read(own);
+  const mine = await read(own, out.notes);
   const flag = o.flag?.trim();
-  const given = !flag ? null : flag.startsWith("{") ? decode(flag, file, "--settings") : await read(resolve(o.cwd, flag));
+  const given = !flag ? null : flag.startsWith("{") ? readText(flag, "--settings", out.notes) : await read(resolve(o.cwd, flag), out.notes);
   if (flag && !given) throw new Error(`--settings: there is no file ${resolve(o.cwd, flag)}`);
   out.trustedDirectories = [...(mine?.trustedDirectories ?? []), ...(given?.trustedDirectories ?? [])].map((dir) => expand(dir, person, o.cwd));
 
@@ -103,16 +103,43 @@ export const howToTrust = (dir: string, home: string): string => `To let them ru
 
 const expand = (path: string, person: string, base: string) => (path === "~" || path.startsWith("~/") ? join(person, path.slice(1)) : isAbsolute(path) ? path : resolve(base, path));
 
-async function read(path: string): Promise<File | null> {
+async function read(path: string, notes: string[]): Promise<File | null> {
   const found = Bun.file(path);
-  return (await found.exists()) ? decode((await found.text()).replace(/^\uFEFF/, "") || "{}", file, path) : null;
+  return (await found.exists()) ? readText(await found.text(), path, notes) : null;
+}
+function readText(text: string, source: string, notes: string[]): File {
+  const raw = fieldsOf(text, source);
+  notes.push(...slips(raw, source));
+  return decodeValue(raw, file, source);
+}
+const fieldsOf = (text: string, source: string) => decode(text.replace(/^\uFEFF/, "") || "{}", fields, source);
+
+/** The tools a rule would be written for. */
+const TOOLS = ["Agent", "Bash", "Edit", "Glob", "Grep", "LS", "MultiEdit", "NotebookEdit", "Read", "Skill", "StartSession", "Task", "WebFetch", "Write"];
+
+/** What looks like a rule or a list of rules and has no effect, in the person's words: one that forbids would be missed only when it is too late. */
+function slips(raw: Fields, source: string): string[] {
+  const permissions = isFields(raw.permissions) ? raw.permissions : {};
+  const rules = [permissions.deny, permissions.ask].flatMap((list) => (Array.isArray(list) ? list : [])).filter((rule) => typeof rule === "string");
+  return [
+    ...Object.keys(raw).filter((key) => key !== "permissions" && /^(permissions?|allow|deny|ask)$/i.test(key)).map((key) => `${source}: "${key}" has no effect. Rules belong in "permissions": {"allow": […], "deny": […], "ask": […]}.`),
+    // Claude Code's `disable…` keys are no slip.
+    ...Object.keys(permissions).filter((key) => !Object.hasOwn(PERMISSIONS, key) && !key.startsWith("disable")).map((key) => `${source}: "${key}" in "permissions" has no effect; ${Object.keys(PERMISSIONS).join(", ")} have.`),
+    ...rules.flatMap((rule) => {
+      const { tool, content } = parseRule(rule) ?? { tool: "" };
+      const meant = TOOLS.find((name) => name !== tool && name.toLowerCase() === tool.toLowerCase());
+      if (meant) return `${source}: the rule ${rule} has no effect: the tool is called ${meant}.`;
+      return tool === "WebFetch" && content && !content.startsWith("domain:") ? `${source}: the rule ${rule} has no effect: a site is named as WebFetch(domain:${content}).` : [];
+    }),
+  ];
 }
 
 /** A project's file without the parts that do not fit, each told: one of them must not take the rules along that forbid. */
 async function readTheirs(path: string, notes: string[]): Promise<File | null> {
   const found = Bun.file(path);
   if (!(await found.exists())) return null;
-  const raw = decode((await found.text()).replace(/^\uFEFF/, "") || "{}", fields, path);
+  const raw = fieldsOf(await found.text(), path);
+  notes.push(...slips(raw, path));
   const fits = (value: unknown, decoder: Decoder<unknown>, at: string) => {
     try {
       decoder(value, at);

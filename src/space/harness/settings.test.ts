@@ -57,3 +57,27 @@ test("one wrong field of a project's file does not take its rules along", async 
   const own = await loadSettings(await place({ trustedDirectories: ["~/code"], env: { DEBUG: true } }, { env: { PORT: 3000 } }));
   expect(own).toMatchObject({ env: { DEBUG: "true", PORT: "3000" }, notes: [] });
 });
+
+test("a slip in a rule that forbids is told, and an ordinary file of Claude Code has none", async () => {
+  const notes = async (mine: unknown, theirs?: unknown) => (await loadSettings(await place(mine, theirs))).notes;
+  for (const [doc, named] of [
+    [{ permissions: { denied: ["Bash(rm:*)"] } }, '"denied"'],
+    [{ permission: { deny: ["Bash(rm:*)"] } }, '"permission"'],
+    [{ deny: ["Bash(rm:*)"] }, '"deny"'],
+    [{ permissions: { deny: ["bash(rm:*)"] } }, "Bash"],
+    [{ permissions: { ask: ["WebFetch(evil.com)"] } }, "WebFetch(domain:evil.com)"],
+  ] as const) {
+    for (const said of [await notes(doc), await notes({}, doc)]) {
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(named);
+    }
+  }
+  const usual = {
+    $schema: "https://json.schemastore.org/claude-code-settings.json",
+    model: "opus",
+    statusLine: { type: "command", command: "x" },
+    includeCoAuthoredBy: false,
+    permissions: { allow: ["Bash(ls:*)", "webfetch"], deny: ["Read(./.env)", "WebSearch", "Task(Explore)", "mcp__github", "WebFetch(domain:x.y)", "WebFetch"], ask: ["Bash(git push:*)"], defaultMode: "default", disableBypassPermissionsMode: "disable" },
+  };
+  expect(await notes(usual)).toEqual([]);
+});
