@@ -108,6 +108,60 @@ test("/clear stops the old conversation's agents and says so; its commands go on
   expect(sent().split("still running").length).toBe(2);
 });
 
+test("a resumed conversation is told once which background work ended without a report; a fork is not", async () => {
+  const shell = (description: string, command: string) => ({ name: "Bash", input: { command, description, run_in_background: true } });
+  script(
+    { tools: [
+      { name: "Agent", input: { description: "research", prompt: "LONG JOB", name: "res", run_in_background: true } },
+      shell("quick one", "until [ -f quick.txt ]; do sleep 0.05; done"),
+      shell("dev server", "sleep 30"),
+      shell("watcher", "sleep 31"),
+    ] },
+    { when: (r) => of(r, "LONG JOB"), hang: true },
+    "They work.",
+  );
+  const first = await start();
+  await first.say("start them");
+  const jobs = Object.fromEntries(first.lines.filter((l) => l.subtype === "task_started").map((l) => [l.description, l.task_id as string]));
+  // One is stopped and one reports; the others are what is lost.
+  script({ tools: [{ name: "KillShell", input: { shell_id: jobs.watcher! } }] }, "Stopped.", "The quick one is done.");
+  await first.say("stop the watcher");
+  await Bun.write(join(cwd, "quick.txt"), "");
+  await until(() => first.lines.at(-1)!.result === "The quick one is done.", "the quick one's report");
+  const id = first.engine.sessionId;
+  await first.close();
+
+  const asked = async (o: Partial<HarnessOptions>) => {
+    script("As I was told.", "Still.");
+    const h = await start({ resume: id, ...o });
+    await h.say("how is it going?");
+    const told = () => /<system-reminder>\n(This conversation goes on in a new process[\s\S]*?)<\/system-reminder>/.exec(model.requests.at(-1)!.messages.at(-1)!.content.map((b) => (b.type === "text" ? b.text : "")).join("\n"))?.[1];
+    const once = told();
+    await h.say("and now?");
+    expect(told()).toBeUndefined();
+    await h.close();
+    return once;
+  };
+  expect(await asked({ fork: true })).toBeUndefined();
+  const told = (await asked({}))!;
+  expect(told).toContain(`research, agent "res" (${jobs.research})`);
+  expect(told).toContain(`dev server (${jobs["dev server"]})`);
+  expect(told).not.toContain(jobs["quick one"]!);
+  expect(told).not.toContain(jobs.watcher!);
+  expect(await asked({})).toBeUndefined();
+});
+
+test("so it is with a command that went on into the conversation after a /clear", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30", run_in_background: true } }] }, "It runs.", "Hello.", "It ended.");
+  const { say, engine, close } = await start();
+  await say("start it");
+  await say("/clear");
+  await say("hello");
+  await close();
+  await (await start({ resume: engine.sessionId })).say("and now?");
+  expect(sent()).toMatch(/last one ended does not report any more:\\n- sleep 30 \(bash_\w{5}\)\\n/);
+});
+
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
   await Bun.write(join(cwd, "a.txt"), "alpha\n");
   script(

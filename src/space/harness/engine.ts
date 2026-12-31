@@ -1,4 +1,4 @@
-import { fieldsOrNull } from "../decode.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { AgentEnd, AgentRun } from "./agents.ts";
 import { AgentSession } from "./agent-session.ts";
 import { contextTokens } from "./compact.ts";
@@ -159,6 +159,7 @@ export class Engine {
       },
     };
     this.conv = p.conversation;
+    this.news = lostJobs(this.conv.session);
     this.fit = this.fitOf(this.conv.session, () => p.state.model, () => this.todos());
     this.conv.presence.onMail(() => this.mailCame());
   }
@@ -667,8 +668,9 @@ export class Engine {
     const agents = running.filter((j) => j.kind === "agent"), commands = running.filter((j) => j.kind !== "agent");
     for (const j of agents) jobs.stop(j.id);
     this.reports.splice(0, this.reports.length, ...this.reports.filter((r) => r.job.kind !== "agent"));
-    const named = (list: JobView[]) => list.map((j) => `${j.description} (${j.id})`).join("; ");
-    if (commands.length) this.news = `${HANDED_OVER}: ${named(commands)}. BashOutput shows what one wrote, KillShell stops it, and you are told when it ends.`;
+    const name = (j: JobView) => `${j.description.replace(/\s+/g, " ")} (${j.id})`;
+    const named = (list: JobView[]) => list.map(name).join("; ");
+    if (commands.length) this.news = `${HANDED_OVER}:\n${commands.map((j) => `- ${name(j)}`).join("\n")}\nBashOutput shows what one wrote, KillShell stops it, and you are told when it ends.`;
     return [agents.length ? `Stopped with the old conversation: ${named(agents)}.` : "", commands.length ? `Still running: ${named(commands)}.` : ""].filter(Boolean).join("\n");
   }
 
@@ -838,6 +840,42 @@ function commandOf(said: Said): Command | null {
   if (said.content.length !== 1) return null;
   const m = COMMAND_RE.exec(wordsOf(said.content).trim());
   return m ? { name: m[1] as Command["name"], args: (m[2] ?? "").trim() } : null;
+}
+
+/** The words of a call that started a job, with its id: tools/bash.ts, tools/swarm.ts, agents.ts. */
+const STARTED = /(?:\(job |in the background as )((?:agent|bash)_[a-z0-9]{5})\b/;
+
+/**
+ * What the conversation, opened again, still takes for running: background work begun in it of which no report came,
+ * for it ended with its process. What stands in a fork from before the copy is the original's, where it may still run.
+ */
+function lostJobs(session: Session): string | undefined {
+  const calls = new Map<string, Fields>();
+  const open = new Map<string, string>();
+  for (const e of session.entries()) {
+    if (e.type !== "message" || e.at <= session.head.at) continue;
+    for (const b of e.message.content) {
+      if (b.type === "tool_use") {
+        const input = fieldsOrNull(b.input) ?? {};
+        // Only a call for the background: another one's output may say anything.
+        if (b.name === "SendMessage" || [input.run_in_background, input.background, input.is_background].some((v) => String(v) === "true")) calls.set(b.id, input);
+        if (b.name === "KillShell") for (const id of open.keys()) if (Object.values(input).includes(id)) open.delete(id);
+      } else if (b.type === "tool_result") {
+        const input = calls.get(b.tool_use_id), text = typeof b.content === "string" ? b.content : "";
+        const id = input && STARTED.exec(text)?.[1];
+        if (!id) continue;
+        const what = [input.description, input.goal, input.command, input.message].find((v) => typeof v === "string");
+        const agent = /agent "[^"\n]+"/.exec(text)?.[0];
+        open.set(id, `${String(what ?? "").replace(/\s+/g, " ").slice(0, 100)}${agent ? `, ${agent}` : ""} (${id})${input.isolation === "worktree" ? "; what it changed is in its worktree, which `git worktree list` shows" : ""}`);
+      } else if (e.meta && b.type === "text") {
+        if (b.text.includes(HANDED_OVER)) for (const [, what, id] of b.text.matchAll(/^- (.*) \((bash_[a-z0-9]{5})\)$/gm)) open.set(id!, `${what} (${id})`);
+        // Its report, or that it was lost.
+        else for (const id of open.keys()) if (b.text.includes(id)) open.delete(id);
+      }
+    }
+  }
+  if (!open.size) return undefined;
+  return `This conversation goes on in a new process. What still ran in the background when the last one ended does not report any more:\n${[...open.values()].map((l) => `- ${l}`).join("\n")}\nDo not wait for it. Part of its work may be done: look before you start it again, and tell the person when it matters for what they asked.`;
 }
 
 const wordsOf = (content: Block[]): string => content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
