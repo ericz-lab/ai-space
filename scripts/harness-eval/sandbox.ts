@@ -74,10 +74,13 @@ export async function openDoors(root: string, urls: string[]): Promise<() => voi
   const ports = [...new Set(urls.map((url) => new URL(url).port))];
   const servers = ports.map((port) => Bun.spawn(["socat", `UNIX-LISTEN:${join(dir, port)},fork`, `TCP:127.0.0.1:${port}`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
   for (let i = 0; i < 100 && !ports.every((port) => existsSync(join(dir, port))); i++) await Bun.sleep(10);
-  return () => {
+  const close = () => {
     for (const s of servers) s.kill();
     rmSync(dir, { recursive: true, force: true });
+    process.off("exit", close);
   };
+  process.on("exit", close);
+  return close;
 }
 
 /** Where `claude` is installed, and what of it must be readable. */

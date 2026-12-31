@@ -132,3 +132,16 @@ test.skipIf(process.platform !== "darwin")("a run is judged by its checks, each 
   expect(await Bun.file(bad.transcript!).exists()).toBe(true);
   expect(await one(engine, task("say x", { lacks: { space: "by design" } }), 1, relay, opts)).toMatchObject({ status: "n/a", note: "by design" });
 });
+
+test("an account the vendor serves no more is told from an engine that failed", async () => {
+  let status = 429;
+  const relay = startRelay(upstream, async () => new Response('{"error":"no money left"}', { status }));
+  const { url, token } = relay.open();
+  const ask = () => fetch(`${url}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ model: "m1" }) });
+  await ask();
+  expect(relay.closed()).toBeNull();
+  status = 403;
+  expect(await (await ask()).text()).toContain("no money left");
+  expect(relay.closed()).toContain("no money left");
+  relay.stop();
+});

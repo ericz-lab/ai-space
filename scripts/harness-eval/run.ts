@@ -103,17 +103,22 @@ async function main(): Promise<number> {
   const todo = Array.from({ length: Number(o.repeat) }, (_, i) => i + 1).flatMap((repeat) => tasks.flatMap((task) => engines.map((engine) => ({ repeat, task, engine }))))
     .filter((j) => !all.some((r) => r.task === j.task.id && r.engine === j.engine.name && r.repeat === j.repeat));
   const relay = startRelay(upstream);
+  // Through `exit`, where what was started for the runs is ended.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(130));
   console.log(`${todo.length} runs, ${all.length} already there, model ${o.model}`);
   let n = 0;
   await Promise.all(Array.from({ length: Math.min(Number(o.concurrency), todo.length) }, async () => {
     for (let job = todo.shift(); job; job = todo.shift()) {
       const r = await one(job.engine, job.task, job.repeat, relay, { version: versions.get(job.engine.name)!, model: o.model, transcripts: beside("-transcripts") ?? join("/tmp", "harness-eval-transcripts"), ...(o.keep ? { keep: true } : {}) });
+      // Its result says nothing of the engine; started again with the same file the eval goes on here.
+      if (relay.closed()) break;
       all.push(r);
       await save();
       console.log(`${String(++n).padStart(3)} ${r.status.padEnd(5)} ${r.engine.padEnd(6)} ${r.task.padEnd(22)} ${(r.ms / 1000).toFixed(0).padStart(4)} s ${String(r.modelCalls).padStart(3)} calls${r.checks.filter((c) => !c.ok).map((c) => `\n      - ${c.name}: ${(c.why ?? "").slice(0, 220)}`).join("")}${r.status === "error" ? `\n      ${r.note}` : ""}`);
     }
   }));
   relay.stop();
+  if (relay.closed()) console.error(`Stopped: the model's account is not served any more. ${relay.closed()}`);
   if (!json) console.log(`\n${report(all)}`);
   return 0;
 }

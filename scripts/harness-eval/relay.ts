@@ -11,7 +11,7 @@ import type { Fault, Files, ModelCall } from "./types.ts";
  */
 
 export type RelayRun = { url: string; /** Where the task's pages are: a port of its own, for a harness may keep commands away from the model's. */ pages: string; token: string; calls: ModelCall[]; stray: string[]; /** The run's own wall, and the hosts it asked that for. */ proxy: string; blocked: string[]; close(): void };
-export type Relay = { open(opts?: { fault?: (n: number, body: Fields) => Fault | null; pages?: Files }): RelayRun; stop(): void };
+export type Relay = { open(opts?: { fault?: (n: number, body: Fields) => Fault | null; pages?: Files }): RelayRun; /** What the vendor said when it would not serve the account any more (no money, no such key): every run after it would fail for that. */ closed(): string | null; stop(): void };
 
 const errorBody = (type: string, message: string) => JSON.stringify({ type: "error", error: { type, message } });
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -40,6 +40,7 @@ export function readUsage(text: string, into: ModelCall["usage"]): void {
 export function startRelay(upstream: Upstream, fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch): Relay {
   type Open = { run: RelayRun; fault?: (n: number, body: Fields) => Fault | null; pages: Files; started: number; withTools: number };
   const runs = new Map<string, Open>();
+  let account: string | null = null;
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -87,6 +88,7 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
         return new Response(errorBody("api_error", `the model could not be reached: ${(e as Error).name}`), { status: 502 });
       }
       call.status = answer.status;
+      if ([401, 402, 403].includes(answer.status)) account ??= `HTTP ${answer.status}: ${(await answer.clone().text()).slice(0, 300)}`;
       const kind = { "content-type": answer.headers.get("content-type") ?? "application/json" };
       if (!answer.body) return new Response(null, { status: answer.status, headers: kind });
       // Handed on as it comes, and read on the side. A cut stream just ends, in the middle of an event and without its `message_stop`.
@@ -160,6 +162,7 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
       runs.set(id, { run, pages: opts.pages ?? {}, started: Date.now(), withTools: 0, ...(opts.fault ? { fault: opts.fault } : {}) });
       return run;
     },
+    closed: () => account,
     stop() {
       void server.stop(true);
       void pages.stop(true);
