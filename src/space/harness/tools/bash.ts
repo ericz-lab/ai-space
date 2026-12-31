@@ -34,6 +34,27 @@ async function killGroup(pid: number): Promise<void> {
   signal(pid, "SIGKILL");
 }
 
+/** The groups of what `pid` started in groups of their own, as a browser is by its driver. Found by their parents, so a daemon that has cut itself off is not among them. */
+async function groupsBelow(pid: number): Promise<number[]> {
+  if (WINDOWS) return [];
+  let list = "";
+  try {
+    list = await new Response(Bun.spawn(["ps", "-axo", "pid=,ppid=,pgid="], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 200 }).stdout).text();
+  } catch {
+    /* a machine without ps */
+  }
+  const rows = list.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const below = new Set([pid]), found = new Set<number>();
+  // A set goes on with what is added while it is walked.
+  for (const parent of below)
+    for (const [child, from, group] of rows)
+      if (child && from === parent) {
+        below.add(child);
+        if (group && group !== pid) found.add(group);
+      }
+  return [...found];
+}
+
 /** Ends everything commands left running and removes their temporary directories. For the end of the process; safe to call more than once. */
 export function stopCommands(): void {
   for (const pid of [...groups]) signal(pid, "SIGTERM");
@@ -104,7 +125,7 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   const end = (reason: Ended["why"]) => {
     if (killing) return;
     why = reason;
-    killing = killGroup(proc.pid);
+    killing = groupsBelow(proc.pid).then(async (more) => void (await Promise.all([proc.pid, ...more].map(killGroup))));
   };
   let last = Date.now(), open = 2;
   // Read for as long as anyone writes, also after the shell ended: what it left running would else die of a closed pipe.

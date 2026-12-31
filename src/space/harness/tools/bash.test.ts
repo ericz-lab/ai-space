@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
@@ -121,6 +121,23 @@ describe("Bash", () => {
     const got = await running;
     expect(Date.now() - at).toBeLessThan(1000);
     expect(got).toMatchObject({ isError: true, detail: { interrupted: true }, text: "on\n\nThe command was stopped before it ended." });
+  });
+
+  // On Windows a job holds everything, whatever session it is in.
+  test.skipIf(WINDOWS)("a stop also ends what the command started in a session of its own", async () => {
+    const stop = new AbortController(), ctx = fresh({ signal: stop.signal }), said = join(ctx.root, "pid");
+    writeFileSync(join(ctx.root, "browser.ts"), `const p = Bun.spawn(["sleep", "30"], { detached: true }); require("node:fs").writeFileSync("pid", \`\${p.pid}\\n\`); await p.exited;`);
+    const running = call(bashTool, { command: `"${process.execPath}" browser.ts; true` }, ctx);
+    expect(await eventually(() => existsSync(said) && readFileSync(said, "utf8").endsWith("\n"))).toBe(true);
+    const pid = Number(readFileSync(said, "utf8"));
+    expect(alive(pid)).toBe(true);
+    stop.abort();
+    await running;
+    try {
+      expect(await eventually(() => !alive(pid), 2000)).toBe(true);
+    } finally {
+      if (alive(pid)) process.kill(pid, "SIGKILL");
+    }
   });
 
   test("long output is cut, and the whole of it can be read", async () => {
