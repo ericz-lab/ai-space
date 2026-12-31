@@ -75,16 +75,21 @@ export async function alone<T>(path: string, work: () => Promise<T>): Promise<T>
   }
 }
 
-/** Writes the whole file, through its link when it is one, and returns its new time. */
+/**
+ * Writes the whole file, through its link when it is one, and returns its new time. The file keeps its mode and its
+ * group. One that its owner made read-only is left alone: a rename would not ask.
+ */
 export async function writeWhole(path: string, data: string | Uint8Array): Promise<number> {
   const target = realTarget(path);
   const before = await stat(target).catch(() => null);
+  const mine = before !== null && (process.getuid === undefined || before.uid === process.getuid());
+  if (mine && !(before.mode & 0o200)) throw new Error(`${path} is read-only, so nothing was changed. If the person wants it changed, run \`chmod u+w\` on it first.`);
   // A rename would cut a hard link, take the file from its owner, and cannot be done in a closed directory.
-  const inPlace = before !== null && (before.nlink > 1 || (process.getuid !== undefined && before.uid !== process.getuid()));
+  const inPlace = before !== null && (before.nlink > 1 || !mine);
   if (inPlace) await Bun.write(target, data);
   else {
     try {
-      await writeFileAtomic(target, data, before ? { mode: before.mode & 0o7777 } : {});
+      await writeFileAtomic(target, data, before ? { mode: before.mode & 0o7777, gid: before.gid } : {});
     } catch (e) {
       if (!before || !["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
       await Bun.write(target, data);

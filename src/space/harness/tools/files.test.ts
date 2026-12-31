@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, linkSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../../testing.ts";
 import { estimateTokens } from "../model.ts";
@@ -242,6 +242,22 @@ describe("Edit", () => {
     const all = await Promise.all([edit("1", "one"), edit("2", "two"), edit("3", "three")]);
     expect(all.some((r) => r.isError)).toBe(false);
     expect(await text(path)).toBe("one\ntwo\nthree\n");
+  });
+
+  test("leaves a read-only file alone, and a file its group", async () => {
+    if (WINDOWS) return;
+    const { ctx, path, edit } = await editing("x\n");
+    chmodSync(path, 0o444);
+    await expect(edit("x", "y")).rejects.toThrow("read-only");
+    await expect(call(writeTool, { file_path: path, content: "y" }, ctx)).rejects.toThrow("read-only");
+    expect(await text(path)).toBe("x\n");
+    chmodSync(path, 0o640);
+    const own = statSync(path).gid, other = process.getgroups!().find((g) => g !== own);
+    if (other === undefined) return;
+    chownSync(path, process.getuid!(), other);
+    expect((await edit("x", "y")).isError).toBeUndefined();
+    expect(statSync(path)).toMatchObject({ gid: other });
+    expect(statSync(path).mode & 0o777).toBe(0o640);
   });
 
   test("goes through a link, and leaves nothing beside the file", async () => {
