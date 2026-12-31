@@ -125,6 +125,7 @@ Apps:
 Clients and panel:
 
 - `panel.md` (web UI, chat, widgets)
+- `work.md` (Progress: the work on every connected machine on one page for a phone, the reading for a home screen, answering what an agent asks from afar)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
 - `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
