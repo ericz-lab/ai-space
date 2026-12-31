@@ -42,8 +42,9 @@ export function outputDir(where: Pick<Where, "home" | "sessionId">): string {
 /** Terminal output as a person would see it: no colours, and a progress line only in its last state. */
 export function plainText(s: string): string {
   // A letter, a backspace and the letter again is how `man` prints bold.
-  const text = Bun.stripANSI(s).replace(/[^\n]\x08/g, "").replace(/\r+\n/g, "\n");
-  return (text.includes("\r") ? text.replace(/[^\n]*\r(?=[^\n])/g, "") : text).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+  const text = Bun.stripANSI(s).replace(/[^\n]\x08/g, "").replace(/(?<!\r)\r+\n/g, "\n");
+  // Both patterns begin only where a run or a line does: tried from every character, one long line took seconds.
+  return (text.includes("\r") ? text.replace(/(?<![^\n])[^\n]*\r(?=[^\n])/g, "") : text).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 
 const count = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`;

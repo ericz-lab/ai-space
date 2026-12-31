@@ -13,6 +13,14 @@ test("colours go, and a progress line keeps its last state", () => {
   expect(plainText("\x1b[31mred\x1b[0m\r\n10%\r50%\r100%\ndone\x07")).toBe("red\n100%\ndone");
 });
 
+test("a progress line and a long line cost one pass over the text", () => {
+  // Each took more than ten seconds, with the whole harness waiting.
+  const long = "x".repeat(240_000), returns = "\r".repeat(240_000), at = performance.now();
+  expect(plainText(`10%\r${long}`) === long).toBe(true);
+  expect(plainText(`${returns}x`)).toBe("x");
+  expect(performance.now() - at).toBeLessThan(2000);
+});
+
 test("a long text keeps its lines at both ends", () => {
   const text = Array.from({ length: 1000 }, (_, i) => `line ${i}`).join("\n");
   const cut = cutMiddle(text, 1000, "/f.txt");
