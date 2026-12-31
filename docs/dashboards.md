@@ -47,6 +47,8 @@ A peer's app or widget has the peer's name in front (`app:david/todo`). A new ca
 
 A change carries `base`, the `updatedAt` it was made on. If the dashboard changed since, the answer is 409 with the present one, and the page and the command make their change again on that. So a person and an agent never undo each other's cards.
 
+ai-space has one card of its own, the widget `space/work`: the tasks that wait for the person, on every machine ([work.md](work.md#the-reading)).
+
 ## The page
 
 **The page.** It stands in the middle, 1104 px wide, and scrolls up and down. In a narrower window its four columns get narrower and the rows keep their height. Each card is as high up as the cards above it leave. Dragged, a card goes with the pointer, and the place it will take shows under it: over a card when it is before that one's middle, else under it. An icon goes in between the icons of a row, before or after a card one column wide, and what follows moves half a column over; in a full row the last icon goes on to where there is room. Pulled larger, an icon is the running app, and pulled small again it is an icon. Near the top or bottom edge the page scrolls on.

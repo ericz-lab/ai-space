@@ -1,6 +1,6 @@
 import { redact } from "../feedback/context.ts";
 import { clip } from "../text.ts";
-import { pendingOf } from "./reply.ts";
+import { type PendingRequest, pendingOf } from "./reply.ts";
 import type { Level } from "./types.ts";
 
 /** What a conversation's notification says, a Develop session's and any other's alike (docs/notify.md#conversations). */
@@ -16,10 +16,13 @@ export function askedWords(what: string, plain: string): { text: string; plain: 
 
 const MAX_TEXT = 300;
 
+/** What a request asks, with the tool it is for. */
+export const askLine = (p: Pick<PendingRequest, "tool" | "title" | "questions">): string => (p.questions?.length || !p.tool ? p.title : `${p.tool}: ${p.title}`);
+
 /** A turn waits for the person: what the first of its open requests (`RunRegistry.openRequests`) asks. */
 export function needsWords(name: string, requests: string[], otherwise: string): TurnWords {
   const asked = requests.map((l) => pendingOf("", l)).find(Boolean);
-  const what = asked ? (asked.questions?.length || !asked.tool ? asked.title : `${asked.tool}: ${asked.title}`) : "";
+  const what = asked ? askLine(asked) : "";
   return { level: "warn", title: `Waiting for you: ${name}`, ...askedWords(what, otherwise) };
 }
 

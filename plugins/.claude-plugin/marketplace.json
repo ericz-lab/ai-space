@@ -1,0 +1,12 @@
+{
+  "name": "ai-space",
+  "owner": { "name": "ai-space" },
+  "description": "Claude Code plugins that come with ai-space",
+  "plugins": [
+    {
+      "name": "space-link",
+      "source": "./space-link",
+      "description": "Lists the Claude Code sessions you start in a terminal, an editor or the Claude app on ai-space's Progress page, where their permission requests can be allowed or refused."
+    }
+  ]
+}

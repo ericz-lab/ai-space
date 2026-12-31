@@ -9,6 +9,8 @@ const ROUTES: Route[] = [
   { at: "dashboard", id: "home" },
   { at: "all" },
   { at: "inbox" },
+  { at: "work" },
+  { at: "work", id: "mac/3f2a" },
   { at: "settings" },
   { at: "settings", section: "permissions" },
   { at: "tool", name: "develop", ref: "12" },

@@ -17,7 +17,7 @@ import { error, json, type Handler } from "../http.ts";
 /** A check as GET /api/checks lists it; `i18n` carries the app's translated title and the check's text. */
 export type CheckView = ManifestCheck & { id: string; app: string; appTitle: string; url: string; i18n?: Record<string, { appTitle?: string; title?: string; description?: string }> };
 import { retireAppDir } from "./uninstall.ts";
-import { EMBED_HEADERS, type WidgetActResult, type WidgetFeed, sourceUrl } from "./widgets.ts";
+import { EMBED_HEADERS, type WidgetActResult, type WidgetFeed, type WidgetView, sourceUrl } from "./widgets.ts";
 import type { SpaceMood } from "./mood.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -72,6 +72,8 @@ export type PanelApiOptions = {
   registry: AppRegistry;
   layout: LayoutStore;
   widgets: WidgetFeed;
+  /** The Space's own cards (docs/work.md): for its panel, not for its peers nor an app. */
+  ownWidgets?: (req: Request) => Promise<WidgetView[]>;
   /** The Space's own mood (agent turns, approvals, inbox, feedback); absent = always idle. */
   mood?: SpaceMood;
   health: HealthProbe;
@@ -366,7 +368,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
         // The same-link merge compares the public links, as GET /api/apps does; a viewer at this machine then gets the loopback ones.
         const own = isLocal(req, server) ? (await widgets.all(true)).filter((w) => !hidden.has(w.app)) : local;
         const removed = new Set(lay.hiddenWidgets);
-        const all = [...own, ...dropSameLink(local, peers?.widgets(hidden) ?? [])]
+        const all = [...own, ...dropSameLink(local, peers?.widgets(hidden) ?? []), ...((await opts.ownWidgets?.(req)) ?? [])]
           .filter((w) => !removed.has(w.id))
           .map((w) => withLayout(lay, w));
         // `hidden` lists the widgets removed from the panel, so the settings can show them again.

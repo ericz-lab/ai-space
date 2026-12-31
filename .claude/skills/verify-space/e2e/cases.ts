@@ -49,6 +49,8 @@ export type Case = {
   apps?: string[];
   /** The Space can dictate: the case runs on a Server of its own with the stand-in speech server (`speech.ts`). */
   speech?: boolean;
+  /** Another computer is connected: the case runs on a Server with a second one, `mac`, as its peer. */
+  peer?: boolean;
 };
 
 export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "device", "safeArea", "reload", "shot"] as const;
@@ -161,10 +163,11 @@ function parseCases(list: unknown): Case[] {
     if (o.timeout !== undefined && (typeof o.timeout !== "number" || o.timeout <= 0)) throw new Error(`${where}: timeout is ms`);
     if (o.apps !== undefined && (!Array.isArray(o.apps) || o.apps.some((a) => typeof a !== "string" || !ID.test(a)))) throw new Error(`${where}: apps is a list of names`);
     if (o.speech !== undefined && (o.speech !== true || o.apps)) throw new Error(`${where}: speech: true, and not together with apps`);
+    if (o.peer !== undefined && (o.peer !== true || o.apps || o.speech)) throw new Error(`${where}: peer: true, and not together with apps or speech`);
     // A case must check something, not only act.
     const steps = o.steps.map((s, j) => checkStep(s, `${where} step ${j + 1}`));
     if (!steps.some((s) => "see" in s || "gone" in s || "text" in s || "noText" in s || "js" in s || "api" in s)) throw new Error(`${where}: no step checks anything (see, gone, text, noText, js, api)`);
-    return { id: o.id, title: o.title, tags: o.tags, steps, ...(o.allow ? { allow: o.allow } : {}), ...(o.timeout ? { timeout: o.timeout } : {}), ...(o.apps ? { apps: o.apps } : {}), ...(o.speech ? { speech: true } : {}) };
+    return { id: o.id, title: o.title, tags: o.tags, steps, ...(o.allow ? { allow: o.allow } : {}), ...(o.timeout ? { timeout: o.timeout } : {}), ...(o.apps ? { apps: o.apps } : {}), ...(o.speech ? { speech: true } : {}), ...(o.peer ? { peer: true } : {}) };
   });
 }
 

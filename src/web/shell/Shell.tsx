@@ -36,7 +36,7 @@ import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
 import ConnectionLine from "./ConnectionLine.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
-import { type Entry, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
+import { type Entry, clientEntries, entries as allEntries, pageOfAll, pageOfWork, pinnedEntries, settingsEntries } from "./entries.tsx";
 import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts";
 import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
@@ -56,6 +56,7 @@ import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 import ToolView from "./ToolView.tsx";
 import WindowTop from "./WindowTop.tsx";
+import Work from "./Work.tsx";
 
 /** On a page narrower than this, more with larger text, the rail is a drawer and the right pane covers the page. */
 const WIDE = 900;
@@ -307,7 +308,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   const list = useMemo(() => allEntries({ apps, agents, dashboards }, lang, t), [apps, agents, dashboards, lang]);
   const pins = useMemo(() => pinnedEntries(rail, list, agents), [rail, list, agents]);
-  const found = useMemo(() => [...list, pageOfAll(t), ...settingsEntries(settings.sections, t), ...(clientSettings ? clientEntries(clientSettings.group) : [])], [list, settings.sections.length, clientSettings, lang]);
+  const found = useMemo(() => [...list, pageOfAll(t), pageOfWork(t), ...settingsEntries(settings.sections, t), ...(clientSettings ? clientEntries(clientSettings.group) : [])], [list, settings.sections.length, clientSettings, lang]);
   const counts: Record<string, number> = { "builtin:store": badges.storeUpdates, "builtin:develop": badges.developWaiting, "builtin:inbox": badges.inbox?.unread ?? 0 };
   /** What the rail leaves out is one step away in Search. */
   const unlisted = found.filter((e) => layout.hide.some((h) => e.ref === `builtin:${h}`));
@@ -436,7 +437,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- the page
 
-  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : (hostItem(settings.hostSets, settings.picked)?.item.title ?? t("settings.title"))) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
+  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "work" ? t("work.title") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : (hostItem(settings.hostSets, settings.picked)?.item.title ?? t("settings.title"))) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
@@ -475,7 +476,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, outside: data.outside, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
   const waits = somethingWaits(conversations);
   // The drawer's page keeps the client's bar: its head has no room for both. On a phone the client has no bar, and its page needs none.
   const client = phone || iface.plain ? null : given;
@@ -516,7 +517,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   );
   const paneShown = pane.tabs.length > 0 && (!phone || over);
   const beside = paneShown ? (pane.tabs[pane.at] ?? pane.tabs[0]) : undefined;
-  const shownTalks = [...(route.at === "talk" ? [route.id] : []), ...(beside?.kind === "talk" ? [beside.id] : [])];
+  const shownTalks = [...(route.at === "talk" || (route.at === "work" && route.id) ? [route.id!] : []), ...(beside?.kind === "talk" ? [beside.id] : [])];
   useEffect(() => data.showing(shownTalks), [shownTalks.join(" ")]);
   return (
     <DirectContext.Provider value={direct}>
@@ -538,6 +539,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
               {route.at === "start" && <Talk key="start" id={null} {...(route.agent ? { agent: route.agent } : {})} {...(route.machine ? { machine: route.machine } : {})} />}
               {route.at === "talk" && <Talk key={route.id} id={route.id} />}
               {route.at === "dashboard" && <Dashboard key={route.id} id={route.id} />}
+              {route.at === "work" && <Work id={route.id} />}
               {route.at === "all" && <All entries={list} badges={counts} onOpen={open} onPin={togglePin} entryMenu={entryMenu} openMenu={openMenu} onNewApp={() => setAdding(true)} onNewDashboard={() => void newDashboard()} />}
               {keptApps.map((x) => (
                 <div key={x.id} className="sh-kept" hidden={x.id !== appId}>

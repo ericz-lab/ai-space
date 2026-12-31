@@ -141,3 +141,15 @@ describe("a new conversation begins", () => {
     expect(readLast(kv)).toBeUndefined();
   });
 });
+
+test("the last machine is kept without a project on it, unless it does not answer", () => {
+  const place = firstPlace({}, "space/assistant", { machine: "mac", project: null });
+  expect(place).toEqual({ agent: "space/assistant", machine: "mac", project: null, settled: false, bare: true });
+  // Its projects are read, and none is put in for the person.
+  expect(settle(place, { projects: null, failed: false }, true, "space/assistant")).toBe(place);
+  expect(settle(place, { projects: [project(1, 3)], failed: false }, true, "space/assistant")).toEqual({ agent: "space/assistant", machine: "mac", project: null, settled: true });
+  const here = { agent: "space/assistant", machine: null, project: null, settled: true };
+  expect(settle(place, { projects: null, failed: true }, true, "space/assistant")).toEqual(here);
+  expect(settle(place, { projects: null, failed: false }, false, "space/assistant")).toEqual(here);
+  expect(firstPlace({}, "space/assistant", { machine: null, project: null })).toEqual(here);
+});

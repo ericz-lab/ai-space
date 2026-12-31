@@ -67,7 +67,7 @@ export const writeOfferOver = (kv: () => KV | null = browserStorage): void => st
 
 // ------------------------------------------------------------------ the project a new conversation begins in
 
-/** The person's last choice in this browser: a project and its machine, or no project. */
+/** The person's last choice in this browser: a machine (null: this one) and a project on it, or none. */
 export type LastPlace = { machine: string | null; project: ProjectView | null };
 const lastPlace = object({ machine: nullable(string), project: nullable(projectRow) });
 const LAST_KEY = "shell.start.last";
@@ -96,12 +96,14 @@ export const readLater = (kv: () => KV | null = browserStorage): string => store
 export const writeLater = (lack: string, kv: () => KV | null = browserStorage): void => (lack ? storedIn(kv).set(LATER_KEY, lack) : storedIn(kv).remove(LATER_KEY));
 
 /** The start before a word is written. `settled` false: its project is still to be looked up (`settle`). */
-export type Place = { agent: string; machine: string | null; project: ProjectView | null; settled: boolean };
+export type Place = { agent: string; machine: string | null; project: ProjectView | null; settled: boolean; /** The person chose another machine and no project on it: none is looked up. */ bare?: true };
 
 /** Where the start begins: with whom its address names, else in the last project, shown at once; none known here yet, it is looked up. */
 export function firstPlace(named: { agent?: string; machine?: string }, usual: string, last: LastPlace | undefined): Place {
   if (named.agent || named.machine) return { agent: named.agent ?? usual, machine: named.machine ?? null, project: null, settled: true };
-  return { agent: usual, machine: last?.project ? last.machine : null, project: last?.project ?? null, settled: !!last && !last.project };
+  // Another machine is still to be found there (`settle`).
+  if (last?.machine && !last.project) return { agent: usual, machine: last.machine, project: null, settled: false, bare: true };
+  return { agent: usual, machine: last?.machine ?? null, project: last?.project ?? null, settled: !!last && !last.project };
 }
 
 /**
@@ -113,6 +115,7 @@ export function settle(place: Place, read: { projects: ProjectView[] | null; fai
   const nowhere: Place = { agent: usual, machine: null, project: null, settled: true };
   if (!online || (!read.projects && read.failed)) return nowhere;
   if (!read.projects) return place;
+  if (place.bare) return { agent: place.agent, machine: place.machine, project: null, settled: true };
   const was = place.project;
   const project = was
     ? read.projects.find((p) => p.id === was.id && p.path === was.path && !p.missing)

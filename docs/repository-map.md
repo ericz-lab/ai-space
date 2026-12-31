@@ -125,6 +125,7 @@ Apps:
 Clients and panel:
 
 - `panel.md` (web UI, chat, widgets)
+- `work.md` (Progress: the work on every connected machine on one page for a phone, the reading for a home screen, answering what an agent asks from afar)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
 - `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
@@ -148,6 +149,12 @@ Engineering notes on work done: what was measured, what was changed and why.
 - `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel)
 - `mutation-testing.md` (how to run `bun run mutate` and read its output)
 - `open-relay.md` (opening the relay at relay.ai-space.me to everybody: what to decide, the steps, the checks, the way back).
+
+### plugins/
+
+Claude Code plugins that come with ai-space, as a marketplace (`.claude-plugin/marketplace.json`):
+
+- `space-link/` (lists sessions started outside ai-space on the Progress page and lets them be allowed or refused there: `hooks/hooks.json`, and `hook.sh`, which reports and waits; raise `version` in `.claude-plugin/plugin.json` with a change). Design notes and how to install it in `docs/work.md`; `claude plugin validate plugins/space-link` checks it, `src/space/work/outside-hook.test.ts` runs it.
 
 ### release/
 
@@ -1034,6 +1041,23 @@ How often apps, agents and the panel's windows are opened and for how long (docs
 - `api.ts` (`/api/panel/usage/open`, `/api/usage`, `/api/panel/usage/device`, `/api/panel/usage/device/open`, `/api/usage/devices`, `/_space/usage.js`, `/_space/usage/beat` with the router's `X-Space-App`)
 - `script.ts` (the page's heartbeat script).
 
+### src/space/work/
+
+What waits for the person, what runs and what ended lately on every machine, read out of the conversations, and the person's answers:
+
+- `index.ts` (what the rest of ai-space imports)
+- `types.ts` (the wire shapes, shared with the page)
+- `list.ts` (the conversation list read as work; pure) with `list.test.ts`
+- `plan.ts` (the to-do list of each running turn) with `plan.test.ts`
+- `asks.ts` (what this machine's conversations ask, the digest of what was shown, the answer)
+- `service.ts` (the list, one conversation's requests and the answer, here or on its peer; the widget) with `service.test.ts` (a phone and a computer joined over HTTP)
+- `outside.ts` (Claude Code sessions started outside ai-space, as the plugin's hooks tell of them; in memory) with `outside.test.ts`
+- `outside-api.ts` (`POST /api/work/outside`, its token and the file the hooks read) with `outside-hook.test.ts` (the plugin's script against the route)
+- `notices.ts` (other machines' conversations told of here, `work_told` in `space.db`) with `notices.test.ts`
+- `api.ts` (`/api/work*`, `/api/peer/conversations/:id/asks` and `/answer`).
+
+Design notes in `docs/work.md`.
+
 ### src/space/worktrees/
 
 The git worktree of a piece of work, made and recorded by the platform (docs/worktrees.md):
@@ -1285,6 +1309,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `AppBar.tsx` (an app's own controls in the bar over it), `PageView.tsx` with `page-links.ts` (a published page beside a conversation: which link opens one, what a turn published), `AppFrame.tsx` (an installed package's frame: opening, renewal, what it says when it cannot), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them), `ShellPet.tsx` (the desk pet where the page has free floor)
 - `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `app-front.ts` (what an app beside a conversation shows, the words it brought, the page a card's link asked for, and its answers told back), `app-links.ts` (which app, and which page of it, a card's link leads to: pure), `TurnFailure.tsx` and `failure-words.ts` (how a turn that failed is told: the cause, the one thing that helps, the original folded), `EarlierChats.tsx` (what was asked in an app's own chat, to read, under the start beside the app), `WindowTop.tsx` (in the desktop client, the Space's name, Back and Forward level with the window's buttons) with `client-window.ts` (what the client says of its window) and `client-frames.ts` (the apps on another site whose frames it signs in), `ClientPlace.tsx` (the place of the desktop client's own settings in Settings) with `client-settings.ts` (their names, and where the client's view goes), `StartDevices.tsx` (a new Space's one offer to connect another device), `StartSetup.tsx` (the card on the start while nothing on its machine can answer) with `readiness.ts` (what the machine says of it, and the rows), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `StartPlace.tsx` with `start-rules.ts` (under its box: the project, a new one or another folder, and the machine), `ModelPill.tsx` (beside send: the model that answers by its name, and its effort), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus, a search and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
+- `Work.tsx` (Progress, docs/work.md: what waits, runs and ended on every machine), `WorkAsk.tsx` (what one task asks, and the answer), `WorkLine.tsx` (what is asked in a line), `WorkSay.tsx` (a box for a sentence, typed or spoken), `work-rules.ts` (when a shown request is out of date, why an answer was not taken; pure) with `work-rules.test.ts`, and `work.css`
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkSteps.tsx` (the list of steps a turn wrote), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
 - `talk-part.ts` (which part of a transcript the page has, and how older and newer ones join it: pure) with `talk-part.test.ts`, `TalkOlder.tsx` (the line above the oldest turn that brings the ones before it)
 - `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-seen.ts` (a turn seen only in part, on the page until the transcript tells it: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work), `talk-follow.ts` (where the reader is: follow the newest words, or stay on what is read)

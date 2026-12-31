@@ -14,6 +14,8 @@ export type ShellApi = {
   agents: AgentInfo[];
   conversations: ConversationView[];
   machines: ConversationMachine[];
+  /** Sessions started outside ai-space, which only Progress shows (docs/work.md). */
+  outside?: ConversationView[];
   dashboards: DashboardView[];
   /** The rail's pinned refs, in order. */
   rail: string[];

@@ -178,6 +178,10 @@ Both front ends are in one bundle. The shell draws most of the old windows insid
 - **No AI yet.** The page reads whether the machine the conversation begins on can answer (`readiness.ts`; [model-machines.md](model-machines.md#readiness)). While it certainly cannot, a card takes the place of the question (`StartSetup.tsx`): what is missing, and one row for each way to change it, the accounts first and an API key always in sight. A sign-in to Claude Code or Codex goes on in the card ([runtimes.md](runtimes.md#signing-in)); another CLI's, and one on a peer, shows the command to run, and where; a key opens Settings, Model gateway; a CLI that is signed in and that no runtime uses is added and used at once ("Use it"); one that is not there is installed from the card and then signed in to ([runtimes.md](runtimes.md#installing)). On a peer, or in a browser on another computer, the card names the computer to do it on. "Check again" has the machine look again, and so does coming back to the window.
 - **Only sending waits.** Everything else works, and the box keeps what is written. Send first looks again, since someone may have just signed in; if nothing changed, it says the message was not sent and opens the card. A message a link or a card brought to be sent at once goes into the box instead. "Not now" puts the card away as one line, kept in the browser for what was missing then; something else missing, or Send, brings it back. Once connected the page says so and sends nothing by itself. What is not known never holds a message, and a limit is only said. Once another look still says no, the card has a way past it ("It does answer: let me send"): nothing is held for that any more on this page, and an answer then shows the machine that it was wrong ([model-machines.md](model-machines.md#status)).
 
+### Progress
+
+`#/work` shows the conversations of every machine by what they need: waiting for the person, running, ended lately; `#/work/<id>` shows what one asks, to allow, refuse or answer. The rail has a row for it while there is another machine or something waits ([work.md](work.md)).
+
 ### As built: the conversation
 
 `src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
@@ -263,7 +267,7 @@ The first step does not fold anything in. `conversations` (`src/space/conversati
 
 | Route | |
 | --- | --- |
-| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines }`, this machine's and its peers', newest activity first; the archived ones too when asked |
+| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines, outside }`, this machine's and its peers', newest activity first; the archived ones too when asked. `outside`: Claude Code sessions started outside ai-space, which only Progress shows ([work.md](work.md#work-started-outside-ai-space)) |
 | `PATCH /api/conversations/:id` | `{ title?, pinned?, archived?, read?: true }` → `{ ok, conversation }`. A peer's id is `<machine>/<id>`, sent as one encoded segment (`david%2F…`) |
 | `GET /api/conversations/:id/transcript` | What the page asks for to show a conversation, by its id alone ([panel.md](panel.md#the-first-requests)) |
 | `GET /api/conversations/watch[?open=<id>]` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it. `open`, once for each: the conversations the page shows, which send no notification meanwhile ([notify.md](notify.md#conversations)) |

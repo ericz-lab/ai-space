@@ -12,6 +12,7 @@ import type { PeerModelInfo } from "./client.ts";
 import { gzipped } from "../compress.ts";
 import { json } from "../http.ts";
 import type { OpsView } from "../ops/types.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 /**
  * The peer side: `/api/peer/*`. Over HTTPS (`createPeerServeRoutes`) the routes are present only when
@@ -61,6 +62,8 @@ import type { OpsView } from "../ops/types.ts";
  *   POST /api/peer/agents/cards/action             = /api/agents/cards/action
  *   GET  /api/peer/conversations                   this machine's conversations (conversations/api.ts), those of the apps this
  *   PATCH /api/peer/conversations/:id              channel does not share left out; pin, archive, rename or read one
+ *   GET  /api/peer/conversations/:id/asks          all that one asks the person, and an answer to it, taken only while what waits
+ *   POST /api/peer/conversations/:id/answer        is what was shown (work/api.ts, docs/work.md)
  *   GET  /api/peer/develop/projects                = /api/develop/projects    ┐ where a Developer's chat works here: the
  *   POST /api/peer/develop/projects                = /api/develop/projects    │ projects, a folder to add or make one in, and
  *   GET  /api/peer/develop/dirs?path               = /api/develop/dirs        │ the session its first turn names; the rest of
@@ -110,6 +113,8 @@ export type PeerServeOptions = {
   agents: Routes;
   /** The conversation list for a hub (conversations/api.ts `createPeerConversationRoutes`), made with `allowApp` and `hasApp`. */
   conversations?: Routes;
+  /** What a conversation asks and its answer (work/api.ts `createPeerWorkRoutes`), made with the same `allowApp`. */
+  work?: Routes;
   /** The Develop routes (develop/api.ts `createDevelopRoutes`), of which a hub reaches four. */
   develop?: Routes;
   /** The terminal routes, when the terminal is enabled on this machine; absent = no terminal for the hub. */
@@ -301,7 +306,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           ...(opts.id ? { id: opts.id } : {}),
           apps: own(apps.apps as { peer?: string }[]),
           services: own(services.services as { peer?: string }[]),
-          widgets: own(widgets.widgets as { peer?: string }[]),
+          // The Space's own cards show what the `agents` scope grants, not `panel` (docs/work.md).
+          widgets: own(widgets.widgets as { peer?: string; app?: string }[]).filter((w) => w.app !== SPACE_APP),
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
           agents: own(agents.agents.filter((a) => !a.implicit)),
           // Beside the list, not in it: a hub that does not know them shows the same agents as before.
@@ -457,6 +463,12 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       ? {
           "/api/peer/conversations": { GET: guard(packed(mirror(opts.conversations, "/api/peer/conversations", "GET"))) },
           "/api/peer/conversations/:id": { PATCH: guard(mirror(opts.conversations, "/api/peer/conversations/:id", "PATCH")) },
+        }
+      : {}),
+    ...(opts.work
+      ? {
+          "/api/peer/conversations/:id/asks": { GET: guard(mirror(opts.work, "/api/peer/conversations/:id/asks", "GET")) },
+          "/api/peer/conversations/:id/answer": { POST: guard(mirror(opts.work, "/api/peer/conversations/:id/answer", "POST")) },
         }
       : {}),
     ...(opts.develop

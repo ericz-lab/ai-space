@@ -23,7 +23,7 @@ bun run control-space up --env SPACE_DESKTOP_ENABLED=1 --env SPACE_NAME=desk   #
 
 Nothing needs seeding: an empty workspace under the default external sign-in treats a loopback browser as the owner, so the page opens signed in. `/` is the shell, on its start page (the message box; `/#/all` lists everything); `/classic` is the old panel, on Home with the "Add your first apps" card. Both have the built-in agents `space/assistant`, `space/director`, `space/engineer`, `space/ui-fixer`, `space/page-editor` (`space/developer` shows on the Develop page only).
 
-What this instance can prove: everything the panel draws from the real Server (the shell's pages, the old panel's screens and library, search, chat windows and their controls, inbox, orders, shortcuts, settings, terminal, store pages that need no download), real routes, real storage, both languages and themes, desktop and phone widths. What it cannot: an agent's reply (the temporary HOME has no runtime credentials, so every model shows "not signed in"; a send would fail), installed apps (`features/widgets.md` adds the repo's app template for one widget card, unreachable), peers, the router's hostnames, `SPACE_AUTH=builtin` sign-in, LaunchAgent supervision, and the Electron or phone clients. For a sign-in flow use the fake Space below; for a reply, say plainly it was not verified.
+What this instance can prove: everything the panel draws from the real Server (the shell's pages, the old panel's screens and library, search, chat windows and their controls, inbox, orders, shortcuts, settings, terminal, store pages that need no download), real routes, real storage, both languages and themes, desktop and phone widths. What it cannot: an agent's reply (the temporary HOME has no runtime credentials, so every model shows "not signed in"; a send would fail), installed apps (`features/widgets.md` adds the repo's app template for one widget card, unreachable), the router's hostnames, `SPACE_AUTH=builtin` sign-in, LaunchAgent supervision, and the Electron or phone clients. For a sign-in flow use the fake Space below; for a reply, say plainly it was not verified.
 
 ## Doctor
 
@@ -88,7 +88,8 @@ Proof standards:
 - Capture the action and the state it produced: a snapshot or screenshot before and after, not only the end screen.
 - Check side effects beyond pixels: the request in `network-log`, the row through the Server's API (`curl <url>/api/...`), `localStorage` via `eval`, a reload that keeps the state.
 - A UI change gets screenshots at 1440 and 375, in `en` and `zh`, `light` and `dark` (the loop above), and `console` with no uncaught error.
-- Open the screenshots you cite and say what they show. Say what you did not verify (agent replies, apps, peers).
+- Open the screenshots you cite and say what they show. Say what you did not verify (agent replies, apps).
+- Two instances can be peers: connect them as [work.md](../../../docs/work.md#connecting-a-computer-to-a-phones-space) says, each token given with `restart --env`; `SPACE_NAME` names them. `bun run e2e` has such a pair for cases with `peer: true`.
 
 ## Cleanup
 
