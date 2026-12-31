@@ -1,0 +1,6 @@
+{
+  "name": "space-link",
+  "version": "1.0.0",
+  "description": "Lists the Claude Code sessions you start in a terminal, an editor or the Claude app on ai-space's Progress page, where their permission requests can be allowed or refused.",
+  "author": { "name": "ai-space" }
+}

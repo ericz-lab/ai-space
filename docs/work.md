@@ -58,6 +58,7 @@ It is the conversation list ([unified-shell.md](unified-shell.md#as-built-the-re
 | `plan` | In `running`, when the agent keeps a to-do list: `{ "text", "done", "of" }`, the item being worked on and how many of them are done |
 | `outcome` | In `done`: `done`, `failed`, or `stopped` by the person |
 | `unread` | It ended and nobody has read it |
+| `outside` | `true`: a Claude Code session [started outside ai-space](#work-started-outside-ai-space). It has no conversation here, so its `url` is always `/#/work/<id>` |
 | `url` | Where a tap leads, on this Server: what is asked (`/#/work/<id>`) for a task with `ask`, else the conversation (`/#/talk/<id>`) |
 
 Newest first in each list. `done` holds what ended in the last 24 hours. Work nobody talks with (an app's own, a script's) is left out unless only the person can answer what it asks, and a delegate's work is left out while the conversation it belongs to says the same.
@@ -126,4 +127,54 @@ A Space's ID is the first line of `space connection ls`. To undo it, `space conn
 
 ## Work started outside ai-space
 
-A Claude Code session started in a terminal, an editor or the Claude app is not in the list: it is no run of ai-space, and Claude Code offers no supported way to list every session of a machine or to write into one that runs. What it does offer is hooks: a `PermissionRequest` hook is told what is asked and may answer allow or deny, and `SessionStart`, `Stop` and `SessionEnd` say when a session begins and rests. A plugin with these could list such sessions here and let them be allowed or refused, not answered in words. It is not built.
+A Claude Code session started in a terminal, an editor or the Claude app is no run of ai-space, and Claude Code offers no supported way to list every session of a machine or to write into one that runs. It does offer hooks. The plugin `space-link` (`plugins/space-link/`) is made of them: with it such sessions stand on this page beside ai-space's own, and what they ask permission for can be allowed or refused here. They cannot be told anything in words, and no new turn can be given to them.
+
+### Install and uninstall
+
+On the machine where Claude Code runs, with its own ai-space Server of this version or newer; `<ai-space>` is the folder that Server runs from. It takes macOS or Linux, `sh` and `curl`, and Claude Code 2.1.335 or newer. Nothing is installed without these commands.
+
+```bash
+claude plugin marketplace add <ai-space>/plugins
+claude plugin install space-link@ai-space
+```
+
+Sessions started from then on report; one that runs already does not until it is started again. To undo it:
+
+```bash
+claude plugin uninstall space-link@ai-space
+claude plugin marketplace remove ai-space
+```
+
+Claude Code keeps its own copy of the plugin. After an ai-space update that changed it: `claude plugin marketplace update ai-space`, then `claude plugin update space-link@ai-space`.
+
+A Server with another workspace than `~/.ai-space` is found when the session has its `SPACE_HOME`.
+
+### What is shown
+
+- A session is listed from its first prompt, by that prompt's words and its folder's name; its end is `done`, `failed` or `stopped` as for a conversation. Peers get these rows with the conversations of the machine, under the same scope `agents`, and a hub notifies of them as of its peers' other tasks ([Being told](#being-told)); the machine itself sends no notification for them. An older hub leaves them out.
+- They are work, not conversations: `GET /api/conversations` has them in `outside`, apart from `conversations`, and only this page draws them.
+- A turn of ai-space itself is never reported twice: its hook leaves at once. A session that a conversation here goes on with is shown for as long as it works in the terminal and the conversation rests.
+- Nothing is reported by a session with nobody at its prompt (`claude -p`, the Agent SDK): there a waiting hook would hold the script up.
+- It is kept in the Server's memory. After a restart a session is there again with its next event, and by its folder's name until its next prompt.
+
+### Who answers first
+
+The prompt at the computer stays open while the hook waits, and whichever is answered first counts. Nobody at the computer is held up.
+
+- A request is listed as waiting only when Claude Code says that nobody answered it at the computer, about six seconds after it asked (`Notification`, `permission_prompt`).
+- An answer here goes through the check of [What is asked](#what-is-asked). `message`, `answers` and `scope` are refused with 400.
+- A question (`AskUserQuestion`) and a plan (`ExitPlanMode`) need more than a yes. They are shown (`atComputer` in the request) and answered at the computer.
+- An answer at the computer ends the request here: the page says so, and answering gives `gone`. Claude Code tells a hook of a refusal at once, but of an allowed call only when the call is over. **Until then an allowed command that runs long still shows as waiting**; what is answered here in that time does nothing, and the page's words after a refusal say so.
+- When the Server is not there, or anything else goes wrong, the hook says nothing and Claude Code goes on with its own prompt. Nothing is ever allowed by a failure or by time. A Server that restarts while a request waits is asked again, for five minutes. After a day the hook gives up and the prompt stays.
+
+### How it is made
+
+`plugins/space-link/hook.sh` posts what Claude Code gives a hook to `POST /api/work/outside` on this machine, in the background except for a permission request, whose answer it prints. `src/space/work/outside.ts` keeps the sessions, `outside-api.ts` is the route. The Server writes its address and a token of its own for this one route into `<workspace>/run/claude-hook` (mode 0600); the token can report and wait for an answer, not give one.
+
+Measured with Claude Code 2.1.358 in real sessions, for whoever changes this:
+
+- The prompt works while a `PermissionRequest` hook waits. Allowed at the prompt, the call runs at once; the hook is not stopped, and what it says later touches nothing, not even the next prompt. Refused with Esc, the hook gets `SIGTERM` and `Interrupt` follows.
+- A hook has 600 seconds unless it says otherwise. No upper limit is documented: 86400 is used here, 2592000 was taken, and a request answered after 11 minutes and 54 seconds went on. When the time is over the hook is stopped and the prompt stays; nothing is allowed.
+- `AskUserQuestion` can be answered by a hook, with `updatedInput` holding the questions and `answers`. It is not used here.
+- An HTTP hook may call `127.0.0.1` and `localhost`. These are command hooks because `SessionStart` takes no HTTP hook, and the address and token have to be read from a file.
+- In a session another program hosts, as the Claude app does, its own prompt and the hook run side by side in the same way. This was tried with a stand-in for that program, not with the app itself.

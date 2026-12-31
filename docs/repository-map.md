@@ -150,6 +150,12 @@ Engineering notes on work done: what was measured, what was changed and why.
 - `mutation-testing.md` (how to run `bun run mutate` and read its output)
 - `open-relay.md` (opening the relay at relay.ai-space.me to everybody: what to decide, the steps, the checks, the way back).
 
+### plugins/
+
+Claude Code plugins that come with ai-space, as a marketplace (`.claude-plugin/marketplace.json`):
+
+- `space-link/` (lists sessions started outside ai-space on the Progress page and lets them be allowed or refused there: `hooks/hooks.json`, and `hook.sh`, which reports and waits; raise `version` in `.claude-plugin/plugin.json` with a change). Design notes and how to install it in `docs/work.md`; `claude plugin validate plugins/space-link` checks it, `src/space/work/outside-hook.test.ts` runs it.
+
 ### release/
 
 Building the release (docs/release.md), which publishes AI Space Desktop (the Server inside) and the same Server archives on their own:
@@ -1046,7 +1052,7 @@ What waits for the person, what runs and what ended lately on every machine, rea
 - `asks.ts` (what this machine's conversations ask, the digest of what was shown, the answer)
 - `service.ts` (the list, one conversation's requests and the answer, here or on its peer; the widget) with `service.test.ts` (a phone and a computer joined over HTTP)
 - `outside.ts` (Claude Code sessions started outside ai-space, as the plugin's hooks tell of them; in memory) with `outside.test.ts`
-- `outside-api.ts` (`POST /api/work/outside`, its token and the file the hooks read)
+- `outside-api.ts` (`POST /api/work/outside`, its token and the file the hooks read) with `outside-hook.test.ts` (the plugin's script against the route)
 - `notices.ts` (other machines' conversations told of here, `work_told` in `space.db`) with `notices.test.ts`
 - `api.ts` (`/api/work*`, `/api/peer/conversations/:id/asks` and `/answer`).
 

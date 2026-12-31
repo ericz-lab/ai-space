@@ -37,7 +37,7 @@ An app is read and changed in its source checkout, never in a deployed copy, als
 
 ## Repository Map
 
-One line per directory. Before you change one, read its section in docs/repository-map.md (file by file, with any checks of its own) and the doc named here. `scripts/agents-map.test.ts` fails when a directory lacks a line or a line names a missing path.
+One line per directory. Before you change one, read its section in docs/repository-map.md (file by file, with checks) and the doc named here. `scripts/agents-map.test.ts` fails on a missing line or path.
 
 - `.claude/` - launch config, the `verify-space` skill
 - `.githooks/` - `pre-push` runs `bun run check`
@@ -47,6 +47,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `desktop/` - Electron desktop client; docs/electron-desktop.md
 - `docs/` - design docs, indexed in docs/repository-map.md; `dev/` notes
 - `mobile/` - iPhone and Android clients; `mobile/ios/README.md`, `mobile/android/README.md`
+- `plugins/` - Claude Code plugins; docs/work.md
 - `release/` - Server archives, installers, desktop builds; docs/release.md
 - `scripts/` - repository scripts and checks; docs/prices.md
 - `skills/` - shared skills apps reference as `space:<name>`
