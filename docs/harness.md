@@ -59,9 +59,47 @@ Added by this harness: `control_request` `status` (the figures of `/status`) and
 
 A project's own are `AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, `.claude/skills/`, `.claude/agents/`, `.mcp.json`.
 
+## Permissions
+
+A tool says what a call will do (`Access` in `types.ts`); `permissions.ts` answers allow, ask or deny. Deny rules beat ask rules beat allow rules, then the mode decides:
+
+| | read in the work directories | read elsewhere | write | command | web page, MCP tool |
+| --- | --- | --- | --- | --- | --- |
+| `default` | runs | asks | asks | asks, unless it only reads | asks |
+| `acceptEdits` | runs | asks | runs in the work directories, else asks | runs in the sandbox; asks when it names a network program, `sudo` or throws work away, and always where there is no sandbox | asks |
+| `plan` | runs | asks | refused | refused, unless it only reads | asks; an MCP tool that does not call itself read-only is refused |
+| `bypassPermissions` | runs | runs | runs | runs, without the sandbox | runs |
+
+Writes to `.git`, `.mcp.json`, `.claude/settings*`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
+
+Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds.
+
+### Trusted projects
+
+`<home>/settings.json` is the person's; `.claude/settings.json` and `.claude/settings.local.json` of the repository and the directory are somebody else's words. Their deny and ask rules always count. Their hooks, allow rules, directories, environment and mode, and the servers of `.mcp.json`, count only when the person's own settings (or `--settings`) name the directory or one above it:
+
+```json
+{ "trustedDirectories": ["~/my-software"] }
+```
+
+Without that the person is told what was left out. A project can never switch `bypassPermissions` on.
+
+Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails or takes longer than its `timeout` (60 seconds) refuses nothing, and the person is told.
+
+MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth are not supported.
+
 ## Sandbox
 
-macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there. Writes go to the work directories and a temporary one; `.git/hooks` and `.git/config` stay read-only; the network follows the permission mode. `bypassPermissions` runs without. Where a machine has neither, commands ask.
+macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works. `bypassPermissions` runs without. Where a machine has neither, commands ask.
+
+- Writes go to the work directories, a temporary directory (`$TMPDIR`, not `/tmp`) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
+- `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*` stay read-only.
+- Everything can be read.
+- The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's own ports are always open, so a program in the sandbox reaches the services that run here.
+- macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
+- Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made; without the network each command has its own loopback.
+
+A command that cannot work inside asks to run outside (`outside_sandbox` of Bash).
 
 ## The eval
 
