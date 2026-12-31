@@ -181,6 +181,8 @@ class Reader {
     const start = this.i;
     const out: Word = { text: "", dynamic: false, glob: -1, raw: "" };
     const { src } = this;
+    /** Where the first `{` outside quotes is. */
+    let brace = -1;
     const add = (part: Word | null) => {
       out.text += part ? part.text : "$";
       if (part?.dynamic) out.dynamic = true;
@@ -234,12 +236,14 @@ class Reader {
       else if (c === "`") add(this.backtick(item));
       else {
         if ("*?[".includes(c) && out.glob < 0) out.glob = out.text.length;
-        if (c === "{" && /^\{\S*?(,|\.\.)/.test(src.slice(this.i, this.i + 500))) out.dynamic = true;
+        if (c === "{" && brace < 0) brace = this.i;
         out.text += c;
         this.i++;
       }
     }
     out.raw = src.slice(start, this.i);
+    // `{a,"b c"}` and `{1..3}` are several words. A comma in quotes counts too: too much is only asked about.
+    if (brace >= 0 && /,|\.\./.test(src.slice(brace, this.i))) out.dynamic = true;
     return out;
   }
 
@@ -445,7 +449,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   const unknown = `the words after ${name} are not known before it runs`;
   if (args.length === 1 && VERSIONED.has(name) && !args[0]!.dynamic && /^(--version|-v|-V|version)$/.test(texts[0]!)) return null;
   // `-v 'a[$(id)]'` runs what is in the brackets.
-  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && name === "printf" && a === args[0]))) return `${name} -v may run something`;
+  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
   if (SILENT.has(name)) return args.some((a) => a.secret) ? "it prints a secret" : null;
   if (args.some((a) => a.dynamic)) return unknown;
   // A file may be called `-delete`: a pattern at the start of a word could become a flag.
