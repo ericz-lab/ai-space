@@ -329,6 +329,13 @@ export class Engine {
     const text = wordsOf(said.content);
     const hook = await this.conv.hooks.prompt?.(text, signal);
     if (hook?.block) return this.end({ reason: "done", text: this.heldBack(said, hook.block) });
+    if (hook && signal.aborted) {
+      // The hook was stopped with the turn and has not judged the message; kept, it would go to the model with the next one.
+      this.sayBack(said);
+      this.p.out(this.lines.own("The message was stopped before a hook of this project had judged it, so the agent does not get it."));
+      this.p.out(this.lines.interrupted());
+      return this.end({ reason: "aborted" });
+    }
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
     this.sayBack(said, entry.uuid);

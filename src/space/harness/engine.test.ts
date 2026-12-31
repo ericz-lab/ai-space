@@ -397,6 +397,38 @@ test("a stop while the hook thinks leaves the message to a turn of its own", asy
   expect(await Bun.file(fileOf(engine.sessionId)).text()).not.toContain("SECRET");
 });
 
+test("a turn stopped while the hook judges its message does not keep the message", async () => {
+  const begun = join(root, "judging");
+  const slow = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `grep -q SECRET && { touch '${begun}'; sleep 5; echo 'no secrets' >&2; exit 2; } || exit 0` }] }] } });
+  const { say, lines, engine } = await start({ settings: slow });
+  const asked = model.requests.length, from = performance.now();
+  const turn = say("my SECRET is 4");
+  while (!(await Bun.file(begun).exists())) await Bun.sleep(10);
+  engine.interrupt();
+  expect(await turn).toMatchObject({ is_error: true, result: "" });
+  expect(performance.now() - from).toBeLessThan(3_000);
+  expect(model.requests.length).toBe(asked);
+  expect(repliedTo(lines)).toEqual(["my SECRET is 4"]);
+  expect(lines.find((l) => l.message?.model === "<synthetic>")!.message.content[0].text).toContain("the agent does not get it");
+  script("Hello.");
+  await say("hello");
+  expect(sent()).toContain("hello");
+  expect(sent()).not.toContain("SECRET");
+});
+
+test("a turn stopped before it asked the model keeps its message when no hook judges messages", async () => {
+  const other = JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "exit 0" }] }] } });
+  for (const settings of [undefined, other]) {
+    const { say, engine } = await start(settings ? { settings } : {});
+    const turn = say("fix the parser");
+    engine.interrupt();
+    await turn;
+    script("Which one?");
+    await say("the second one");
+    expect(sent()).toContain("fix the parser");
+  }
+});
+
 test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {
   script("ok", "ok");
   const names = async (o: Partial<HarnessOptions>) => {

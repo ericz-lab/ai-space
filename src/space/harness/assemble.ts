@@ -178,7 +178,9 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const hooksOf = async (s: Session): Promise<Conversation["hooks"]> => {
     if (!Object.values(settings.hooks).some((list) => list?.length)) return {};
     const { createHooks } = await import("./hooks.ts");
-    return createHooks(settings.hooks, { sessionId: s.head.id, cwd, mode: () => state.mode, env, note: o.note });
+    const { prompt, ...hooks } = createHooks(settings.hooks, { sessionId: s.head.id, cwd, mode: () => state.mode, env, note: o.note });
+    // Only where one judges messages: a stop keeps an unjudged message out of the conversation (engine.ts).
+    return settings.hooks.UserPromptSubmit?.length ? { ...hooks, prompt } : hooks;
   };
 
   const waited = servers && Promise.race([servers.ready, Bun.sleep(MCP_WAIT_MS)]).then(() => {});
