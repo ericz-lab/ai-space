@@ -9,6 +9,8 @@ const strip = at("strip");
 const CROSS = "M4 4l8 8M12 4l-8 8";
 const PLUS = "M8 3v10M3 8h10";
 let shown = -1;
+/** The person is typing an address: the page's own does not replace it. */
+let typing = false;
 
 function icon(path: string, label: string, act: BrowserAct): HTMLButtonElement {
   const b = document.createElement("button");
@@ -22,10 +24,13 @@ function icon(path: string, label: string, act: BrowserAct): HTMLButtonElement {
 
 for (const id of ["back", "forward", "reload"] as const) at(id).onclick = () => bar.act({ do: id });
 address.onfocus = () => address.select();
+address.oninput = () => { typing = true; };
+address.onblur = () => { typing = false; };
 address.onkeydown = (e) => {
   // Enter that ends an input method's word is not the address's.
   if (e.key !== "Enter" || e.isComposing) return;
   bar.act({ do: "go", text: address.value });
+  typing = false;
   address.blur();
 };
 
@@ -54,8 +59,8 @@ bar.onView((v) => {
   at<HTMLButtonElement>("forward").disabled = !v.forward;
   address.placeholder = v.words.address;
   address.setAttribute("aria-label", v.words.address);
-  // What is being typed stays, unless another tab came to the front.
-  if (document.activeElement !== address || shown !== v.active) address.value = v.url;
+  if (shown !== v.active) typing = false;
+  if (!typing) address.value = v.url;
   if (shown !== v.active && !v.url) address.focus();
   shown = v.active;
   strip.hidden = !v.task;

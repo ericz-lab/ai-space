@@ -1,6 +1,6 @@
 # Browser: pages an agent works in and the person can take over
 
-Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It needs [ego lite](#ego) on the machine, on the machine the work runs on. The person takes a page over at that machine's panel or at a hub's ([Across machines](#across-machines)). Not built: see [What is missing](#what-is-missing).
+Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It needs [ego lite](#ego), or [the desktop client](#in-the-client), on the machine the work runs on. The person takes a page over at that machine's panel or at a hub's ([Across machines](#across-machines)). Not built: see [What is missing](#what-is-missing).
 
 ## Problem
 
@@ -8,7 +8,7 @@ An agent's work on a website stops where only the person can go on: a sign-in, a
 
 ## Decision
 
-Each task is a space of its own in ego lite, on the machine that does the work. One side has the page at a time:
+Each task is a space of its own in ego lite, or a tab of the desktop client's browser, on the machine that does the work. One side has the page at a time:
 
 - **The agent** reads it as text and acts on numbered things (`space browser`, [cli.md](cli.md)).
 - **The person** has it after the agent's `ask`, or after pressing Take over at `/browser#<task>`. They see the page as pictures and answer with touches and text. While they have it, every act of the agent is refused, looking included, and an answer already on its way is dropped.
@@ -25,7 +25,23 @@ The first version started its own headless Chrome with fresh profiles. Sites met
 
 An account is one of ego's profiles (`space browser accounts`); without `--account` it is ego's default one. Sign-ins stay in ego.
 
+## In the client
+
+The desktop client has a browser of its own (Space › Browser): a window with tabs, the person's and those of agents' tasks side by side. It is the Chromium the client already carries, so nothing is installed for it. `space browser open --in client` opens a task there; without `--in`, ego is used where it is installed, else the client.
+
+- **Sign-ins** are kept in sessions of the browser's own (`persist:browser`, or `persist:browser-<account>` with `--account`), apart from every Space's. The person signs in once, by hand; the next task finds it.
+- **The link.** The client connects to the Space on this computer (`GET /api/browser/engine`), and to no other: agents elsewhere would work with the sign-ins kept here. One socket carries every task. When it closes, the tasks end. It is refused to an agent's token.
+- **Handing over.** The strip over a task's page says who has it, with Take Over and Give Back; `/browser#<task>` on a phone works as with ego.
+- **What a page sees.** Its pages name themselves Chrome, of the Chromium version they run on, as ego's do; an Electron name gets less from many sites, or nothing. This is the user agent and `navigator.userAgentData`. Nothing else is imitated: no `Sec-CH-UA` headers are sent (Electron sends none), and no check a site makes is answered for the person. Google does not support signing in from a browser inside an app and may refuse it; use ego or Chrome for such an account.
+- **Reading** is `look.ts`, run in an isolated world. It reads open shadow roots and frames of the same site; a frame of another site is only named. A covered thing is not clicked, and the answer says what covers it.
+- **Covered windows.** macOS stops the frames of a window nobody can see, and Chromium then holds clicks back. A task's page has focus emulation on, which keeps it drawing.
+
+Permissions a page asks for are refused, and so are downloads while an agent has the page. Closing the window while tasks are open only hides it.
+
 ## Reading a page
+
+What follows is ego's.
+
 
 The text is ego's own snapshot: things that can be acted on are numbered (`@3`), and a password shows only as filled. It is cut at 20,000 characters. ego 0.6.6.20 writes `[ref=3, …]` instead; that is turned into `@3 […]`.
 
@@ -75,3 +91,4 @@ Tried on 2026-12-29 from a Mac as the hub with ThinkBook as the peer, both tempo
 - Uploads and downloads from the phone, and saving a QR code shown on the page.
 - Tasks surviving a restart of the Server.
 - A place in the panel; the link comes in a notification.
+- In the client: Chrome extensions, saved passwords, frames of other sites in what an agent reads, and a browser on a machine without the client running.

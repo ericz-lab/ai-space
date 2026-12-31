@@ -360,6 +360,7 @@ Agents' browser (docs/browser.md):
 - `service.ts` (`BrowserService`: the tasks, who has a page, the person's `Viewer` and its pacing)
 - `api.ts` (the routes under `/api/browser`, and at a hub the same for a peer's pages)
 - `ego.ts` (finding ego lite, its profiles, one script per task and the loopback socket it calls back on), `bridge.ts` (that script, sent to ego as text)
+- `client.ts` (`ClientDoor`: the desktop client's socket and its pages, docs/browser.md#in-the-client), `page.ts` (what a page is, in either browser)
 - `testing-ego.ts` (a stand-in for `ego-browser`, for the tests of the hand-over)
 
 The person's page is `src/web/public/browser.html` at `/browser#<task>` (`#<peer>/<task>` at a hub); the command is `src/cli/browser.ts`.
