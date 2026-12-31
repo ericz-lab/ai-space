@@ -136,6 +136,8 @@ function cliRow(c: ReadinessCli, r: Readiness): SetupRow[] {
   // The gateway's models run in a Claude Code nobody signed in to. A peer's is installed on the peer.
   const signIn = r.state !== "needs-claude";
   const act: SetupRow["act"] = r.machine ? { kind: "page", label: "talk.setup.install", href: from.page } : { kind: "install", label: signIn ? "talk.setup.installSignIn" : "talk.setup.installOnly", runtime: c.kind };
+  // There it is a program to install, not an account to have.
+  if (!signIn && c.cli === "claude") return [{ key: c.cli, mark, name, says: "talk.setup.claudeRuns", act }];
   return [{ key: c.cli, mark, title: known.title, says: known.uses, act }];
 }
 
