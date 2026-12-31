@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realTarget } from "./real-path.ts";
@@ -49,8 +49,10 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     const before = realpathSync(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
     try {
       const later = findSandbox({ ...process.env, HOME: person });
+      // With bubblewrap a very full /tmp takes nothing new: each thing in it would be a mount for every command.
+      const open = box.kind !== "bubblewrap" || readdirSync("/tmp").length <= 200;
       const go = (command: string) => Bun.spawnSync(later.wrap(command, { cwd, writable: [cwd], network: false }), { cwd }).exitCode;
-      expect([go(`echo x > ${name}`), go(`cat ${name} && echo y >> ${name}`), go(`echo x > ${before}/x`), go(`rmdir ${before}`), go(`mv ${before} ${name}-moved`)].map((code) => code === 0)).toEqual([true, true, false, false, false]);
+      expect([go(`echo x > ${name}`), go(`cat ${name} && echo y >> ${name}`), go(`echo x > ${before}/x`), go(`rmdir ${before}`), go(`mv ${before} ${name}-moved`)].map((code) => code === 0)).toEqual([open, open, false, false, false]);
     } finally {
       for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
     }
@@ -108,14 +110,31 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
 
   test("a program outside is not reached: no signal, no job of the system", () => {
     const outside = Bun.spawn(["sleep", "20"]);
-    // In bubblewrap the processes are shared on purpose, so that a server started in one command can be stopped in the next.
+    expect(run(`kill ${outside.pid}`).code).not.toBe(0);
     if (box.kind === "seatbelt") {
-      expect(run(`kill ${outside.pid}`).code).not.toBe(0);
       expect(run(`launchctl submit -l harness.sandbox.test -- /usr/bin/touch ${base}/x`).code).not.toBe(0);
       expect(run(`osascript -e 'do shell script "touch ${base}/x"'`).code).not.toBe(0);
       expect(run("defaults write harness.sandbox.test a b").code).not.toBe(0);
     }
+    expect([outside.exitCode, outside.signalCode]).toEqual([null, null]);
     outside.kill();
     expect(existsSync(join(base, "x"))).toBe(false);
+  });
+
+  test.skipIf(process.platform !== "linux")("no socket of a program outside is reached, with the network neither", () => {
+    const dir = mkdtempSync("/tmp/harness-socket-"), socket = join(dir, "s");
+    const server = Bun.listen({ unix: socket, socket: { data() {} } });
+    const box = findSandbox({ ...process.env, HOME: person, SPACE_HARNESS_HOME: join(person, "harness") });
+    const program = `for (const unix of ${JSON.stringify([socket, "/run/docker.sock", "/run/systemd/private", `/run/user/${process.getuid!()}/bus`])}) await Bun.connect({ unix, socket: { data() {} } }).then(() => console.log("reached", unix), () => {});`;
+    writeFileSync(join(cwd, "sockets.ts"), program);
+    try {
+      for (const network of [false, true]) {
+        const p = Bun.spawnSync(box.wrap(`"${process.execPath}" sockets.ts; echo end`, { cwd, writable: [cwd], network }), { cwd });
+        expect(p.stdout.toString().trim()).toBe("end");
+      }
+    } finally {
+      server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

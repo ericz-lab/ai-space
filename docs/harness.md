@@ -107,6 +107,8 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 - macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
 - macOS does not hide the environment that other programs of the person were started with, so a token passed that way can be read.
 - Linux: `bwrap` cannot close single ports. Without the network a command reaches nothing of this machine; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
+- Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out. Where `/tmp` holds more than 200 things it is read-only, and commands use `$TMPDIR`.
+- Linux: Ubuntu 23.10 and later refuse `bwrap` its namespaces, and commands ask as if there were no sandbox. This allows them to `bwrap` alone, as the packages of Chrome, VS Code and others do for theirs: a file `/etc/apparmor.d/bwrap` with `abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }`, then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`.
 - Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made; without the network each command has its own loopback.
 
 A command that cannot work inside asks to run outside (`outside_sandbox` of Bash).
@@ -122,7 +124,7 @@ A task ([scripts/harness-eval/tasks/](../scripts/harness-eval/tasks/)) is a dire
 
 - **The model** is `--model`, a `provider/model` of the workspace's `gateway.yaml` (`new-api/deepseek-flash`). The engines get the address of a relay on this machine, which adds the key: no engine, command or transcript holds it. The relay counts tokens the same way for both, refuses other models, and plays faults: an overload, a request that is too long, an answer that breaks off.
 - **Nothing of the person's.** Each run has a temporary home, no login and no settings; every other host is refused and named in the report.
-- **Model-written commands** run in a sandbox: `space` in its own, `claude` and every check inside an outer one (`sandbox.ts`) that writes only to the run's directory, cannot read the person's home and reaches only this machine. A request to leave the sandbox, and an approval no task lists, is refused and reported. macOS only.
+- **Model-written commands** run in a sandbox: `space` in its own, `claude` and every check inside an outer one (`sandbox.ts`) that writes only to the run's directory, cannot read the person's home and reaches only this machine. A request to leave the sandbox, and an approval no task lists, is refused and reported. macOS, and Linux with `bwrap` and `socat`.
 - **`--json`** keeps the results after each run, so a run that was cut short goes on where it was; `--redo <glob>` does some again. `--checkout <dir>` runs `space` from another checkout, such as an export of one commit, so that a half-written edit is not measured. Beside it are the report (`out.md`: passes by feature and task, failed checks, model calls, tokens, cache share, time) and the transcripts of failed runs.
 - A feature an engine lacks by design is `n/a`, with the reason, and counts for nothing.
 

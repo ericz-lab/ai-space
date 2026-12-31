@@ -223,27 +223,61 @@ function seatbelt({ writable, readOnly, secret, ports, agent, network, shared }:
 // ---------------------------------------------------------------- Linux
 
 /**
- * The arguments of `bwrap`. No pid namespace and no `--die-with-parent`: a server that a command starts in the
- * background goes on after it; no `--new-session`, so that whoever started it can end its whole process group.
- * Without the network each command has a loopback of its own: such a server is not reached from the next one.
+ * The arguments of `bwrap`. A pid namespace of its own: else `pkill node` ends the person's programs too. What a
+ * command leaves behind with `&` ends with it; a server is started with `run_in_background`. No `--new-session`, so
+ * that whoever started it can end its whole process group.
+ * Without the network each command has a loopback of its own: a server in one is not reached from the next one.
  * Mounts are over what exists; a file that does not exist yet cannot be kept from being made, so a new `.mcp.json`
  * in a work directory is possible here, unlike on macOS. In a user namespace of its own a command does not get the
  * environment of processes outside. Ports cannot be told apart: with the network the Space's Server is reached,
  * without it nothing of this machine is.
+ * A read-only mount does not keep a command from a socket in it, and neither does having no network: Docker's gives
+ * root to its group, the user's D-Bus starts programs outside, tmux's types into the person's terminal. So `/run`,
+ * where they are, is empty but for what names are looked up with, and so is what holds a socket in `/tmp`.
  */
-function bubblewrap({ writable, readOnly, secret, network, shared }: Rules, cwd: string): string[] {
+function bubblewrap({ writable, readOnly, secret, agent, network, shared }: Rules, cwd: string): string[] {
   const present = (paths: string[]) => paths.filter((path) => existsSync(path));
-  // A mount point cannot be renamed, so `.git` as one keeps the files in it where their own mounts are.
-  const pinned = present([...new Set(readOnly.map(dirname))]).filter((dir) => !writable.includes(dir) && writable.some((root) => within(root, dir)));
+  // A mount point cannot be renamed. The directories above a kept file are ones too: else `mv .git g`, or `mv data d` above an app's keys, would leave its mount behind for the next command.
+  const above = (path: string): string[] => (writable.some((root) => within(root, dirname(path))) && !writable.includes(dirname(path)) ? [dirname(path), ...above(dirname(path))] : []);
+  const pinned = [...new Set(present([...readOnly, ...secret]).flatMap(above))];
   const bind = (kind: "--bind" | "--ro-bind") => (path: string) => [kind, path, path];
   return [
-    ...["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-ipc", "--unshare-user"],
+    ...["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-ipc", "--unshare-pid", "--unshare-user"],
     ...(network ? [] : ["--unshare-net"]),
-    ...(shared ? [...bind("--bind")(shared.dir), ...present(shared.taken).flatMap(bind("--ro-bind"))] : []),
+    ...["--tmpfs", "/run"],
+    ...present(RUN_KEPT).flatMap(bind("--ro-bind")),
+    ...(shared ? sharedMounts(shared) : []),
     ...present(writable).sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
     ...pinned.sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
     ...present(readOnly).flatMap(bind("--ro-bind")),
-    ...present(secret).flatMap((path) => (statSync(path).isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path])),
+    ...present(secret).flatMap(hide),
+    ...(agent ? present([agent]).flatMap(bind("--ro-bind")) : []),
     ...["--chdir", cwd, "--"],
   ];
+}
+
+/** Of `/run`: the name servers, and where NixOS has its programs. */
+const RUN_KEPT = ["/run/systemd/resolve", "/run/resolvconf", "/run/NetworkManager/resolv.conf", "/run/current-system", "/run/opengl-driver"];
+const hide = (path: string) => (statSync(path).isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]);
+
+/** Whether this is a socket or a directory with one at most two levels down (`tmux-1000/default`, `ssh-x/agent.1`). What cannot be read is not reached either. */
+function holdsSocket(path: string, depth = 2): boolean {
+  try {
+    const stat = lstatSync(path);
+    if (stat.isSocket()) return true;
+    return depth > 0 && stat.isDirectory() && readdirSync(path, { withFileTypes: true }).some((e) => e.isSocket() || (e.isDirectory() && holdsSocket(join(path, e.name), depth - 1)));
+  } catch {
+    return false;
+  }
+}
+
+/** More mounts than this take longer than most commands: 1155 took 0.6 s each time, 200 take 0.02 s. */
+const MAX_TAKEN = 200;
+
+/** `/tmp` with what was there kept, or, where that is too much to mount one by one, `/tmp` as it is and nothing new in it. What holds a socket now is hidden either way, also what came later: the person's programs go on. */
+function sharedMounts({ dir, taken }: Shared): string[] {
+  const kept = taken.filter((path) => existsSync(path));
+  const sockets = readdirSync(dir).map((name) => join(dir, name)).filter((path) => holdsSocket(path));
+  const mounts = kept.length > MAX_TAKEN ? [] : ["--bind", dir, dir, ...kept.filter((path) => !sockets.includes(path)).flatMap((path) => ["--ro-bind", path, path])];
+  return [...mounts, ...sockets.flatMap(hide)];
 }

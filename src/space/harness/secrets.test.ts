@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createPermissions } from "./permissions.ts";
@@ -56,7 +56,9 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     for (const path of SECRET) expect({ path, out: (await run(`cat ~/${path}`)).out }).toEqual({ path, out: "" });
     for (const path of PUBLIC) expect({ path, out: (await run(`cat ~/${path}`)).out }).toEqual({ path, out: "open" });
     for (const command of ["cat link", "cp ~/.ai-space/.env b; cat b", "ln ~/.ai-space/.env c; cat c", "grep -rh HIDDEN ~", "echo $SPACE_APP_TOKEN"]) expect({ command, out: (await run(command)).out }).toEqual({ command, out: "" });
-    for (const command of ["cat .env", "mv run r; cat r/operator-token", "mv data d; cat d/shop/space.env"]) expect({ command, out: (await run(command, space)).out }).toEqual({ command, out: "" });
+    for (const command of ["cat .env", "mv run r; cat r/operator-token", "mv data d; cat d/shop/space.env", "mv data/shop data/s", "cat d/shop/space.env data/s/space.env r/operator-token"]) expect({ command, out: (await run(command, space)).out }).toEqual({ command, out: "" });
+    // Moved, they would be open to the next command.
+    for (const path of SECRET) expect({ path, there: existsSync(join(person, path)) }).toEqual({ path, there: true });
   }, 20_000);
 
   test.skipIf(process.platform !== "darwin")("the Space's Server is not reached, other ports are", async () => {
