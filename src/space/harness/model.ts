@@ -116,7 +116,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
-      let adapted = 0;
+      const refusals = { all: 0, pictures: 0 };
       let unknown = 0;
       for (let attempt = 1; ; ) {
         if (request.signal.aborted) throw new ModelError("aborted", "stopped");
@@ -128,8 +128,8 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
           if (failure.kind === "overflow") learnWindow(request, failure.message);
-          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted, options.onNote)) {
-            adapted++;
+          if (!delivered && refusals.all < MAX_ADAPTATIONS && adapt(failure, request, known, refusals, options.onNote)) {
+            refusals.all++;
             continue;
           }
           const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network" || failure.kind === "other";
@@ -210,6 +210,9 @@ function watchdog(outer: AbortSignal, idleMs: number, stallMs: number) {
 }
 
 // ---------------------------------------------------------------- the request
+
+/** Refusals of one request until now that were answered by a changed one; `pictures`: those about a bad picture. */
+type Refusals = { all: number; pictures: number };
 
 /** What a model's refusals taught about it. */
 type Learnt = {
@@ -383,8 +386,8 @@ const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maxi
 /** "messages.8.content.1.image.source", "messages.2.content.0.tool_result.content.1.image.source". */
 const PLACE = /messages[.[](\d+)\]?\.content[.[](\d+)\]?(?:(?:\.tool_result)?\.content[.[](\d+))?/;
 
-/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. `before`: refusals of this request until now. False when it holds none. */
-function dropImages(said: string, request: ModelRequest, known: Learnt, before: number): boolean {
+/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. False when the request holds none. */
+function dropImages(said: string, request: ModelRequest, known: Learnt, before: Refusals): boolean {
   const messages = wireMessages(request, known);
   const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
   const all = byMessage.flat();
@@ -405,15 +408,17 @@ function dropImages(said: string, request: ModelRequest, known: Learnt, before: 
   const inner: unknown = place?.[3] && Array.isArray(block?.content) ? block.content[Number(place[3])] : block;
   const named = isFields(inner) ? picturesIn(inner) : [];
   // Without a place it is most likely among the last ones: the vendor took the others before. The turn must not end for
-  // a picture, so the third refusal takes all that are left.
-  const bad = before > 1 ? all : named.length ? named : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  // a picture, so all that are left go when the third refusal names none, and at the last try.
+  const lastTry = before.all === MAX_ADAPTATIONS - 1;
+  const bad = named.length && !lastTry ? named : before.pictures > 1 || lastTry ? all : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  before.pictures++;
   const reason = clip(said.replace(/^messages[.[]\S*:\s*/, "").replace(/\s*\(HTTP \d+\)$/, "").replace(/\.$/, ""), 200);
   for (const data of bad) known.badImages.set(data, `[the model service refused this picture, so it was left out here: ${reason}. A smaller copy or another format may work.]`);
   return true;
 }
 
-/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. `before`: how often it did so for this request. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number, note?: (text: string) => void): boolean {
+/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. */
+function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: Refusals, note?: (text: string) => void): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
   const sentMax = outputLimit(request, known);

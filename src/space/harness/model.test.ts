@@ -465,6 +465,24 @@ describe("what a refusal teaches", () => {
       const reason = "[the model service refused this picture, so it was left out here: At least one of the image dimensions exceed max allowed size: 8000 pixels. A smaller copy or another format may work.]";
       expect(sent.map((s) => shown(s.body))).toEqual([["TALL", "GOOD", "TALL 2"], [reason, "GOOD", "TALL 2"], [reason, "GOOD", reason]]);
     });
+    test("only refusals about pictures count, and one whose place is named never takes the others with it", async () => {
+      const tools = ["mcp__a__one", "mcp__a__two"].map((name) => ({ name, description: "", input_schema: { type: "object" as const, properties: {} } }));
+      const schema = () => refuse(400, "tools.0.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level");
+      const pictures = (sent: { body: Json }[]) => shown(sent.at(-1)!.body).filter((p) => !p.startsWith("["));
+      const messages = [user("a", shot("GOOD")), assistant("x"), user("b", shot("BAD 1"), shot("BAD 2"), shot("BAD 3"), shot("BAD 4")), assistant("y"), user("c", shot("LAST"))];
+      const tall = (n: number) => refuse(400, `messages.2.content.${n}.image.source.base64.data: At least one of the image dimensions exceed max allowed size: 8000 pixels`);
+      const named = client([schema(), schema(), tall(1), tall(2), tall(3), tall(4), ok()]);
+      await named.model.answer(request({ messages, tools }));
+      expect(pictures(named.sent)).toEqual(["GOOD", "LAST"]);
+      const unnamed = client([schema(), schema(), refuse(400, "Could not process image"), ok()]);
+      await unnamed.model.answer(request({ messages, tools }));
+      expect(pictures(unnamed.sent)).toEqual(["GOOD", "BAD 1", "BAD 2", "BAD 3", "BAD 4"]);
+      // More of them than there are tries: the turn does not end for that.
+      const many = [user(...Array.from({ length: 20 }, (_, i) => shot(`P${i}`)))];
+      const all = client([...Array.from({ length: 12 }, (_, i) => refuse(400, `messages.0.content.${i}.image.source: too large`)), ok()]);
+      await all.model.answer(request({ messages: many }));
+      expect(pictures(all.sent)).toEqual([]);
+    });
     test("refused whatever is left out: the turn goes on without any, and says so in the end when it is not about them", async () => {
       const messages = ["1", "2", "3", "4", "5"].flatMap((n) => [user("see", shot(n)), assistant("ok")]).concat(user("go on"));
       const odd = () => refuse(400, "bad image");
