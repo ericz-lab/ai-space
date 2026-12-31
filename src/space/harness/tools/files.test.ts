@@ -99,6 +99,32 @@ describe("Read", () => {
     expect((await call(readTool, { file_path: "no/where.ts" }, ctx)).text).toContain(`${ctx.root} is the last part that exists`);
   });
 
+  test("refuses a picture that is too large to look at, or broken", async () => {
+    const ctx = fresh();
+    const png = (w: number, h: number) => {
+      const b = new Uint8Array(PNG);
+      new DataView(b.buffer).setUint32(16, w);
+      new DataView(b.buffer).setUint32(20, h);
+      return b;
+    };
+    const jpeg = (w: number, h: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x23, 0x28, ...Array(0x2326).fill(1), 0xff, 0xc4, 0, 3, 0, 0xff, 0xff, 0xc2, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0, 0xff, 0xd9]);
+    const gif = (w: number, h: number) => new Uint8Array([...Buffer.from("GIF89a"), w & 255, w >> 8, h & 255, h >> 8, 0, 0, 0, 0x3b]);
+    const webp = (kind: string, ...body: number[]) => new Uint8Array([...Buffer.from("RIFF"), 40, 0, 0, 0, ...Buffer.from(`WEBP${kind}`), 20, 0, 0, 0, ...body, ...Array(20 - body.length).fill(0)]);
+    const le = (n: number) => [n & 255, n >> 8];
+    const read = async (bytes: Uint8Array) => {
+      writeFileSync(join(ctx.root, "p"), bytes);
+      const got = await call(readTool, { file_path: "p" }, ctx);
+      return got.isError ? got.text : "shown";
+    };
+    for (const make of [png, jpeg, gif, (w: number, h: number) => webp("VP8 ", 0, 0, 0, 0x9d, 1, 0x2a, ...le(w), ...le(h)), (w: number, h: number) => webp("VP8X", 0, 0, 0, 0, ...le(w - 1), 0, ...le(h - 1), 0)]) {
+      expect(await read(make(1280, 8000))).toBe("shown");
+      expect(await read(make(1280, 12000))).toMatch(/1280 x 12000 .*8000.*sips -Z 1600/s);
+    }
+    const bits = (1280 - 1) | ((12000 - 1) << 14);
+    expect(await read(webp("VP8L", 0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, bits >>> 24))).toContain("1280 x 12000");
+    for (const broken of [PNG.subarray(0, 40), PNG.subarray(0, 20), jpeg(1, 1).subarray(0, 60), png(0, 5)]) expect(await read(broken)).toContain("damaged");
+  });
+
   test("reads UTF-16", async () => {
     const ctx = fresh();
     writeFileSync(join(ctx.root, "u.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("héllo\nyou", "utf16le")]));

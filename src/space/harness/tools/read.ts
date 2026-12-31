@@ -13,6 +13,8 @@ const MAX_LINE = 2000;
 const MAX_CHARS = 80_000;
 /** The API refuses a larger picture. */
 const MAX_IMAGE_BYTES = 3_750_000;
+/** And one with a longer side; a refusal would end the sight of every other picture too. */
+const MAX_IMAGE_SIDE = 8000;
 /** Past this the lines after the ones asked for are not counted. */
 const COUNT_BYTES = 200 * 1024 * 1024;
 
@@ -61,6 +63,32 @@ async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be"
   return out;
 }
 
+/** Width and height as the picture's header has them; null when there is none, or the file breaks off. */
+function sizeOf(type: string, bytes: Uint8Array): [width: number, height: number] | null {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  try {
+    if (type === "image/png") return b.includes("IEND") ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null;
+    if (type === "image/gif") return [b.readUInt16LE(6), b.readUInt16LE(8)];
+    if (type === "image/webp") {
+      const kind = b.toString("latin1", 12, 16);
+      if (kind === "VP8X") return [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1];
+      if (kind === "VP8 ") return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+      const bits = b.readUInt32LE(21);
+      return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+    }
+    // JPEG: one segment after the other, up to the one that begins the frame.
+    for (let at = 2; ; ) {
+      if (b.readUInt8(at) !== 0xff) return null;
+      const mark = b.readUInt8(at + 1);
+      if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) return [b.readUInt16BE(at + 7), b.readUInt16BE(at + 5)];
+      at += mark === 0xff ? 1 : 2 + b.readUInt16BE(at + 2);
+    }
+  } catch {
+    // Read past the end.
+    return null;
+  }
+}
+
 const EXAMPLES: Record<string, string> = {
   ".pdf": "With Bash, `pdftotext file.pdf -` prints its text when that program is installed.",
   ".zip": "With Bash, `unzip -l` lists what is in it.",
@@ -82,8 +110,12 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
   const head = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
   const image = sniffImage(head);
   if (image) {
-    if (info.size > MAX_IMAGE_BYTES) return failed(`${path} is a picture of ${(info.size / 1e6).toFixed(1)} MB; at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown. Make a smaller copy with Bash first (macOS: \`sips -Z 1600 in.png --out small.png\`; ImageMagick: \`magick in.png -resize 1600x1600 small.png\`) and Read that.`);
-    const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+    const smaller = "Make a smaller copy with Bash first (macOS: `sips -Z 1600 in.png --out small.png`; ImageMagick: `magick in.png -resize 1600x1600 small.png`) and Read that.";
+    if (info.size > MAX_IMAGE_BYTES) return failed(`${path} is a picture of ${(info.size / 1e6).toFixed(1)} MB; at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown. ${smaller}`);
+    const bytes = await file.bytes(), size = sizeOf(image, bytes);
+    if (!size?.[0] || !size[1]) return failed(`${path} begins like a picture (${image}), but it is damaged or not complete, so it cannot be shown. Make or fetch it again.`);
+    if (Math.max(...size) > MAX_IMAGE_SIDE) return failed(`${path} is a picture of ${size[0]} x ${size[1]} pixels; at most ${MAX_IMAGE_SIDE} a side can be shown. ${smaller} To keep a long page legible, cut it into parts instead (\`magick in.png -crop x2000 +repage part-%d.png\`).`);
+    const data = Buffer.from(bytes).toString("base64");
     ctx.files.saw(path, info.mtimeMs);
     return {
       content: [{ type: "text", text: `The picture ${path} (${image}, ${info.size.toLocaleString("en-US")} bytes):` }, { type: "image", source: { type: "base64", media_type: image, data } }],
