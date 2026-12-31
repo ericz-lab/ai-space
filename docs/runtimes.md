@@ -533,7 +533,7 @@ runtimes:
 - **Sessions** are the harness's own files, in `SPACE_HARNESS_HOME`, else `harness/` in the workspace. `harness-transcript.ts` reads one as the lines of a Claude Code transcript, so the panel's history and the Develop page's transcript and rewind have no second form to know.
 - **Status**: always installed; it counts as signed in while the gateway can answer.
 
-`space-harness.test.ts` runs it against stand-ins that speak the protocol (`testing-live.ts`, `testing.ts`) and a real gateway over a stand-in vendor.
+`space-harness.test.ts` runs it against stand-ins that speak the protocol (`testing-live.ts`, `testing.ts`) and a real gateway over a stand-in vendor; `space-harness-real.test.ts` starts the real command through the registry, over the gateway and a scripted Messages server.
 
 ## Compact and side questions
 
