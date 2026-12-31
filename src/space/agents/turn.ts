@@ -17,9 +17,10 @@ import type { RunTrigger } from "./runs.ts";
 
 /**
  * The runtime a run records that has none behind it: ai-space opened it to ask the person something before a turn
- * may start, or to show why one did not (runs.ts `ask`, `refuse`).
+ * may start, or to show why one did not (runs.ts `ask`, `refuse`). Not a name `runtimes.yaml` allows: a runtime called
+ * `space` had its turns taken for these, without a time limit or a usage row, and their answers left off the page.
  */
-export const NO_RUNTIME = "space";
+export const NO_RUNTIME = "(none)";
 
 /** An agent id's parts: `app/name` split at its first slash (`name` empty when there is none). */
 export function agentParts(id: string): { app: string; name: string } {

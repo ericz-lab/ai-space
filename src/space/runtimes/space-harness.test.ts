@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_RUNTIME } from "../agents/turn.ts";
 import { GATEWAY_PREFIX, createGatewayRoutes } from "../gateway/api.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
@@ -13,7 +14,7 @@ import { RuntimeRegistry } from "./registry.ts";
 import { createSpaceHarness, spaceHarnessCommand } from "./space-harness.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import { fakeModelBin } from "./testing.ts";
-import { type ChatHandle, type ChatTurn, type RuntimeAdapter, type SpaceHarnessSpec, Unsupported, chatFeatures } from "./types.ts";
+import { type ChatHandle, type ChatTurn, type RuntimeAdapter, type SpaceHarnessSpec, RUNTIME_NAME_PATTERN, Unsupported, chatFeatures } from "./types.ts";
 
 /** ai-space's own harness as a runtime: the process it starts is a stand-in for Claude Code's protocol, which it speaks. No network, no real key. */
 
@@ -98,6 +99,11 @@ describe("runtimes.yaml: kind: space-harness", () => {
     expect(rt).toMatchObject({ kind: "space-harness", backend: "local", capabilities: { complete: false, agent: true, chat: true } });
     expect(chatFeatures(rt)).toEqual({ plan: true, effort: true, steer: true, fork: true, compact: true, aside: true });
     await expect(rt.complete({ prompt: "x", system: "", model: "m", tag: "t", tools: [], timeoutMs: 1, maxTokens: 1 })).rejects.toThrow(Unsupported);
+  });
+
+  test("may be called space: its turns are not taken for the runs that have no runtime", () => {
+    expect(RUNTIME_NAME_PATTERN.test("space")).toBe(true);
+    expect(RUNTIME_NAME_PATTERN.test(NO_RUNTIME)).toBe(false);
   });
 
   test("the status table: usable while the gateway can answer", async () => {
