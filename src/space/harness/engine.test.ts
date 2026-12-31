@@ -78,6 +78,36 @@ test("/clear begins another session, and the old one is still there to resume", 
   expect(sent()).toContain("the first words");
 });
 
+test("/clear stops the old conversation's agents and says so; its commands go on, and the new one knows them", async () => {
+  script(
+    { tools: [
+      { name: "Agent", input: { description: "delete logs", prompt: "OLD JOB", run_in_background: true } },
+      { name: "Bash", input: { command: "until [ -f go.txt ]; do sleep 0.05; done; echo built", description: "build", run_in_background: true } },
+    ] },
+    { when: (r) => of(r, "OLD JOB"), hang: true },
+    "Both work.",
+    "I see it.",
+    { when: (r) => lastWords(r.messages).includes("built"), text: "It is built." },
+  );
+  const { say, lines, engine } = await start();
+  await say("start both");
+  await until(() => model.requests.some((r) => of(r, "OLD JOB")), "the agent's request");
+  const asked = model.requests.length;
+  const jobs = lines.filter((l) => l.subtype === "task_started").map((l) => l.task_id as string);
+  const { result } = await say("/clear");
+  expect(result).toContain("delete logs");
+  expect(result).toContain("build");
+  expect(model.requests.length).toBe(asked);
+  // Under the new conversation's id, or a client would keep the list with the one that is gone.
+  expect(lines.filter((l) => l.subtype === "task_updated")).toMatchObject([{ task_id: jobs[0], patch: { status: "stopped" }, session_id: engine.sessionId }]);
+  await say("what runs?");
+  expect(sent()).toContain(jobs[1]!);
+  expect(sent()).not.toContain(jobs[0]!);
+  await Bun.write(join(cwd, "go.txt"), "");
+  await until(() => lines.at(-1)!.result === "It is built.", "the command's report");
+  expect(sent().split("still running").length).toBe(2);
+});
+
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
   await Bun.write(join(cwd, "a.txt"), "alpha\n");
   script(

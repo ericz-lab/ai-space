@@ -107,6 +107,7 @@ const ASIDE_TURNS = 10;
 const ASIDE_TOOLS = new Set(["Read", "Glob", "Grep", "Bash", "WebFetch", "Skill"]);
 /** The rules see only a folder written to; the person says yes to more than that (tools/sessions.ts). */
 const STARTS = "it starts another session, which works on by itself and may change files in its folder without asking you";
+const HANDED_OVER = "Background commands started before this conversation are still running";
 const CLOSED = "Nobody can answer any more: the person's side has closed. Go on without this call, and say in your answer what was left out.";
 
 export class Engine {
@@ -119,6 +120,8 @@ export class Engine {
   private readonly taken = new Set<Said>();
   private readonly reports: { job: JobView; text: string }[] = [];
   private mail = false;
+  /** What the agent must be told of work begun before this conversation. Said once, with the first turn. */
+  private news: string | undefined;
   private running: { stop: AbortController; done: Promise<void> } | null = null;
   private readonly cards = new Map<string, (answer: PersonAnswer) => void>();
   private serial = 0;
@@ -323,6 +326,7 @@ export class Engine {
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
     this.sayBack(said, entry.uuid);
+    this.tellNews();
     if (skill) this.meta(reminder(skill));
     if (hook?.context) this.meta(reminder(hook.context));
     await this.work(signal);
@@ -334,6 +338,7 @@ export class Engine {
     const mails = this.takeMail();
     if (!reports.length && !mails.length) return;
     await this.begin(signal);
+    this.tellNews();
     for (const { job, text } of reports) {
       this.meta({ type: "text", text });
       this.p.out(this.lines.jobEnded(job));
@@ -349,6 +354,11 @@ export class Engine {
 
   private meta(block: TextBlock): string {
     return this.conv.session.append({ type: "message", meta: true, message: { role: "user", content: [block] } }).uuid;
+  }
+
+  private tellNews(): void {
+    if (this.news) this.meta(reminder(this.news));
+    this.news = undefined;
   }
 
   private async skillIn(text: string): Promise<string | undefined> {
@@ -644,10 +654,30 @@ export class Engine {
     this.conv.presence.state("busy");
     this.touched.length = 0;
     this.writes = 0;
+    this.news = undefined;
+  }
+
+  /**
+   * After `/clear`: agents and swarms of the old conversation are stopped, for nobody would know what their reports
+   * and questions are about. Its background commands go on, a dev server mostly, and report to the new one.
+   */
+  private leave(): string {
+    const { jobs } = this.p;
+    const running = jobs.list().filter((j) => j.status === "running");
+    const agents = running.filter((j) => j.kind === "agent"), commands = running.filter((j) => j.kind !== "agent");
+    for (const j of agents) jobs.stop(j.id);
+    this.reports.splice(0, this.reports.length, ...this.reports.filter((r) => r.job.kind !== "agent"));
+    const named = (list: JobView[]) => list.map((j) => `${j.description} (${j.id})`).join("; ");
+    if (commands.length) this.news = `${HANDED_OVER}: ${named(commands)}. BashOutput shows what one wrote, KillShell stops it, and you are told when it ends.`;
+    return [agents.length ? `Stopped with the old conversation: ${named(agents)}.` : "", commands.length ? `Still running: ${named(commands)}.` : ""].filter(Boolean).join("\n");
   }
 
   private async commandTurn(c: Command, signal: AbortSignal): Promise<void> {
-    if (c.name === "clear") return this.end({ reason: "done" });
+    if (c.name === "clear") {
+      const words = this.leave();
+      if (words) this.p.out(this.lines.own(words));
+      return this.end({ reason: "done", text: words });
+    }
     if (c.name === "compact") {
       const error = await this.compact(c.args, signal);
       return this.end(error === null ? { reason: "done" } : { reason: signal.aborted ? "aborted" : "error", error });
