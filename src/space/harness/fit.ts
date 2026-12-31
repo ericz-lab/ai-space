@@ -4,22 +4,21 @@ import type { Effort, Message, ModelClient, Session, Todo, ToolSpec } from "./ty
 
 /** Keeps one session within its model's window (compact.ts). */
 export class Fit implements NonNullable<LoopOptions["compaction"]> {
-  /** Results cut short once stay cut, so that what was sent stays the same; the session keeps them for its copies and the next process. */
-  private readonly trimmed: Set<string>;
   private sent: Message[] | undefined;
 
   constructor(
     private readonly session: Session,
     private readonly o: { client: ModelClient; env: Record<string, string | undefined>; model(): string; effort(): Effort | undefined; todos(): Todo[] },
-  ) {
-    this.trimmed = new Set(session.entries().flatMap((e) => (e.type === "trimmed" ? e.ids : [])));
-  }
+  ) {}
 
   messages(system: string[], tools: ToolSpec[]): Message[] {
     const { env, model } = this.o;
-    const known = this.trimmed.size;
-    this.sent = trimOldResults(this.session.context(), { tokens: contextTokens(this.session, system, tools), trimmed: this.trimmed, model: model(), env });
-    if (this.trimmed.size > known) this.session.append({ type: "trimmed", ids: [...this.trimmed].slice(known) });
+    // Results cut short once stay cut, so that what was sent stays the same. The session keeps them, for its copies and the
+    // next process, and may have some from another one by now (`reread`).
+    const trimmed = new Set(this.session.entries().flatMap((e) => (e.type === "trimmed" ? e.ids : [])));
+    const known = trimmed.size;
+    this.sent = trimOldResults(this.session.context(), { tokens: contextTokens(this.session, system, tools), trimmed, model: model(), env });
+    if (trimmed.size > known) this.session.append({ type: "trimmed", ids: [...trimmed].slice(known) });
     return this.sent;
   }
 
