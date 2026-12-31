@@ -249,3 +249,19 @@ test("a summary the model service refuses is a failure the person is told, and t
   await say("go on");
   expect(sent()).toContain("The port is 48731.");
 });
+
+test("after a summary the conversation's own file may be searched without asking, and no other's", async () => {
+  script("One.", "Two.", "SUMMARY.", (r) => ({ tools: [{ name: "Grep", input: { pattern: "KESTREL", path: /word for word is in (\S+\.jsonl)/.exec(r.messages.flatMap((m) => m.content.map((b) => (b.type === "text" ? b.text : ""))).join("\n"))![1], output_mode: "content" } }] }), "Found.");
+  const { say, engine } = await start({ mode: "default" });
+  await say("the host is KESTREL-7");
+  await say("and?");
+  await say("/compact");
+  await say("which host?");
+  const answer = lastWords(model.requests.at(-1)!.messages);
+  expect(answer).toContain("the host is KESTREL-7");
+  const old = [...new Bun.Glob(`sessions/*/${engine.sessionId}.jsonl`).scanSync({ cwd: home, absolute: true })][0]!;
+  await say("/clear");
+  script({ tools: [{ name: "Read", input: { file_path: old } }] }, "No.");
+  await say("look there");
+  expect(sent()).toContain("needs the person's permission");
+});

@@ -191,6 +191,8 @@ export type SessionHead = { type: "session"; version: 1; id: string; cwd: string
 
 export interface Session {
   readonly head: SessionHead;
+  /** Where it is kept; null or absent when it is only in memory. */
+  readonly file?: string | null;
   /** The branch's entries, oldest first. */
   entries(): SessionEntry[];
   /** What the model is sent: the messages after the last compaction, its summary in front, every tool call answered. */

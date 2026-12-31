@@ -57,7 +57,7 @@ A turn is begun by a message, or by a background job's report or another session
 
 `SPACE_HARNESS_HOME`, default `~/.ai-space/harness`:
 
-- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`).
+- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`). After a summary the agent may search its own conversation's file without asking, never another's.
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
 - `outputs/<session>/`: a result too long for the model, whole; it is told the path.

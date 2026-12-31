@@ -98,6 +98,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   // The Server's agents bring a memory of their own (src/space/agents/memory.ts); two would compete.
   const memory = o.append?.includes("--- Memory ---") || o.keep === false ? undefined : await mountMemory({ home, cwd });
 
+  let current = session;
   const rules: PermissionOptions = {
     mode: () => state.mode,
     allow: [...settings.allow, ...(o.allowedTools ?? [])],
@@ -108,6 +109,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     home,
     sandboxed: () => sandbox.kind !== "none",
     readable: (await skills()).map((s) => s.dir),
+    session: () => current.file ?? undefined,
     writable: memory ? [memory.dir] : [],
     env: o.env,
   };
@@ -134,6 +136,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const environment = await readEnvironment({ cwd, dirs, env: o.env });
   const instructions = () => Instructions.load({ cwd, home });
   const open = async (s: Session): Promise<Conversation> => {
+    current = s;
     const known = await skills();
     let last: { key: string; of: Instructions; text: string[] } | undefined;
     const conv: Conversation = {

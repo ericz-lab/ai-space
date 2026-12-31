@@ -46,6 +46,16 @@ describe("default", () => {
     expect(p.decide("mcp__s__t", {}, { kind: "mcp", server: "s", readOnly: true }).decision).toBe("ask");
     expect(p.decide("TodoWrite", {}, { kind: "none" }).decision).toBe("allow");
   });
+  test("of the sessions only the conversation's own may be read", () => {
+    const at = (id: string) => join(home, "sessions", "project", `${id}.jsonl`);
+    let own: string | undefined = at("one");
+    const p = make({ session: () => own });
+    expect([read(p, at("one")), bash(p, `grep x ${slashes(at("one"))}`), read(p, at("two")), read(p, join(home, "sessions")), write(p, at("one"))]).toEqual(["allow", "allow", "ask", "ask", "ask"]);
+    own = at("two");
+    expect([read(p, at("one")), read(p, at("two"))]).toEqual(["ask", "allow"]);
+    own = undefined;
+    expect(read(p, at("two"))).toBe("ask");
+  });
   test("commands ask, unless they only read what may be read", () => {
     const p = make();
     expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${slashes(join(extra, "a"))}`)]).toEqual(["allow", "allow", "allow"]);
