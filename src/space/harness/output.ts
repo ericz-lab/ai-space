@@ -41,7 +41,8 @@ export function outputDir(where: Pick<Where, "home" | "sessionId">): string {
 
 /** Terminal output as a person would see it: no colours, and a progress line only in its last state. */
 export function plainText(s: string): string {
-  const text = Bun.stripANSI(s).replace(/\r+\n/g, "\n");
+  // A letter, a backspace and the letter again is how `man` prints bold.
+  const text = Bun.stripANSI(s).replace(/[^\n]\x08/g, "").replace(/\r+\n/g, "\n");
   return (text.includes("\r") ? text.replace(/[^\n]*\r(?=[^\n])/g, "") : text).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 

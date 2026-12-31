@@ -1,0 +1,224 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { removeTemp, WINDOWS } from "../../testing.ts";
+import { call, testContext } from "../testing-context.ts";
+import type { ToolContext } from "../types.ts";
+import { parseInput } from "./define.ts";
+import { editTool, withoutNumbers } from "./edit.ts";
+import { baseTools } from "./index.ts";
+import { readTool } from "./read.ts";
+import { writeTool } from "./write.ts";
+
+const made: { root: string; home: string }[] = [];
+const fresh = (over: Partial<ToolContext> = {}) => {
+  const ctx = testContext(over);
+  made.push(ctx);
+  return ctx;
+};
+afterAll(async () => {
+  for (const { root, home } of made) await Promise.all([removeTemp(root), removeTemp(home)]);
+});
+const text = (path: string) => Bun.file(path).text();
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+describe("input", () => {
+  test("every tool has a schema whose required parameters exist", () => {
+    const tools = baseTools();
+    expect(tools.map((t) => t.name)).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch"]);
+    for (const t of tools) for (const name of t.schema.required ?? []) expect(t.schema.properties).toHaveProperty(name);
+  });
+
+  test("what has one meaning is repaired", () => {
+    const ok = (input: unknown) => {
+      const r = readTool.parse(input);
+      return r.ok ? r.input : r.error;
+    };
+    expect(ok({ file_path: "a.ts", offset: "10", limit: 5.0, pages: "", junk: 1 })).toEqual({ file_path: "a.ts", offset: 10, limit: 5 });
+    expect(ok({ file_path: "a.ts", offset: 0, limit: null })).toEqual({ file_path: "a.ts", offset: 1 });
+    expect(ok({ path: "a.ts" })).toEqual({ file_path: "a.ts" });
+    expect(ok('{"file_path":"a.ts"}')).toEqual({ file_path: "a.ts" });
+    expect(parseInput("Write", { content: { type: "string", required: true, about: "Text" } }, { content: { a: 1 } })).toEqual({ ok: true, input: { content: '{\n  "a": 1\n}' } });
+  });
+
+  test("what has none is refused in words that help", () => {
+    const wrong = (tool: typeof readTool, input: unknown) => {
+      const r = tool.parse(input);
+      return r.ok ? "" : r.error;
+    };
+    expect(wrong(readTool, {})).toContain("file_path is missing");
+    expect(wrong(readTool, { file_path: "a", offset: "ten" })).toContain('offset must be a number, not "ten"');
+    expect(wrong(readTool, "a.ts")).toContain("takes a JSON object");
+    expect(wrong(writeTool, { file_path: "a.ts" })).toContain("may have been cut");
+    expect(wrong(editTool, { file_path: "a", old_string: "x", new_string: "x" })).toContain("the same");
+  });
+});
+
+describe("Read", () => {
+  test("numbers lines, goes on where it is told, and knows the file whole after all parts", async () => {
+    const ctx = fresh(), path = join(ctx.root, "a.txt");
+    writeFileSync(path, "one\r\ntwo\nthree\n");
+    expect((await call(readTool, { file_path: "a.txt" }, ctx)).text).toBe("1\tone\n2\ttwo\n3\tthree");
+    writeFileSync(path, Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`).join("\n"));
+    const first = await call(readTool, { file_path: path }, ctx);
+    expect(first.text).toContain("\n2000\tline 2000\n");
+    expect(first.text).toContain("Lines 1 to 2000 of 5000. To go on, Read with offset 2001.");
+    expect(ctx.files.seen(path)?.partial).toBe(true);
+    await call(readTool, { file_path: path, offset: 4001 }, ctx);
+    expect(ctx.files.seen(path)?.partial).toBe(true);
+    await call(readTool, { file_path: path, offset: 2001 }, ctx);
+    expect(ctx.files.seen(path)?.partial).toBe(false);
+    expect(await call(readTool, { file_path: path, offset: 9000 }, ctx)).toMatchObject({ isError: true, text: expect.stringContaining("only 5000 lines") });
+  });
+
+  test("cuts long lines and large answers", async () => {
+    const ctx = fresh(), path = join(ctx.root, "min.js");
+    writeFileSync(path, `${"x".repeat(3_000_000)}\nend`);
+    const got = await call(readTool, { file_path: path }, ctx);
+    expect(got.text.length).toBeLessThan(2200);
+    expect(got.text).toContain("[cut: the line has 3,000,000 characters]");
+    expect(got.text).toEndWith("2\tend");
+    writeFileSync(path, `${"y".repeat(1000)}\n`.repeat(500));
+    const large = await call(readTool, { file_path: path }, ctx);
+    expect(large.text.length).toBeLessThan(83_000);
+    expect(large.text).toMatch(/Lines 1 to 80 of 500\. To go on, Read with offset 81/);
+  });
+
+  test("shows pictures, refuses binaries and directories, says what is close to a missing name", async () => {
+    const ctx = fresh();
+    writeFileSync(join(ctx.root, "p.png"), PNG);
+    writeFileSync(join(ctx.root, "b.bin"), new Uint8Array([1, 0, 2]));
+    writeFileSync(join(ctx.root, "empty"), "");
+    writeFileSync(join(ctx.root, "config.ts"), "x");
+    const picture = await call(readTool, { file_path: "p.png" }, ctx);
+    expect(picture.content[1]).toMatchObject({ type: "image", source: { media_type: "image/png", data: PNG.toString("base64") } });
+    expect(await call(readTool, { file_path: "b.bin" }, ctx)).toMatchObject({ isError: true, text: expect.stringContaining("binary file") });
+    expect(await call(readTool, { file_path: "." }, ctx)).toMatchObject({ isError: true, text: expect.stringContaining("Use Glob") });
+    expect((await call(readTool, { file_path: "empty" }, ctx)).text).toContain("empty");
+    expect((await call(readTool, { file_path: "config.js" }, ctx)).text).toContain(`Did you mean ${join(ctx.root, "config.ts")}?`);
+    expect((await call(readTool, { file_path: "no/where.ts" }, ctx)).text).toContain(`${ctx.root} is the last part that exists`);
+  });
+
+  test("reads UTF-16", async () => {
+    const ctx = fresh();
+    writeFileSync(join(ctx.root, "u.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("héllo\nyou", "utf16le")]));
+    expect((await call(readTool, { file_path: "u.txt" }, ctx)).text).toContain("1\théllo\n2\tyou");
+  });
+});
+
+describe("Edit", () => {
+  async function editing(content: string | Uint8Array, name = "f.ts") {
+    const ctx = fresh(), path = join(ctx.root, name);
+    writeFileSync(path, content);
+    await call(readTool, { file_path: path }, ctx);
+    return { ctx, path, edit: (old_string: string, new_string: string, more = {}) => call(editTool, { file_path: path, old_string, new_string, ...more }, ctx) };
+  }
+
+  test("replaces one place and shows it", async () => {
+    const { path, edit } = await editing("a\nb\nc\nd\ne\nf\n");
+    const got = await edit("c\n", "C $& $1\nC2\n");
+    expect(await text(path)).toBe("a\nb\nC $& $1\nC2\nd\ne\nf\n");
+    expect(got.text).toContain("3\tC $& $1\n4\tC2");
+    expect(got.detail).toMatchObject({ filePath: path, structuredPatch: [{ oldStart: 1, newStart: 1, lines: [" a", " b", "-c", "+C $& $1", "+C2", " d", " e", " f"] }] });
+  });
+
+  test("refuses what was not read, or has changed since", async () => {
+    const ctx = fresh(), path = join(ctx.root, "a");
+    writeFileSync(path, "x");
+    const change = () => call(editTool, { file_path: path, old_string: "x", new_string: "y" }, ctx);
+    expect(await change()).toMatchObject({ isError: true, text: expect.stringContaining("have not read") });
+    await call(readTool, { file_path: path }, ctx);
+    utimesSync(path, new Date(), new Date(Date.now() + 5000));
+    expect(await change()).toMatchObject({ isError: true, text: expect.stringContaining("changed since") });
+    await call(readTool, { file_path: path }, ctx);
+    expect((await change()).isError).toBeUndefined();
+    expect(await text(path)).toBe("y");
+  });
+
+  test("wants one place, or replace_all", async () => {
+    const { path, edit } = await editing("n = 1\nm = 2\nn = 3\n");
+    expect(await edit("n = ", "k = ")).toMatchObject({ isError: true, text: expect.stringContaining("2 times (lines 1, 3)") });
+    expect((await edit("n = ", "k = ", { replace_all: "true" })).text).toContain("Replaced 2 places");
+    expect(await text(path)).toBe("k = 1\nm = 2\nk = 3\n");
+  });
+
+  test("keeps line endings, the byte order mark and the mode", async () => {
+    const { path, edit } = await editing("\uFEFFone\r\ntwo\r\nbare\nthree\r\n");
+    chmodSync(path, 0o755);
+    expect((await edit("two\nbare", "2\n2b")).isError).toBeUndefined();
+    expect(await Bun.file(path).bytes()).toEqual(new TextEncoder().encode("\uFEFFone\r\n2\r\n2b\nthree\r\n"));
+    if (!WINDOWS) expect(statSync(path).mode & 0o777).toBe(0o755);
+  });
+
+  test("says what is nearest when nothing matches", async () => {
+    const { edit } = await editing('function add(a, b) {\n\treturn a + b;\n}\nconst s = "hi";\nconst t = `it’s`;\n');
+    expect((await edit("  return a + b;", "x")).text).toMatch(/indentation differ.* at line 2:\n\treturn a \+ b;/s);
+    expect((await edit("const s = “hi”;", "x")).text).toContain('quotation marks, dashes or special spaces differ');
+    expect((await edit("function add(a, b, c) {\n\treturn a + b;", "x")).text).toMatch(/first line that differs is line 1\..*at lines 1 to 2/s);
+    expect((await edit("return b\\n}", "x")).text).toContain("not in");
+    expect((await edit("}\\nconst s", "x")).text).toContain("extra backslashes");
+    expect((await edit("gone", 'const s = "hi";')).text).toContain("already (line 4)");
+    expect((await edit("zzzzqqqq", "x")).text).toContain("Nothing in the file looks like it");
+  });
+
+  test("takes Read's line numbers out", async () => {
+    expect(withoutNumbers("  1\ta\n2\t\n3→b")).toBe("a\n\nb");
+    expect(withoutNumbers("1\ta\nb")).toBeNull();
+    const { path, edit } = await editing("a\n  b\nc\n");
+    expect((await edit("2\t  b\n3\tc", "2\t  B\n3\tc")).text).toContain("leave them out");
+    expect(await text(path)).toBe("a\n  B\nc\n");
+  });
+
+  test("two edits of one file at once are both kept", async () => {
+    const { path, edit } = await editing("1\n2\n3\n");
+    const all = await Promise.all([edit("1", "one"), edit("2", "two"), edit("3", "three")]);
+    expect(all.some((r) => r.isError)).toBe(false);
+    expect(await text(path)).toBe("one\ntwo\nthree\n");
+  });
+
+  test("goes through a link, and leaves nothing beside the file", async () => {
+    if (WINDOWS) return;
+    const { ctx, path, edit } = await editing("x\n");
+    symlinkSync(path, join(ctx.root, "link"));
+    linkSync(path, join(ctx.root, "hard"));
+    expect((await call(editTool, { file_path: "link", old_string: "x", new_string: "y" }, ctx)).isError).toBeUndefined();
+    expect(lstatSync(join(ctx.root, "link")).isSymbolicLink()).toBe(true);
+    expect(await text(join(ctx.root, "hard"))).toBe("y\n");
+    await edit("y", "z");
+    expect(readdirSync(ctx.root).sort()).toEqual(["f.ts", "hard", "link"]);
+  });
+
+  test("an empty old_string makes a new file, and other encodings are refused", async () => {
+    const ctx = fresh();
+    expect((await call(editTool, { file_path: "new/a.txt", old_string: "", new_string: "hi" }, ctx)).text).toContain("Created");
+    expect(await text(join(ctx.root, "new/a.txt"))).toBe("hi");
+    expect((await call(editTool, { file_path: "new/a.txt", old_string: "", new_string: "ho" }, ctx)).text).toContain("old_string is empty");
+    const { edit } = await editing(new Uint8Array([0xc4, 0xe3, 0x0a]));
+    expect((await edit("a", "b")).text).toContain("not UTF-8");
+  });
+});
+
+describe("Write", () => {
+  test("creates with directories, and replaces only what was read whole", async () => {
+    const ctx = fresh(), path = join(ctx.root, "d/e/a.txt");
+    expect((await call(writeTool, { file_path: "d/e/a.txt", content: "a\nb\n" }, ctx)).text).toBe(`Created ${path} (2 lines).`);
+    expect((await call(writeTool, { file_path: path, content: "a\nc\n" }, ctx)).detail).toMatchObject({ type: "update", structuredPatch: [{ lines: [" a", "-b", "+c", " "] }] });
+    const other = join(ctx.root, "o.txt");
+    writeFileSync(other, "1\n2\n3\n");
+    expect((await call(writeTool, { file_path: other, content: "x" }, ctx)).text).toContain("have not read");
+    await call(readTool, { file_path: other, limit: 1 }, ctx);
+    expect((await call(writeTool, { file_path: other, content: "x" }, ctx)).text).toContain("only a part");
+    await call(readTool, { file_path: other }, ctx);
+    expect((await call(writeTool, { file_path: other, content: "x" }, ctx)).isError).toBeUndefined();
+    mkdirSync(join(ctx.root, "dir"));
+    expect((await call(writeTool, { file_path: "dir", content: "x" }, ctx)).text).toContain("is a directory");
+  });
+
+  test("keeps the line endings a file has", async () => {
+    const ctx = fresh(), path = join(ctx.root, "w.txt");
+    writeFileSync(path, "a\r\nb\r\n");
+    await call(readTool, { file_path: path }, ctx);
+    await call(writeTool, { file_path: path, content: "a\nc\n" }, ctx);
+    expect(await text(path)).toBe("a\r\nc\r\n");
+  });
+});
