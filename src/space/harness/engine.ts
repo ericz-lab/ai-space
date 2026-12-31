@@ -1,8 +1,10 @@
 import { fieldsOrNull } from "../decode.ts";
 import type { AgentEnd, AgentRun } from "./agents.ts";
-import { compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
+import { AgentSession } from "./agent-session.ts";
+import { contextTokens } from "./compact.ts";
 import type { Bill } from "./cost.ts";
 import type { createFileMemory } from "./files.ts";
+import { Fit } from "./fit.ts";
 import { folderReminder, type Instructions } from "./instructions.ts";
 import { type Incoming, type LoopEvent, type LoopHooks, type LoopOptions, type LoopPermissions, type LoopResult, reminder, runLoop, specsOf, zeroUsage } from "./loop.ts";
 import type { Presence } from "./mail.ts";
@@ -10,7 +12,7 @@ import { contextWindow, maxOutput } from "./model.ts";
 import { type InLine, jobReport, type Line, Lines, personAnswer } from "./protocol.ts";
 import { changedOutside, type Reminders } from "./reminders.ts";
 import { expandSkill, type Skill } from "./skills.ts";
-import type { Access, Block, Effort, Jobs, JobView, Message, ModelClient, PermissionMode, PersonAnswer, Sandbox, Session, SessionStore, SpawnAgent, TextBlock, Todo, Tool, ToolContext, ToolOutcome, ToolSpec } from "./types.ts";
+import type { Access, Block, Effort, Jobs, JobView, Message, ModelClient, PermissionMode, PersonAnswer, Sandbox, Session, SessionStore, SpawnAgent, TextBlock, Todo, Tool, ToolContext, ToolOutcome } from "./types.ts";
 
 /**
  * One conversation (docs/harness.md): it takes what the person says, runs turns on the loop, and says in the
@@ -287,7 +289,7 @@ export class Engine {
     const { p } = this;
     const command = commandOf(said);
     if (command?.name === "clear") await this.clear();
-    await this.begin();
+    await this.begin(signal);
     if (command) {
       if (p.replays) p.out(this.lines.replay(said.raw));
       return this.commandTurn(command, signal);
@@ -313,7 +315,7 @@ export class Engine {
     const reports = this.reports.splice(0);
     const mails = this.takeMail();
     if (!reports.length && !mails.length) return;
-    await this.begin();
+    await this.begin(signal);
     for (const { job, text } of reports) {
       this.meta({ type: "text", text });
       this.p.out(this.lines.jobEnded(job));
@@ -335,9 +337,10 @@ export class Engine {
     return /^\s*\//.test(text) ? (await expandSkill(await this.p.skills(), text))?.text : undefined;
   }
 
-  private async begin(): Promise<void> {
+  private async begin(signal: AbortSignal): Promise<void> {
     const { p } = this;
-    await p.ready();
+    // A stop must not wait for a slow server.
+    await Promise.race([p.ready(), aborted(signal)]);
     this.conv.reminders.turn();
     p.out(
       this.lines.init({
@@ -485,7 +488,7 @@ export class Engine {
     this.p.out(this.lines.compactDone());
     this.tell(e);
     conv.reminders.compacted();
-    conv.instructions = await this.p.instructions();
+    conv.instructions = await this.p.instructions().catch(() => conv.instructions);
   }
 
   /** What is read before the next model call. */
@@ -750,79 +753,6 @@ export class Engine {
     else if (last) this.conv.presence.report(last);
     this.conv.presence.close();
     for (const done of this.waiting.splice(0)) done();
-  }
-}
-
-// ---------------------------------------------------------------- the context's size
-
-/** Keeps one session within its model's window (compact.ts). */
-class Fit {
-  /** Results cut short once stay cut, so that what was sent stays the same. */
-  private readonly trimmed = new Set<string>();
-  private sent: Message[] | undefined;
-
-  constructor(
-    private readonly session: Session,
-    private readonly o: { client: ModelClient; env: Record<string, string | undefined>; model(): string; effort(): Effort | undefined; todos(): Todo[] },
-  ) {}
-
-  messages(system: string[], tools: ToolSpec[]): Message[] {
-    const { env, model } = this.o;
-    this.sent = trimOldResults(this.session.context(), { tokens: contextTokens(this.session, system, tools), trimmed: this.trimmed, model: model(), env });
-    return this.sent;
-  }
-
-  due(system: string[], tools: ToolSpec[]): boolean {
-    return needsCompact(this.session, { model: this.o.model(), env: this.o.env, system, tools });
-  }
-
-  async run(system: string[], tools: ToolSpec[], signal: AbortSignal, by: { trigger: "manual" | "auto"; focus?: string } = { trigger: "auto" }): Promise<{ preTokens: number }> {
-    const { client, env, model, effort, todos } = this.o;
-    const level = effort();
-    return compactSession(this.session, { client, env, model: model(), system, tools, signal, todos: todos(), messages: this.messages(system, tools), trigger: by.trigger, ...(by.focus ? { focus: by.focus } : {}), ...(level ? { effort: level } : {}) });
-  }
-}
-
-/** A subagent's messages as a session: kept in memory, and in the array its keeper holds (agents.ts). */
-class AgentSession implements Session {
-  readonly head: Session["head"];
-  private readonly inner: Session;
-  /** How many of `messages` the inner session has. */
-  private known = 0;
-
-  constructor(
-    store: SessionStore,
-    cwd: string,
-    private readonly messages: Message[],
-  ) {
-    this.inner = store.fork(store.create({ cwd }), { keep: false });
-    this.head = this.inner.head;
-    this.sync();
-  }
-
-  /** Takes in what its keeper added between two runs. */
-  sync(): void {
-    for (const message of this.messages.slice(this.known)) this.inner.append({ type: "message", message });
-    this.known = this.messages.length;
-  }
-
-  get todos(): Todo[] {
-    const last = this.inner.entries().findLast((e) => e.type === "todos");
-    return last?.type === "todos" ? last.todos : [];
-  }
-
-  entries() {
-    return this.inner.entries();
-  }
-  context(): Message[] {
-    return this.inner.context();
-  }
-  append(given: Parameters<Session["append"]>[0]) {
-    const entry = this.inner.append(given);
-    if (entry.type === "message") this.messages.push(entry.message);
-    if (entry.type === "compact") this.messages.splice(0, this.messages.length, ...this.inner.context());
-    this.known = this.messages.length;
-    return entry;
   }
 }
 
