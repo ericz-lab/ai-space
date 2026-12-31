@@ -328,8 +328,8 @@ type Reads = {
   long?: string[];
   /** Its first plain word is a pattern, unless one of these flags gave it. */
   pattern?: { short?: RegExp; long: string[] };
-  /** The most files it takes: one more is written. */
-  files?: number;
+  /** It writes the second file it is given; this flag is followed by a word that is no file. */
+  output?: RegExp;
 };
 const GREP: Reads = { pattern: { short: /[ef]/, long: ["regexp", "file"] } };
 /** Programs that read files and print them, whatever their other flags. */
@@ -338,8 +338,8 @@ const READERS: Record<string, Reads> = {
   file: { short: /C/, long: ["compile"] },
   tree: { short: /[oR]/, long: ["output"] },
   sort: { short: /[oT]/, long: ["output", "compress-program", "temporary-directory", "files0-from"] },
-  uniq: { files: 1 },
-  xxd: { short: /r/, files: 1 },
+  uniq: { output: /^(-\w*[fsw]|--(skip-fields|skip-chars|check-chars))$/ },
+  xxd: { short: /r/, output: /^-(c|cols|g|groupsize|l|len|n|name|o|offset|s|seek|skip)$/ },
   base64: { short: /o/, long: ["output"] },
   grep: GREP,
   egrep: GREP,
@@ -442,6 +442,17 @@ function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   });
 }
 
+/** How many of a program's words name files, when a word after a flag of `valued` is none. */
+function filesIn(texts: string[], valued: RegExp): number {
+  let n = 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (texts[i] === "--") return n + texts.length - i - 1;
+    if (valued.test(texts[i]!)) i++;
+    else if (!/^-./.test(texts[i]!)) n++;
+  }
+  return n;
+}
+
 /** Why the program does more than read, or null; `add` notes a path it reads and says whether it is known. */
 function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) => boolean): string | null {
   const name = word.text.replace(/^(\/usr)?\/bin\//, "");
@@ -466,11 +477,11 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   if (reader) {
     const bad = texts.find((t) => (reader.short && short(t, reader.short)) || (reader.long && abbreviates(t, reader.long)));
     if (bad) return `${name} ${bad} does more than read`;
-    if (loose && (reader.short || reader.long || reader.files)) return unknown;
+    if ((loose && (reader.short || reader.long)) || (reader.output && args.some((a) => a.glob >= 0))) return unknown;
     const { pattern } = reader;
     const given = !pattern || texts.some((t) => (pattern.short && short(t, pattern.short)) || abbreviates(t, pattern.long));
     const first = given ? -1 : texts.findIndex((t) => !/^-./.test(t));
-    if (reader.files && texts.filter((t) => !/^(-.+|\d+)$/.test(t)).length > reader.files) return `${name} writes its second file`;
+    if (reader.output && filesIn(texts, reader.output) > 1) return `${name} writes its second file`;
     return files(args.filter((_, i) => i !== first)) ? null : unknown;
   }
   if (loose) return unknown;
@@ -515,8 +526,10 @@ function sed(args: Word[], files: (list: Word[]) => boolean): boolean {
     else rest.push(a);
   }
   if (!scripts.length) scripts.push(...rest.splice(0, 1));
-  const address = String.raw`(?:\d+|\$|\/(?:[^/\\\n]|\\[^\n])*\/)`;
-  const one = new RegExp(String.raw`^\s*(?:${address}(?:,\+?${address})?)?\s*!?\s*(?:[pdq=]|s\/(?:[^/\\\n]|\\[^\n])*\/(?:[^/\\\n]|\\[^\n])*\/[gpiI\d]*)?\s*$`);
+  // Some seds take a slash in `[…]` for the end and some do not, so a pattern has none there. A `]` right after `[` is a member.
+  const pattern = String.raw`(?:[^/\\\n[]|\\[^\n]|\[(?!\^?\])[^\]/\n]+\])*`;
+  const address = String.raw`(?:\d+|\$|\/${pattern}\/)`;
+  const one = new RegExp(String.raw`^\s*(?:${address}(?:,\+?${address})?)?\s*!?\s*(?:[pdq=]|s\/${pattern}\/(?:[^/\\\n]|\\[^\n])*\/[gpiI\d]*)?\s*$`);
   // A `;` inside a pattern splits it into halves that do not match: refused, which is the safe side.
   return !!scripts.length && scripts.every((s) => s.text.split(/[;\n]/).every((part) => one.test(part))) && files(rest);
 }
