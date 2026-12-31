@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { removeTemp } from "../../testing.ts";
+import { removeTemp, WINDOWS } from "../../testing.ts";
 import { call, testContext } from "../testing-context.ts";
 import { ignoreRule } from "../walk.ts";
 import { globTool } from "./glob.ts";
@@ -120,6 +120,27 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       for (const pattern of ["foo\\nbar", "foo\nbar", "^foo\\n.*$"]) expect(await lines(pattern)).toBe("u.txt\n1:foo\n2:bar\n\n[The pattern has a line break in it, so it was searched as with multiline.]");
       expect(await lines("oo[^\\n]")).toBe("w.txt\n2:foo()");
       expect(await lines("a\\\\nb")).toBe('No matches for "a\\\\nb" in the working directory.');
+    });
+    test.skipIf(WINDOWS || process.getuid?.() === 0)("says what it may not open", async () => {
+      const shut = tree({ "a.txt": "needle\n", "locked/b.txt": "needle\n", "c.txt": "needle\n" }, { PATH: path, HOME: "/nonexistent" });
+      const locked = join(shut.root, "locked");
+      for (const p of [locked, join(shut.root, "c.txt")]) chmodSync(p, 0);
+      try {
+        const search = async (more: object) => (await call(grepTool, { pattern: "needle", ...more }, shut)).text;
+        expect(await search({})).toBe("a.txt\n\n[2 places could not be opened (permission denied): c.txt, locked.]");
+        expect(await search({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory. 2 places could not be opened (permission denied): c.txt, locked.');
+        for (const p of ["locked", "c.txt"]) expect(await call(grepTool, { pattern: "needle", path: p }, shut)).toMatchObject({ isError: true, text: expect.stringMatching(/permission denied/i) });
+        expect((await call(grepTool, { pattern: "needle", path: "locked/b.txt" }, shut)).text).toMatch(/cannot be read: .*permission denied/i);
+        expect((await call(globTool, { pattern: "**/*.txt" }, shut)).text).toBe("c.txt\na.txt\n\n[1 place could not be opened (permission denied): locked.]");
+        for (const input of [{ pattern: "*", path: "locked" }, { pattern: "b.txt", path: "locked/sub" }]) expect(await call(globTool, input, shut)).toMatchObject({ isError: true, text: expect.stringMatching(/permission denied/i) });
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    });
+    test("a large file is searched, or named", async () => {
+      const big = tree({ "a.log": `${"x".repeat(999)}\n`.repeat(21 * 1024) + "needle\n" }, { PATH: path, HOME: "/nonexistent" });
+      expect((await call(grepTool, { pattern: "needle" }, big)).text).toMatch(/^a\.log$|1 file over 20 MB skipped/);
+      expect((await call(grepTool, { pattern: "needle", path: "a.log", output_mode: "content" }, big)).text).toBe("a.log\n21505:needle");
     });
     test("one long line with very many matches holds nothing up", async () => {
       const long = tree({ "a.js": `${"ab c;".repeat(800_000)}\nend b\n`, "b.js": "b\n" }, { PATH: path, HOME: "/nonexistent" });

@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { missingFile, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
+import { closedNote, isDenied, lookAt, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { pathMatcher, startsIgnored, walk } from "../walk.ts";
 import { defineTool, failed } from "./define.ts";
@@ -16,7 +16,7 @@ type Row = { n: number; text: string; hit: boolean };
 type Hits = { path: string; count: number; rows: Row[] };
 type Mode = "content" | "files_with_matches" | "count";
 type Search = { pattern: string; root: string; isFile: boolean; globs: string[]; mode: Mode; ignoreCase: boolean; before: number; after: number; multiline: boolean; /** `.` fits a line break too. */ dotall: boolean; /** Rows (or files) after which nothing more is needed. */ enough: number; ctx: ToolContext };
-type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: boolean; notes: string[] };
+type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: boolean; notes: string[]; /** What could not be opened. */ closed: string[] };
 class BadPattern extends Error {}
 
 const TYPES: Record<string, string> = { js: "*.{js,jsx,mjs,cjs}", ts: "*.{ts,tsx,mts,cts}", py: "*.{py,pyi}", rust: "*.rs", go: "*.go", java: "*.java", kotlin: "*.{kt,kts}", swift: "*.swift", c: "*.{c,h}", cpp: "*.{cc,cpp,cxx,hpp,hh,h}", ruby: "*.rb", php: "*.php", css: "*.{css,scss,less}", html: "*.{html,htm}", md: "*.{md,markdown}", json: "*.json", yaml: "*.{yaml,yml}", sh: "*.{sh,bash,zsh}", sql: "*.sql" };
@@ -95,10 +95,10 @@ async function searchText(text: string, re: RegExp, s: Search, clock: Clock): Pr
 async function ownSearch(s: Search): Promise<Searched> {
   const re = expression(s.pattern, s);
   const clock: Clock = { until: Date.now() + MAX_MS, breathed: Date.now() };
-  const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false } : await walk(s.root, { signal: s.ctx.signal });
+  const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false, closed: [] } : await walk(s.root, { signal: s.ctx.signal });
   const match = s.globs.map((g) => pathMatcher(s.isFile ? dirname(s.root) : s.root, g, true));
   const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || !match.length || match.some((m) => m(f.path))));
-  const notes: string[] = [];
+  const notes: string[] = [], closed = seen.closed;
   if (!files.length && s.globs.length) notes.push(`No file fits the glob ${s.globs.join(", ")}.`);
   const hits: Hits[] = [];
   let cut = seen.cut, found = 0, large = 0;
@@ -107,7 +107,10 @@ async function ownSearch(s: Search): Promise<Searched> {
     const texts = await Promise.all(files.slice(i, i + 32).map(async ({ path }) => {
       const file = Bun.file(path);
       if (file.size > MAX_FILE_BYTES && !s.isFile) return void large++;
-      const bytes = await file.bytes().catch(() => null);
+      const bytes = await file.bytes().catch((e) => {
+        if (isDenied(e)) closed.push(path);
+        return null;
+      });
       return bytes && !bytes.subarray(0, 8192).includes(0) ? { path, text: new TextDecoder().decode(bytes) } : undefined;
     }));
     for (const t of texts) {
@@ -122,7 +125,7 @@ async function ownSearch(s: Search): Promise<Searched> {
     }
   }
   if (large) notes.push(`${large} file${large > 1 ? "s" : ""} over 20 MB skipped; give one as path to search it.`);
-  return { hits, cut, notes };
+  return { hits, cut, notes, closed };
 }
 
 // ---------------------------------------------------------------- ripgrep
@@ -130,6 +133,9 @@ async function ownSearch(s: Search): Promise<Searched> {
 /** Bytes of a line that ripgrep prints; of a longer one it only says that it is there, and the line is read here. */
 const RG_LINE = 10_000;
 const LEFT_OUT = /^\[Omitted long .*line.*\]\r?$/;
+
+/** `rg: ./a/b: Permission denied (os error 13)`, for a directory with some words more. */
+const DENIED = /^rg: (.+?): (?:IO error for operation on .*: )?(?:Permission denied|Operation not permitted|Access is denied).*\n?/gm;
 
 /** Puts in the lines that ripgrep left out. A file that is too large for that keeps the words in their place. */
 async function readLong({ path, rows }: Hits): Promise<void> {
@@ -140,7 +146,7 @@ async function readLong({ path, rows }: Hits): Promise<void> {
 }
 
 async function rgSearch(rg: string, s: Search): Promise<Searched> {
-  const args = [rg, "--no-config", "--hidden", "--no-require-git", "--no-messages", "--max-filesize", "20M", "--sort", "path"];
+  const args = [rg, "--no-config", "--hidden", "--no-require-git", "--sort", "path"];
   // `$` stands before the `\r\n` of Windows too; then ripgrep takes no `\r` in a pattern.
   if (!/\\r|\r/.test(s.pattern)) args.push("--crlf");
   if (s.mode === "content") args.push("--line-number", "--with-filename", "--null", "--no-heading", "--color", "never", "--max-columns", String(RG_LINE), "-B", String(s.before), "-A", String(s.after));
@@ -196,10 +202,11 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   if (!cut) line(rest);
   const code = await proc.exited;
   s.ctx.signal.throwIfAborted();
-  const said = await problem;
+  const closed: string[] = [];
+  const said = (await problem).replace(DENIED, (_, name: string) => (closed.push(full(name)), ""));
   if (code === 2 && !hits.length && /regex|parse|look-around|backreference/i.test(said)) throw new BadPattern(said.trim());
   for (const file of hits) await readLong(file);
-  return { hits, cut: cut || proc.signalCode !== null, notes: [] };
+  return { hits, cut: cut || proc.signalCode !== null, notes: [], closed };
 }
 
 // ---------------------------------------------------------------- the answer
@@ -254,8 +261,9 @@ function around(line: string, s: Search): string {
 }
 
 async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOutcome> {
-  const { hits, cut, notes } = await search(s);
+  const { hits, cut, notes, closed } = await search(s);
   const { ctx } = s;
+  if (closed.length) notes.push(closedNote(ctx, closed));
   const total = hits.reduce((n, h) => n + h.count, 0);
   const filenames = hits.slice(0, 1000).map((h) => shownPath(ctx, h.path));
   const detail = { mode: s.mode, numFiles: hits.length, numMatches: total, filenames };
@@ -330,8 +338,8 @@ export const grepTool = defineTool({
   access: (input, ctx) => ({ kind: "read", paths: [input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path)] }),
   async run(input, ctx) {
     const root = input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path);
-    const info = await stat(root).catch(() => null);
-    if (!info) return failed(await missingFile(ctx, root));
+    const info = await lookAt(ctx, root);
+    if (typeof info === "string") return failed(info);
     // "*.ts, *.tsx" is two patterns; a comma in braces belongs to one.
     const globs: string[] = input.glob?.match(/(?:\{[^}]*\}|[^\s,{])+/g) ?? (input.type ? [TYPES[input.type.toLowerCase()] ?? `*.${input.type.replace(/^\./, "")}`] : []);
     const limit = input.head_limit || (input.head_limit === 0 ? 10_000 : DEFAULT_LINES);

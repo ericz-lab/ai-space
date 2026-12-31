@@ -91,7 +91,7 @@ async function rulesAbove(root: string): Promise<{ chain: Rules[]; /** `root` it
 }
 
 export type Found = { path: string; kind: "file" | "dir" | "link" };
-export type Walk = { found: Found[]; /** Stopped early: too many files or too much time. */ cut: boolean };
+export type Walk = { found: Found[]; /** Stopped early: too many files or too much time. */ cut: boolean; /** Directories the system did not let us into. */ closed: string[] };
 export type WalkOptions = { signal?: AbortSignal; /** Also what is ignored. */ all?: boolean; maxFiles?: number; maxMs?: number };
 
 const ALWAYS_OUT = new Set([".git", "node_modules"]);
@@ -104,7 +104,7 @@ export async function walk(root: string, { signal, all = false, maxFiles = 200_0
   const until = Date.now() + maxMs;
   const above = await rulesAbove(root);
   all ||= above.out;
-  const found: Found[] = [];
+  const found: Found[] = [], closed: string[] = [];
   let level: { dir: string; chain: Rules[] }[] = [{ dir: root, chain: all ? [] : above.chain }];
   let cut = false;
   while (level.length && !cut) {
@@ -113,7 +113,10 @@ export async function walk(root: string, { signal, all = false, maxFiles = 200_0
       signal?.throwIfAborted();
       await Promise.all(
         level.slice(i, i + 64).map(async ({ dir, chain }) => {
-          const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+          const entries = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+            if (e.code === "EACCES" || e.code === "EPERM") closed.push(dir);
+            return [];
+          });
           const own = !all && entries.some((e) => e.name === ".gitignore") ? await rulesOf(dir) : null;
           const rules = own ? [...chain, own] : chain;
           for (const e of entries) {
@@ -129,7 +132,7 @@ export async function walk(root: string, { signal, all = false, maxFiles = 200_0
     level = next;
   }
   found.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { found, cut };
+  return { found, cut, closed };
 }
 
 /** A file pattern as models write it, tested against the path below `root`: `*.ts` fits a file in any directory when `deep`. */

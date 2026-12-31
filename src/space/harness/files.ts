@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { existsSync, type Stats } from "node:fs";
+import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { expandHome, writeFileAtomic } from "../host-fs.ts";
@@ -91,7 +91,7 @@ export async function writeWhole(path: string, data: string | Uint8Array): Promi
     try {
       await writeFileAtomic(target, data, before ? { mode: before.mode & 0o7777, gid: before.gid } : {});
     } catch (e) {
-      if (!before || !["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (!before || !isDenied(e)) throw e;
       await Bun.write(target, data);
     }
   }
@@ -127,6 +127,29 @@ export function pathIn(ctx: ToolContext, path: string): string {
 /** The path as results show it: short inside the session's directory. */
 export function shownPath(ctx: Pick<ToolContext, "cwd">, path: string): string {
   return path !== ctx.cwd && within(ctx.cwd, path) ? slashed(relative(ctx.cwd, path)) : path;
+}
+
+/** The system says no: by the mode, or on macOS because the person did not let the app in. */
+export const isDenied = (e: unknown): boolean => ["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException | null)?.code ?? "");
+
+/** What is at `path`, or why a search cannot start there. */
+export async function lookAt(ctx: ToolContext, path: string): Promise<Stats | string> {
+  try {
+    const info = await stat(path);
+    if (info.isDirectory()) await readdir(path);
+    else if (info.isFile()) await (await open(path)).close();
+    return info;
+  } catch (e) {
+    const { code, message } = e as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR" ? missingFile(ctx, path) : `${path} cannot be read: ${message}`;
+  }
+}
+
+/** A search went past these; without a word it would look as if nothing were there. */
+export function closedNote(ctx: Pick<ToolContext, "cwd">, closed: string[]): string {
+  if (!closed.length) return "";
+  const names = closed.sort().slice(0, 3).map((path) => shownPath(ctx, path));
+  return `${closed.length} place${closed.length === 1 ? "" : "s"} could not be opened (permission denied): ${names.join(", ")}${closed.length > 3 ? ` and ${closed.length - 3} more` : ""}.`;
 }
 
 /** What to say of a file that is not there: where it was looked for, and names that are close. */
