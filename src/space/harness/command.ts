@@ -24,6 +24,8 @@ class Unknown extends Error {}
 const STEER = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"]);
 const CLOSE = new Set(["fi", "done", "}"]);
 const REFUSE = new Set(["case", "esac", "function", "coproc", "[[", "select"]);
+/** Variables that bash itself goes by; so does every program by those of its environment. */
+const STEERS = /^(BASH\w*|CDPATH|ENV|GLOBIGNORE|HOME|IFS|OLDPWD|PATH|PS4|PWD)$/;
 const SECRET = /key|token|secret|passw|auth|cred/i;
 
 class Reader {
@@ -133,10 +135,12 @@ class Reader {
     }
   }
 
-  /** `for name in words`: the words run nothing, except the substitutions in them. */
+  /** `for name in words`: the words run nothing, except the substitutions in them. The name is set as `name=…` would. */
   private loop(item: Item): void {
     this.blanks();
-    if (!/^[A-Za-z_]\w*$/.test(this.word(item).raw)) throw new Unknown("for");
+    const name = this.word(item).raw;
+    if (!/^[A-Za-z_]\w*$/.test(name)) throw new Unknown("for");
+    if (STEERS.test(name) || (name !== "_" && name in process.env)) throw new Unknown(`a loop that sets ${name}`);
     for (;;) {
       this.blanks();
       const c = this.src[this.i];
@@ -285,7 +289,8 @@ class Reader {
     }
     if (!quoted && rest[1] === '"') throw new Unknown("a translated text");
     if (rest[1] === "{") {
-      const m = /^\$\{(#?)(\w+|[@*#?])((?:\[[@*\d]+\])?(?:[:#%/,^+\-=?][^`$(){}'"\\\n]*)?)\}/.exec(rest);
+      // `${x:y}` works out what is in `y`, which may run something.
+      const m = /^\$\{(#?)(\w+|[@*#?])((?:\[[@*\d]+\])?(?:: ?-?\d+(?::-?\d+)?|(?::?[+\-=?]|[#%/,^])[^`$(){}'"\\\n]*)?)\}/.exec(rest);
       if (!m) throw new Unknown("an expansion");
       this.i += m[0].length;
       if (m[2] === "HOME" && !m[1] && !m[3] && this.home) return { ...dynamic, dynamic: false, text: this.home };
@@ -510,7 +515,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   const unknown = `the words after ${name} are not known before it runs`;
   if (args.length === 1 && VERSIONED.has(name) && !args[0]!.dynamic && /^(--version|-v|-V|version)$/.test(texts[0]!)) return null;
   // `-v 'a[$(id)]'` runs what is in the brackets.
-  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
+  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (name === "printf" && a.text.startsWith("-v")) || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
   if (SILENT.has(name)) return args.some((a) => a.secret) ? "it prints a secret" : null;
   if (args.some((a) => a.dynamic)) return unknown;
   // A file may be called `-delete`: a pattern at the start of a word could become a flag.
