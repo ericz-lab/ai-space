@@ -302,6 +302,15 @@ describe("what a refusal teaches", () => {
     const full = client([refuse(400, "input length and `max_tokens` exceed context limit: 199000 + 32000 > 200000")]);
     expect((await failure(full.model.answer(request({ maxTokens: 32_000 })))).kind).toBe("overflow");
   });
+  test("a smaller window than the model is known for", async () => {
+    const long = [user("x".repeat(200_000))];
+    for (const [i, words, window] of [[1, "prompt is too long: 48211 tokens > 40000 maximum", 40_000], [2, "This model's maximum context length is 65,536 tokens. However, you requested more.", 65_536], [3, "Range of input length should be [1, 98304]", 98_304], [4, "prompt is too long: 3 tokens > 2 maximum", 128_000], [5, "prompt is too long", 128_000]] as const) {
+      const name = `served-small-${i}`;
+      await failure(client([refuse(400, words)]).model.answer(request({ model: name, messages: long })));
+      expect([name, contextWindow(name)]).toEqual([name, window]);
+    }
+    expect(contextWindow("served-small-1", { SPACE_HARNESS_CONTEXT: "30000" })).toBe(30_000);
+  });
   test("no pictures", async () => {
     const { model, sent } = client([refuse(400, "messages[0]: unknown variant `image`, expected `text`"), ok()]);
     await model.answer(request({ messages: [user("see", picture)] }));

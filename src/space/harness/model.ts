@@ -120,6 +120,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
         } catch (e) {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
+          if (failure.kind === "overflow") learnWindow(request, failure.message);
           if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known)) {
             adapted++;
             continue;
@@ -675,9 +676,20 @@ const SIZES: [RegExp, { window: number; output: number }][] = [
 const UNKNOWN = { window: 128_000, output: 32_000 };
 const sizes = (model: string) => SIZES.find(([name]) => name.test(plainName(model).toLowerCase()))?.[1] ?? UNKNOWN;
 
+/** Windows that refusals named, smaller than what was believed: a gateway may serve a model with less than its vendor does. */
+const named = new Map<string, number>();
+
+/** Takes the window from a refusal's words ("48211 tokens > 40000 maximum", "maximum context length is 131072 tokens"); a figure that cannot be meant is left. */
+function learnWindow(request: ModelRequest, said: string): void {
+  const figure = /tokens?\s*>\s*([\d,]+)/i.exec(said) ?? /\d\s*\+\s*\d+\s*>\s*([\d,]+)/.exec(said) ?? /(?:context (?:length|window|size)|prompt length|token limit)(?: is| of|:)?\s*\(?([\d,]+)/i.exec(said) ?? /input length should be \[\s*\d+\s*,\s*(\d+)/i.exec(said);
+  const window = Number(figure?.[1]?.replaceAll(",", ""));
+  if (window >= 8_000 && window < contextWindow(request.model) && estimateTokens(request.messages, request.system, request.tools) + request.maxTokens > window * 0.5) named.set(request.model, window);
+}
+
 /** How many tokens a request to the model may hold, its answer included. */
 export function contextWindow(model: string, env: Env = {}): number {
-  return tokenCount(env.SPACE_HARNESS_CONTEXT) ?? (/\[1m\]$/i.test(model) ? 1_000_000 : sizes(model).window);
+  const believed = tokenCount(env.SPACE_HARNESS_CONTEXT) ?? (/\[1m\]$/i.test(model) ? 1_000_000 : sizes(model).window);
+  return Math.min(believed, named.get(model) ?? believed);
 }
 
 /** How long one answer may be, thinking included. */
