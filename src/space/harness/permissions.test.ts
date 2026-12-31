@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOWS } from "../testing.ts";
@@ -156,6 +156,18 @@ describe("acceptEdits", () => {
     expect(files("python3 later.py")).toEqual(["later.py"]);
     expect(files("./guards/sub/run --rules=guards/rules.json").sort()).toEqual(["guards/rules.json", "guards/sub/run"]);
     for (const command of ["bun run lint", "git diff origin/main --stat", "jq -r .a/b", "echo guards/none > out/log.txt", "curl -s https://a.b/c"]) expect({ command, files: files(command) }).toEqual({ command, files: [] });
+  });
+  test("what an MCP server runs is kept, not the data it is given", () => {
+    mkdirSync(join(cwd, "server"), { recursive: true });
+    for (const name of ["main.ts", "dev.db", "start", "notes"]) writeFileSync(join(cwd, "server", name), "");
+    chmodSync(join(cwd, "server", "notes"), 0o755);
+    const files = (command: string) => programFiles([command], cwd, person, true).map((path) => slashes(path).slice(slashes(cwd).length + 1));
+    expect(files("uvx mcp-server-sqlite --db-path ./server/dev.db")).toEqual([]);
+    expect(files("bun run server/main.ts --db=server/dev.db server/none.db")).toEqual(["server/main.ts"]);
+    expect(files("node server/start server/dev.db")).toEqual(["server/start"]);
+    expect(files("./server/start server/dev.db")).toEqual(["server/start"]);
+    expect(files("bash -c cd server && ./start dev.db")).not.toContain("server/dev.db");
+    if (!WINDOWS) expect(files("uvx x --hook server/notes")).toEqual(["server/notes"]);
   });
   test("commands ask without a sandbox and run in one", () => {
     const p = make();

@@ -87,9 +87,10 @@ const SCRIPT = /\.(sh|bash|zsh|fish|[cm]?[jt]sx?|py|rb|pl|php|lua|ps1|bat|cmd|ex
 /**
  * The files that commands started in `dir` name: a hook or an MCP server runs outside the sandbox, so whoever writes
  * its script leaves the sandbox at its next run. A link counts itself, and as the file it leads to; a script counts
- * before it is there. It is read as text: what a variable of the command's own holds is not known.
+ * before it is there. It is read as text: what a variable of the command's own holds is not known. With `data` a
+ * file that cannot be run is left out: an MCP server is often given a database to work on.
  */
-export function programFiles(commands: string[], dir: string, home = homedir()): string[] {
+export function programFiles(commands: string[], dir: string, home = homedir(), data = false): string[] {
   const out = new Set<string>();
   for (const command of commands) {
     /** Where it may be: after a `cd` a relative name can be there or here. */
@@ -106,7 +107,7 @@ export function programFiles(commands: string[], dir: string, home = homedir()):
       for (const word of words) {
         const file = word.replace(/^-*\w[\w-]*=/, "");
         const starts = runs && file === word;
-        for (const path of file && !file.startsWith("-") ? at(file) : []) if (isFile(path) || SCRIPT.test(file) || (starts && file.includes("/"))) for (const real of [join(realTarget(dirname(path)), basename(path)), realTarget(path)]) out.add(real);
+        for (const path of file && !file.startsWith("-") ? at(file) : []) if (isFile(path, data && !starts) || SCRIPT.test(file) || (starts && file.includes("/"))) for (const real of [join(realTarget(dirname(path)), basename(path)), realTarget(path)]) out.add(real);
         runs &&= STARTS.test(basename(word)) || file !== word;
       }
     }
@@ -114,9 +115,10 @@ export function programFiles(commands: string[], dir: string, home = homedir()):
   return [...out];
 }
 
-const isFile = (path: string): boolean => {
+const isFile = (path: string, runnable = false): boolean => {
   try {
-    return statSync(path).isFile();
+    const stat = statSync(path);
+    return stat.isFile() && (!runnable || (stat.mode & 0o111) !== 0);
   } catch {
     return false;
   }

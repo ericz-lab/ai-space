@@ -271,6 +271,6 @@ async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof l
   const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, env: o.env, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) }).catch(cannotStart);
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
-  programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [c.command, ...c.args] : [])), o.cwd, env.HOME));
+  programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [[c.command, ...c.args].join(" ")] : [])), o.cwd, env.HOME, true));
   return connectMcp(configs, { cwd: o.cwd, env, onFail: (name, why) => o.note(`The MCP server ${name} is not available: ${why}`) });
 }
