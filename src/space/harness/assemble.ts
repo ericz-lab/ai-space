@@ -17,7 +17,7 @@ import { createSessionStore } from "./session.ts";
 import { loadSettings } from "./settings.ts";
 import { loadSkills, skillTool } from "./skills.ts";
 import { askTool } from "./tools/ask.ts";
-import { stopCommands } from "./tools/bash.ts";
+import { endCommands } from "./tools/bash.ts";
 import { baseTools } from "./tools/index.ts";
 import { exitPlanTool, todoTool } from "./tools/plan.ts";
 import { teamTools } from "./tools/team.ts";
@@ -208,7 +208,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     async close() {
       const stopped = running.close();
       await Promise.all([stopped, jobs.stopAll(), spawner.close(), servers?.close()]);
-      stopCommands();
+      await endCommands();
     },
   };
 }

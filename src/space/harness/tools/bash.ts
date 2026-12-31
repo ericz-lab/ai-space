@@ -55,7 +55,13 @@ async function groupsBelow(pid: number): Promise<number[]> {
   return [...found];
 }
 
-/** Ends everything commands left running and removes their temporary directories. For the end of the process; safe to call more than once. */
+/** Ends everything commands left running, also what does not listen, before the conversation's process goes: afterwards nobody would. */
+export async function endCommands(): Promise<void> {
+  await Promise.all([...groups].map(killGroup));
+  stopCommands();
+}
+
+/** Asks everything commands left running to end and removes their temporary directories. For the exit of the process, where nothing can be waited for; safe to call more than once. */
 export function stopCommands(): void {
   for (const pid of [...groups]) signal(pid, "SIGTERM");
   for (const dir of temps.values()) rmSync(dir, { recursive: true, force: true });

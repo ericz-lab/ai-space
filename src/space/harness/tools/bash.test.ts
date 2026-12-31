@@ -5,7 +5,7 @@ import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
-import { bashOutputTool, bashTool, commandEnv, freshTemp, killShellTool, stopCommands } from "./bash.ts";
+import { bashOutputTool, bashTool, commandEnv, endCommands, freshTemp, killShellTool, stopCommands } from "./bash.ts";
 import { readTool } from "./read.ts";
 
 const made: { root: string; home: string }[] = [];
@@ -191,6 +191,14 @@ describe("Bash", () => {
     stopCommands();
     await Bun.sleep(150);
     expect(alive(pid)).toBe(false);
+  });
+
+  test("what does not listen ends with the conversation too", async () => {
+    const got = await call(bashTool, { command: `(trap '' TERM; echo on; while :; do sleep 0.05; done) & ${pidOf("$!")}; sleep 0.2` }, fresh());
+    const pid = Number(/^\d+$/m.exec(got.text)![0]);
+    expect(alive(pid)).toBe(true);
+    await endCommands();
+    expect(await eventually(() => !alive(pid), 2000)).toBe(true);
   });
 });
 
