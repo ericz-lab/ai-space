@@ -43,7 +43,7 @@ function launch(o: SessionToolsOptions, ctx: ToolContext, child: Child, prompt: 
   mkdirSync(live, { recursive: true, mode: 0o700 });
   const now = new Date().toISOString();
   // Written before the process is there, with this one's id: it is listed at once, and the child writes its own over it.
-  const record: SessionRecord = { id: child.id, name: child.name, cwd: child.cwd, model: child.model, from: ctx.sessionId, task: oneLine(child.task, 200), pid: process.pid, born: ownBirth(), state: "starting", ok: null, startedAt: now, updatedAt: now };
+  const record: SessionRecord = { id: child.id, name: child.name, cwd: child.cwd, model: child.model, mode: child.mode, from: ctx.sessionId, task: oneLine(child.task, 200), pid: process.pid, born: ownBirth(), state: "starting", ok: null, startedAt: now, updatedAt: now };
   writeRecord(ctx.home, record);
   const input = join(live, `${child.id}.prompt`);
   const log = join(live, `${child.id}.log`);
@@ -97,6 +97,14 @@ const tail = (path: string) => {
 };
 const depthOf = (ctx: ToolContext) => Number(ctx.env[CHILD_ENV.depth]) || 0;
 
+/**
+ * What a session started from here may do. Nobody can be asked there, so one that had to ask for each edit could do
+ * nothing: from the default mode it gets `acceptEdits`, and the person's yes to the start (`access`) is for that.
+ */
+const startMode = (mode: PermissionMode): PermissionMode => (mode === "default" ? "acceptEdits" : mode);
+/** And when it is run again without a new yes: never more than it was given, nor more than this one has now. */
+const againMode = (now: PermissionMode, given: PermissionMode | null): PermissionMode => (now !== "default" ? now : given === "acceptEdits" || given === "bypassPermissions" ? "acceptEdits" : "default");
+
 const firstWords = (name: string, parent: string, w: Worktree | null, prompt: string) => `You are "${name}", a session that another agent (session ${parent}) started for the task below. You work alone: nobody watches, and nobody can answer a question or allow what your permissions do not. Decide yourself, and say in your report what you decided.
 Your last message is sent to that session as your report. Put into it what you did, the paths, how you checked it, and what is not done. To tell it something before that, call SendMessage with to "parent".${w ? `\nThis folder is a git worktree on the branch ${w.branch}, made for you from ${w.repo}. Change files only here.${w.missing ? ` ${w.missing} changed files of ${w.repo} are not committed there, so they are not here.` : ""}` : ""}
 
@@ -110,7 +118,7 @@ function startSession(o: SessionToolsOptions): Tool {
     description: `Starts another session: an agent in a process of its own that goes on after your turn, and after this conversation, has ended. When it is done, its report comes to you as a message by itself.
 Use it when the person asks for a session of its own, or for long work that must not hold up this conversation. For work whose answer you need now, use Agent.
 - It knows nothing of this conversation: write everything it needs into prompt.
-- It has your permissions, but nobody can answer its questions: what would need the person's yes, it cannot do.
+- It may change files in its folder and run commands there. Nobody can answer its questions: what needs the person's yes beyond that, it cannot do.
 - After you have started it, do not wait for it and do not do its task. Tell the person its name and what it does.
 - ListSessions shows how it is doing. SendMessage with to its name tells it something, also after it has reported.`,
     params: {
@@ -121,10 +129,11 @@ Use it when the person asks for a session of its own, or for long work that must
       worktree: { type: "boolean", about: "true: it works in a new git worktree on a branch of its own. Use it when it changes files while others change files too." },
     },
     check: ({ name }) => (!AGENT_NAME.test(name) || RESERVED.has(name.toLowerCase()) ? `"${name}" cannot be a name. Use a short one of letters, digits and -, for example "docs-update".` : undefined),
-    // It may do what this session may. A folder this one may not write in is one the person decides about.
+    // It may do what this session may without asking. In the default mode that is less than it needs, and a folder this
+    // one may not write in is not its to give: then the person decides.
     access(input, ctx) {
       const cwd = place(input.cwd, ctx);
-      return [ctx.cwd, ...ctx.dirs].some((dir) => within(realTarget(dir), realTarget(cwd))) ? { kind: "none" } : { kind: "write", paths: [cwd] };
+      return ctx.mode() !== "default" && [ctx.cwd, ...ctx.dirs].some((dir) => within(realTarget(dir), realTarget(cwd))) ? { kind: "none" } : { kind: "write", paths: [cwd] };
     },
     async run(input, ctx) {
       if (depthOf(ctx) >= MAX_DEPTH) return failed("This session was itself started by a session that was started by another. It cannot start more. Do the work here, or use Agent.");
@@ -146,7 +155,7 @@ Use it when the person asks for a session of its own, or for long work that must
       }
       const cwd = w?.cwd ?? wanted;
       try {
-        launch(o, ctx, { id, name: input.name, task: input.prompt, cwd, model: input.model || o.model(), mode: ctx.mode(), resume: false }, firstWords(input.name, ctx.sessionId, w, input.prompt));
+        launch(o, ctx, { id, name: input.name, task: input.prompt, cwd, model: input.model || o.model(), mode: startMode(ctx.mode()), resume: false }, firstWords(input.name, ctx.sessionId, w, input.prompt));
       } catch (e) {
         return failed(`The session could not be started: ${(e as Error).message}`);
       }
@@ -210,7 +219,7 @@ function toSession(o: SessionToolsOptions, to: string, text: string, ctx: ToolCo
   // One this conversation started is run again for it; any other is the person's to start.
   if (session && session.from === ctx.sessionId && !ctx.agent && statSync(session.cwd, { throwIfNoEntry: false })) {
     try {
-      launch(o, ctx, { id, name: session.name ?? id.slice(0, 8), task: session.task ?? text, cwd: session.cwd, model: session.model ?? o.model(), mode: ctx.mode(), resume: true }, WAKE);
+      launch(o, ctx, { id, name: session.name ?? id.slice(0, 8), task: session.task ?? text, cwd: session.cwd, model: session.model ?? o.model(), mode: againMode(ctx.mode(), session.mode), resume: true }, WAKE);
       return { content: `Sent. ${name} had ended and runs again to read it. Its report comes to you by itself.`, detail: { ...detail, status: "restarted" } };
     } catch {
       /* it waits like any other */

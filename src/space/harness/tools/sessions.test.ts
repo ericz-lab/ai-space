@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_ENV, findRecord, joinSessions, listSessions, type Presence, takeMail } from "../mail.ts";
 import { testTeam } from "../testing-team.ts";
-import type { ToolContext } from "../types.ts";
+import type { PermissionMode, ToolContext } from "../types.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-sessions-")));
 const made: string[] = [root];
@@ -60,7 +60,7 @@ describe("StartSession", () => {
     expect(t.named("docs")).toMatchObject({ id, from: t.sessionId, task: "Write the docs." });
     expect(await t.report()).toStartWith("Report of the session you started: done.\n\ndid it");
     const [s] = t.started();
-    expect(s).toMatchObject({ cwd: t.ctx.cwd, depth: "1", args: ["-p", "--output-format", "json", "--session-id", id, "--permission-mode", "default", "--model", "m"] });
+    expect(s).toMatchObject({ cwd: t.ctx.cwd, depth: "1", args: ["-p", "--output-format", "json", "--session-id", id, "--permission-mode", "acceptEdits", "--model", "m"] });
     expect(s!.prompt).toContain('You are "docs"');
     expect(s!.prompt).toEndWith("The task:\nWrite the docs.");
     await until(() => t.named("docs")?.state === "ended");
@@ -113,12 +113,35 @@ console.log(r.content); process.exit(0);`,
     expect(t.started()).toHaveLength(1);
   });
 
-  test("a folder outside the work directories is the person's to allow", () => {
+  test("the person is asked where nobody else could be, and for a folder outside the work directories", () => {
     const t = team();
     mkdirSync(join(t.ctx.cwd, "sub"));
     const tool = t.tools.find((x) => x.name === "StartSession")!;
-    expect(tool.access({ name: "x", prompt: "p", cwd: "sub" }, t.ctx)).toEqual({ kind: "none" });
-    expect(tool.access({ name: "x", prompt: "p", cwd: "/" }, t.ctx)).toEqual({ kind: "write", paths: ["/"] });
+    const access = (mode: PermissionMode, cwd: string) => tool.access({ name: "x", prompt: "p", cwd }, { ...t.ctx, mode: () => mode });
+    expect(access("default", "sub")).toEqual({ kind: "write", paths: [join(t.ctx.cwd, "sub")] });
+    expect(access("acceptEdits", "sub")).toEqual({ kind: "none" });
+    expect(access("acceptEdits", "/")).toEqual({ kind: "write", paths: ["/"] });
+  });
+
+  test("run again, it never has more than it was given nor more than its starter has", async () => {
+    const t = team();
+    const mode = (m: PermissionMode) => ({ mode: () => m });
+    const ran = async (n: number) => {
+      await t.report();
+      await until(() => t.named("x")?.state === "ended");
+      const { args } = t.started()[n]!;
+      return args[args.indexOf("--permission-mode") + 1];
+    };
+    await t.use("StartSession", { name: "x", prompt: "p" }, mode("plan"));
+    expect(await ran(0)).toBe("plan");
+    await t.use("SendMessage", { to: "x", message: "m" }, mode("default"));
+    expect(await ran(1)).toBe("default");
+    await t.use("SendMessage", { to: "x", message: "m" }, mode("bypassPermissions"));
+    expect(await ran(2)).toBe("bypassPermissions");
+    await t.use("SendMessage", { to: "x", message: "m" }, mode("default"));
+    expect(await ran(3)).toBe("acceptEdits");
+    await t.use("SendMessage", { to: "x", message: "m" }, mode("plan"));
+    expect(await ran(4)).toBe("plan");
   });
 
   test("works in a worktree when asked to", async () => {

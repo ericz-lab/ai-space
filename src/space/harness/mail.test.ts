@@ -21,7 +21,7 @@ const script = (code: string, ...args: string[]) => {
 const until = async (ok: () => boolean, ms = 4000) => {
   for (const end = Date.now() + ms; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("it did not happen in time");
 };
-const record = (over: Partial<SessionRecord>): SessionRecord => ({ id: "s1", name: null, cwd: "/w", model: null, from: null, task: null, pid: process.pid, born: ownBirth(), state: "idle", ok: null, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ...over });
+const record = (over: Partial<SessionRecord>): SessionRecord => ({ id: "s1", name: null, cwd: "/w", model: null, mode: null, from: null, task: null, pid: process.pid, born: ownBirth(), state: "idle", ok: null, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), ...over });
 
 let gone: { pid: number; born: string | null };
 beforeAll(async () => {

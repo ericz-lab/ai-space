@@ -171,12 +171,13 @@ export const sessionLabel = (name: string | null | undefined, id: string): strin
 
 // ---------------------------------------------------------------- live registry
 
-type SessionState = "starting" | "busy" | "idle" | "ended";
 const record = d.object({
   id: d.refine(d.string, isSessionId, "must be a session id"),
   name: d.nullable(d.string),
   cwd: d.string,
   model: d.nullable(d.string),
+  /** What a session that another one started was allowed when it started. */
+  mode: d.nullable(d.oneOf(["default", "acceptEdits", "plan", "bypassPermissions"])),
   /** The session that started this one. */
   from: d.nullable(d.string),
   /** What it was started for, short. */
@@ -302,6 +303,7 @@ export function joinSessions(opts: { home: string; session: string; cwd: string;
     name: child?.name ?? opts.name ?? before?.name ?? null,
     cwd: opts.cwd,
     model: opts.model ?? null,
+    mode: before?.mode ?? null,
     from: child?.parent ?? before?.from ?? null,
     task: child?.task ?? before?.task ?? null,
     pid: process.pid,
