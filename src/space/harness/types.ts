@@ -71,8 +71,11 @@ export type Access =
   | { kind: "none" }
   | { kind: "read"; paths: string[] }
   | { kind: "write"; paths: string[] }
-  | { kind: "command"; command: string }
+  /** `outside`: the call asks to run it without the sandbox, which is always the person's to allow. */
+  | { kind: "command"; command: string; outside?: boolean }
   | { kind: "network"; url: string }
+  /** A tool of an MCP server; `readOnly` is what the server says of it. */
+  | { kind: "mcp"; server: string; readOnly: boolean }
   /** Always the person's: a question, a plan to approve. */
   | { kind: "person" };
 
@@ -199,6 +202,8 @@ export interface SessionStore {
   open(cwd: string, id: string): Session | null;
   /** A copy up to `at` (a message's uuid; the latest when absent) under a new id. `keep: false` never writes a file. */
   fork(session: Session, opts?: { at?: string; keep?: boolean }): Session;
+  /** The same session, going on after the entry `at` (null: from the start). What came later stays in the file, off the branch. */
+  rewind(session: Session, at: string | null): Session;
   latest(cwd: string): string | null;
 }
 
