@@ -48,6 +48,13 @@ describe("default", () => {
     expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${join(extra, "a")}`)]).toEqual(["allow", "allow", "allow"]);
     expect([bash(p, "bun test"), bash(p, "cat /etc/hosts"), bash(p, "cat ../x"), bash(p, "cat out/secret"), bash(p, "cat ou*/secret"), bash(p, "cd .. && ls")]).toEqual(["ask", "ask", "ask", "ask", "ask", "ask"]);
   });
+  test("a command is judged from the directory it starts in", () => {
+    const p = make({ allow: ["Bash(bun test:*)"] });
+    const at = (command: string, dir: string) => p.decide("Bash", {}, { kind: "command", command, cwd: dir }).decision;
+    expect([at("cat ../a", join(cwd, "src")), at("cat ../a", extra), at("ls", join(base, "outside"))]).toEqual(["allow", "ask", "ask"]);
+    mode = "acceptEdits";
+    expect([at("bun test > a", join(cwd, "src")), at("bun test > config", join(cwd, ".git")), at("bun test > ../a", extra)]).toEqual(["allow", "ask", "ask"]);
+  });
   test("a path is judged where it leads", () => {
     const p = make();
     expect(read(p, join(cwd, "out", "secret"))).toBe("ask");

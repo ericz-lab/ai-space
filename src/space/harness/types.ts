@@ -71,8 +71,8 @@ export type Access =
   | { kind: "none" }
   | { kind: "read"; paths: string[] }
   | { kind: "write"; paths: string[] }
-  /** `outside`: the call asks to run it without the sandbox, which is always the person's to allow. */
-  | { kind: "command"; command: string; outside?: boolean }
+  /** `cwd`: where it starts, the conversation's directory when absent. `outside`: the call asks to run it without the sandbox, which is always the person's to allow. */
+  | { kind: "command"; command: string; cwd?: string; outside?: boolean }
   | { kind: "network"; url: string }
   /** A tool of an MCP server; `readOnly` is what the server says of it. */
   | { kind: "mcp"; server: string; readOnly: boolean }

@@ -53,6 +53,8 @@ export type Permissions = {
 const ALLOW: Verdict = { decision: "allow" };
 const ask = (reason: string): Verdict => ({ decision: "ask", reason });
 const deny = (reason: string): Verdict => ({ decision: "deny", reason });
+/** Not tidied: the shell takes `..` after a link from where the link leads. */
+const from = (cwd: string, path: string) => (isAbsolute(path) ? path : `${cwd}/${path}`);
 const PLAN = "Plan mode is on: only reading is allowed until the person approves a plan. Find out what you need by reading, then call ExitPlanMode with the plan.";
 
 const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -71,7 +73,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
   const inside = (dirs: string[], path: string) => dirs.some((dir) => within(dir, path));
 
   /** The real places a path may lead to: as the kernel walks it, and with `..` taken off first, as programs do. */
-  const places = (path: string) => [...new Set([realTarget(isAbsolute(path) ? path : `${o.cwd}/${path}`), realTarget(resolve(o.cwd, path))])];
+  const places = (path: string) => [...new Set([realTarget(from(o.cwd, path)), realTarget(resolve(o.cwd, path))])];
 
   /** Whether a rule for files names the path, given by its real place or as typed. */
   const fileRule = (rule: Rule, kind: "read" | "write", tool: string, path: string, typed: string) => {
@@ -103,7 +105,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
   const strictest = (verdicts: Verdict[]) => verdicts.find((v) => v.decision === "deny") ?? verdicts.find((v) => v.decision === "ask") ?? ALLOW;
 
   /** The parts of a command that would still have to be asked for: neither reading only nor allowed by a rule. */
-  function open(text: string): Item[] {
+  function open(text: string, cwd: string): Item[] {
     const { items, loops } = parseCommand(text, person);
     const parts = simpleCommands(items);
     const moves = parts.filter((p) => p.words[0]?.text === "cd").length;
@@ -112,14 +114,14 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (moves > 1 || (moves && loops)) return parts;
     return parts.filter((part) => {
       const line = [...part.assigns, ...part.words.map((w) => w.raw), ...part.redirects.map((r) => `${r.op}${r.target.raw}`)].join(" ");
-      const own = readsOnly(line, { cwd: o.cwd, home: person });
+      const own = readsOnly(line, { cwd, home: person });
       const still = part.words[0]?.text === "cd" || part.words.slice(1).every((w) => /^-[^/]*$/.test(w.text) || here(w));
       if (own.readOnly && still) return !own.paths.every((path) => file("Read", "read", path).decision === "allow");
       // An output goes where a file tool may write, whatever the program is.
       const outputs = part.redirects.every(({ op, target }) => {
         if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text)) || (target.text === "/dev/null" && !target.dynamic)) return true;
         const kind = op === "<" || op === "<&" ? "read" : "write";
-        return !target.dynamic && target.glob < 0 && here(target) && file(kind === "read" ? "Read" : "Write", kind, target.text).decision === "allow";
+        return !target.dynamic && target.glob < 0 && here(target) && file(kind === "read" ? "Read" : "Write", kind, from(cwd, target.text)).decision === "allow";
       });
       const said = [...part.assigns, wordsText(part.words)].join(" ");
       return !(outputs && part.words.length && allowed.some((r) => r.tool === "Bash" && r.content !== undefined && commandMatches(r.content, said)));
@@ -127,21 +129,21 @@ export function createPermissions(o: PermissionOptions): Permissions {
   }
 
   /** The path a command names that a rule keeps from the file tools: it is kept from the command too. */
-  function namesForbidden(parts: Item[], reads: string[] | null): string | undefined {
+  function namesForbidden(parts: Item[], reads: string[] | null, cwd: string): string | undefined {
     const rules = denied.filter((r) => r.content !== undefined);
     if (!rules.length) return undefined;
     const words = parts.flatMap((p) => [...p.words.slice(1), ...p.redirects.map((r) => r.target)]).filter((w) => !w.dynamic && w.text && !w.text.startsWith("-"));
     const forbidden = (path: string, kind: "read" | "write") => places(path).some((p) => rules.some((r) => fileRule(r, kind, kind === "read" ? "Read" : "Write", p, resolve(o.cwd, path))));
-    return (reads ?? words.map((w) => w.text)).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
+    return (reads ?? words.map((w) => from(cwd, w.text))).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
   }
 
-  function command(text: string, outside: boolean): Verdict {
+  function command({ command: text, cwd = o.cwd, outside }: Extract<Access, { kind: "command" }>): Verdict {
     const parsed = parseCommand(text, person);
     const parts = simpleCommands(parsed.items);
     const forbidden = denied.filter((r) => r.tool === "Bash").find((r) => mentions(r.content, text, parts, person));
     if (forbidden) return deny(`This command is forbidden by the person's rule Bash(${forbidden.content ?? "*"}). Do not try another way to the same thing; go on without it, or say what you need it for.`);
-    const reading = readsOnly(text, { cwd: o.cwd, home: person });
-    const path = namesForbidden(parts, reading.readOnly ? reading.paths : null);
+    const reading = readsOnly(text, { cwd, home: person });
+    const path = namesForbidden(parts, reading.readOnly ? reading.paths : null, cwd);
     if (path) return deny(`The command names ${path}, which is forbidden by the person's rules. Go on without it, or say what you need it for.`);
 
     const mode = o.mode();
@@ -152,7 +154,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (questioned) return ask(`the rule Bash(${questioned.content ?? "*"}) asks first`);
     if (reading.readOnly) return strictest(reading.paths.map((path) => file("Read", "read", path)));
     if (allowed.some((r) => r.tool === "Bash" && (r.content === undefined || r.content === text.trim()))) return ALLOW;
-    if (!parsed.why && parts.length && !open(text).length) return ALLOW;
+    if (!parsed.why && parts.length && !open(text, cwd).length) return ALLOW;
     if (mode === "acceptEdits" && o.sandboxed()) {
       const danger = drastic(text, person) ?? (wantsNetwork(text) ? "it uses the network" : null);
       // A deny rule cannot be checked in what is not understood, so then the person looks at it.
@@ -166,7 +168,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (whole(denied)) return deny(`${tool} is forbidden by the person's rules${access.kind === "network" ? ` for ${access.url}` : ""}. Go on without it, or say what you need it for.`);
     if (access.kind === "person") return ask("only the person can answer");
     const mode = o.mode();
-    if (access.kind === "command") return command(access.command, !!access.outside);
+    if (access.kind === "command") return command(access);
     if (access.kind === "read" || access.kind === "write") {
       const { kind } = access;
       const verdict = strictest(access.paths.map((path) => file(tool, kind, path)));
@@ -197,7 +199,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     const exact = access.command.trim();
     const whole = exact.length <= 300 && !exact.includes("\n") && !/[*]|:$/.test(exact) ? [`Bash(${exact})`] : [];
     if (why) return whole;
-    const rules = open(access.command).map(commandRule);
+    const rules = open(access.command, access.cwd ?? o.cwd).map(commandRule);
     const good = [...new Set(rules)].filter((r): r is string => !!r);
     // Half of what a command needs would still ask next time.
     return good.length && !rules.includes(null) && good.length <= 5 ? good : whole;
