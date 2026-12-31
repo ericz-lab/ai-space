@@ -24,7 +24,7 @@ When not: to read a file you know, or for something two or three calls of your o
       name: { type: "string", about: "A short name for it, to send it messages. One is given when you leave it out." },
       model: { type: "string", about: "Leave it out: the agent uses your model. Only when the person asked for another one." },
       run_in_background: { type: "boolean", about: "true: go on at once; the report comes by itself later. Only when you have other work meanwhile." },
-      isolation: { type: "string", values: ["worktree"], about: "\"worktree\": it changes files in a git worktree on a branch of its own, not in your folder. Leave it out unless its changes must be kept apart." },
+      isolation: { type: "string", values: ["worktree"], about: "\"worktree\": it works in a git worktree on a branch of its own, made for it, and not in your folder. Always set it when the agent is to work in a worktree or apart from the person's files: writing so in the prompt alone gives it none. Else leave it out." },
     },
     parallel: true,
     // What the agent then does is asked for call by call, under the same permissions.
