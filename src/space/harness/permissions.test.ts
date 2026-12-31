@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { WINDOWS } from "../testing.ts";
 import { callsSpace } from "./command.ts";
 import { createPermissions, parseRule, type PermissionOptions } from "./permissions.ts";
+import { programFiles } from "./real-path.ts";
 import type { Access, PermissionMode } from "./types.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-permissions-")));
@@ -88,6 +89,16 @@ describe("acceptEdits", () => {
     const all = make({ dirs: [person], allow: ["Edit"] });
     for (const file of [".zshrc", ".ssh/config", ".ai-space/harness/settings.json", ".claude/settings.json"]) expect({ file, is: write(all, join(person, file)) }).toEqual({ file, is: "ask" });
     expect(all.suggest("Edit", {}, { kind: "write", paths: [join(person, ".zshrc")] })).toEqual([]);
+  });
+  test("a program that hooks run asks, wherever the project keeps it", () => {
+    mkdirSync(join(cwd, "tools"), { recursive: true });
+    for (const name of ["check.sh", "linked.sh", "other.sh"]) writeFileSync(join(cwd, "tools", name), "exit 0\n");
+    symlinkSync("linked.sh", join(cwd, "tools", "link.sh"));
+    const programs = programFiles(['bash "$CLAUDE_PROJECT_DIR"/tools/check.sh --fix; ./tools/link.sh', "bun run lint", "$CLAUDE_PROJECT_DIR/gone.sh"], cwd);
+    const p = make({ programs });
+    for (const file of [".claude/hooks/new.sh", "tools/check.sh", "tools/linked.sh", "tools/link.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "ask" });
+    for (const file of ["tools/other.sh", ".claude/skills/a/SKILL.md", "lint", "gone.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "allow" });
+    expect(p.suggest("Edit", {}, { kind: "write", paths: [join(cwd, "tools/check.sh")] })).toEqual([]);
   });
   test("commands ask without a sandbox and run in one", () => {
     const p = make();

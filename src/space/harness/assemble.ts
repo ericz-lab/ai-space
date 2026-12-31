@@ -11,6 +11,7 @@ import { contextWindow, createModelClient, maxOutput } from "./model.ts";
 import { createPermissions, type PermissionOptions } from "./permissions.ts";
 import { buildSystem, readEnvironment } from "./prompt.ts";
 import type { Line } from "./protocol.ts";
+import { programFiles } from "./real-path.ts";
 import { Reminders } from "./reminders.ts";
 import { findSandbox } from "./sandbox.ts";
 import { createSessionStore } from "./session.ts";
@@ -92,7 +93,8 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
 
   const state: EngineState = { model, effort: o.effort, mode: o.mode ?? settings.mode ?? "default" };
   const bill = new Bill((m) => ({ contextWindow: contextWindow(m, o.env), maxOutput: maxOutput(m, o.env) }));
-  const sandbox = findSandbox(o.env);
+  const programs = programFiles(Object.values(settings.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command))), cwd);
+  const sandbox = findSandbox(o.env, programs);
   const skillDirs = dirs.flatMap((dir) => [".agents/skills", ".claude/skills"].map((sub) => join(dir, sub)));
   const skills = () => loadSkills({ cwd, home, dirs: skillDirs });
   // The Server's agents bring a memory of their own (src/space/agents/memory.ts); two would compete.
@@ -106,6 +108,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     cwd,
     dirs,
     home,
+    programs,
     sandboxed: () => sandbox.kind !== "none",
     readable: (await skills()).map((s) => s.dir),
     writable: memory ? [memory.dir] : [],
@@ -116,7 +119,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   let engine: Engine | undefined;
   const jobs = createJobs({ onChange: (job, all) => engine?.jobChanged(job, all), onReport: (job, report) => engine?.jobReported(job, report) });
 
-  const servers = await startMcp(o, settings, env);
+  const servers = await startMcp(o, settings, env, programs);
   // An MCP server's tools come and go; the rest stays the same, and so does its order: a vendor's cache matches from the start.
   let own: Tool[] = [];
   const denied = new Set([...settings.deny, ...(o.disallowedTools ?? [])]);
@@ -250,10 +253,11 @@ function account(env: HarnessOptions["env"]): { baseUrl: string; token: string; 
   throw new CannotStart("no key for the model: set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY)");
 }
 
-async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof loadSettings>>, env: HarnessOptions["env"]) {
+async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof loadSettings>>, env: HarnessOptions["env"], programs: string[]) {
   const { connectMcp, loadMcpConfigs } = await import("./mcp.ts");
   const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, env: o.env, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) }).catch(cannotStart);
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
+  programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [c.command, ...c.args] : [])), o.cwd));
   return connectMcp(configs, { cwd: o.cwd, env });
 }

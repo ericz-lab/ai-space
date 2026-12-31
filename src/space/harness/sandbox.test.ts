@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { realTarget } from "./real-path.ts";
+import { programFiles, realTarget } from "./real-path.ts";
 import { findSandbox } from "./sandbox.ts";
 
 /** Real commands in the machine's own sandbox. What must not be written is a directory of this test, never the person's files. */
@@ -91,6 +91,11 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     mkdirSync(join(cwd, ".claude"), { recursive: true });
     for (const file of [".mcp.json", ".claude/settings.json"]) writeFileSync(join(cwd, file), "{}");
     for (const command of ["echo x > .mcp.json", "echo x > .claude/settings.json", "mv .claude c", "rm .mcp.json"]) expect({ command, failed: run(command).code !== 0 }).toEqual({ command, failed: true });
+    mkdirSync(join(cwd, ".claude", "hooks"));
+    writeFileSync(join(cwd, "check.sh"), "exit 0\n");
+    const kept = findSandbox({ ...process.env, HOME: person }, programFiles(["bash check.sh"], cwd));
+    for (const command of ["echo x > .claude/hooks/new.sh", "echo x > check.sh", "rm check.sh", "mv check.sh c"]) expect({ command, failed: Bun.spawnSync(kept.wrap(command, { cwd, writable: [cwd], network: false }), { cwd, stderr: "ignore" }).exitCode !== 0 }).toEqual({ command, failed: true });
+    expect(run("echo x > check.sh").code).toBe(0);
     expect(run("echo x > ~/.zshrc; echo y > ~/ok; cat ~/.zshrc ~/ok", { writable: [person] }).out).toBe("mine\ny");
   });
 

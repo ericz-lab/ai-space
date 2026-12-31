@@ -30,8 +30,8 @@ export function shellArgv(command: string): string[] {
 
 const NONE: Sandbox = { kind: "none", wrap: shellArgv };
 
-/** The sandbox that works on this machine. Tried, not only looked for: inside another sandbox or a container it may be refused. */
-export function findSandbox(env: Env = process.env): Sandbox {
+/** The sandbox that works on this machine; `programs` are more files to keep read-only (real-path.ts `programFiles`). Tried, not only looked for: inside another sandbox or a container it may be refused. */
+export function findSandbox(env: Env = process.env, programs: readonly string[] = []): Sandbox {
   const person = env.HOME || homedir();
   const home = env.SPACE_HARNESS_HOME || join(person, ".ai-space", "harness");
   const shared = sharedTemp();
@@ -41,7 +41,7 @@ export function findSandbox(env: Env = process.env): Sandbox {
       kind,
       wrap(command, { cwd, writable, network }) {
         cache = cache === undefined ? ownCache() : cache;
-        const rules: Rules = { ...rulesFor([cwd, ...writable, ...(cache ? [cache] : [])], cwd, { person, home, env }), ports: spacePorts({ person, home, env }), ...(env.SSH_AUTH_SOCK ? { agent: realTarget(env.SSH_AUTH_SOCK) } : {}), network, shared };
+        const rules: Rules = { ...rulesFor([cwd, ...writable, ...(cache ? [cache] : [])], cwd, { person, home, env, programs }), ports: spacePorts({ person, home, env }), ...(env.SSH_AUTH_SOCK ? { agent: realTarget(env.SSH_AUTH_SOCK) } : {}), network, shared };
         return ["/usr/bin/env", ...Object.keys({ ...process.env, ...env }).filter((name) => SPACE_TOKEN.test(name)).flatMap((name) => ["-u", name]), ...(cache ? caches(cache) : []), ...argv(rules, cwd), ...shellArgv(command)];
       },
     };
@@ -101,10 +101,10 @@ function ownCache(): string | null {
 const caches = (dir: string) =>
   Object.entries({ BUN_INSTALL_CACHE_DIR: "bun", npm_config_cache: "npm", YARN_CACHE_FOLDER: "yarn", PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", GOCACHE: "go-build", GOMODCACHE: "go-mod", XDG_CACHE_HOME: "xdg", PYTHONPYCACHEPREFIX: "pycache", CLANG_MODULE_CACHE_PATH: "clang" }).map(([name, sub]) => `${name}=${join(dir, sub)}`);
 
-function rulesFor(dirs: string[], cwd: string, homes: { person: string; home: string; env: Env }): Pick<Rules, "writable" | "readOnly" | "secret"> {
+function rulesFor(dirs: string[], cwd: string, homes: { person: string; home: string; env: Env; programs: readonly string[] }): Pick<Rules, "writable" | "readOnly" | "secret"> {
   const real = [...new Set(dirs.map(realTarget).filter(Boolean))].filter((dir) => dir !== "/");
   const git = gitDirs(realTarget(cwd));
-  const people = { person: realTarget(homes.person), home: realTarget(homes.home) };
+  const people = { person: realTarget(homes.person), home: realTarget(homes.home), programs: homes.programs };
   const own = [...new Set([...real, ...(git ? [git.common] : [])])];
   const repos = [...new Set([...real.map((dir) => join(dir, ".git")).filter((dir) => existsSync(dir)), ...(git ? [git.common] : [])])];
   return { writable: own, secret: secretPaths(homes, real), readOnly: [...new Set([...real.flatMap((dir) => guardedBelow(dir, people)), ...repos.flatMap((dir) => gitGuarded(dir, git?.own))])] };

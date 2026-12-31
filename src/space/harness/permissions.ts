@@ -33,6 +33,8 @@ export type PermissionOptions = {
   dirs?: string[];
   /** The harness home: its `outputs/` and `memory/` may be read. */
   home: string;
+  /** Files that run outside the sandbox (real-path.ts `programFiles`): a change of them is the person's to allow. */
+  programs?: readonly string[];
   /** Whether commands run in a sandbox (`sandbox.kind !== "none"`). */
   sandboxed(): boolean;
   /** More that is read without asking (skills' files). */
@@ -68,6 +70,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
   const home = realTarget(o.home);
   const work = [o.cwd, ...(o.dirs ?? [])].map(realTarget);
   const homes = { person, home, env: o.env ?? {} };
+  const guard = { person, home, ...(o.programs ? { programs: o.programs } : {}) };
   /** Files with credentials are the person's to show, whatever a rule or a work directory opens. */
   const secretAt = (tool: string, real: string[]) => {
     const secrets = secretPaths(homes, work).map((path) => path.toLowerCase());
@@ -107,7 +110,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
       return all ? ALLOW : ask(`${path} is outside the work directories`);
     }
     if (mode === "plan") return deny(`${path} was not written. ${PLAN}`);
-    const guarded = real.map((p) => guardedPath(p, { person, home })).find(Boolean);
+    const guarded = real.map((p) => guardedPath(p, guard)).find(Boolean);
     if (guarded) return ask(`${path} is protected: ${guarded}`);
     if (hit(asked)) return ask(`a rule asks before writing ${path}`);
     if (real.every((p) => inside(writable, p) || (mode === "acceptEdits" && inside(work, p)) || allowed.some((r) => fileRule(r, "write", tool, p, p)))) return ALLOW;
@@ -208,7 +211,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     }
     if (access.kind === "read" || access.kind === "write") {
       const real = access.paths.flatMap(places);
-      if (access.kind === "write" && real.some((p) => guardedPath(p, { person, home }))) return [];
+      if (access.kind === "write" && real.some((p) => guardedPath(p, guard))) return [];
       if (secretAt(tool, real)) return [];
       const name = access.kind === "read" ? "Read" : "Edit";
       return [...new Set(real.map((p) => work.find((dir) => within(dir, p)) ?? dirname(p)))].filter((dir) => dir !== dirname(dir) && dir !== person && !onOtherMachine(dir)).slice(0, 3).map((dir) => `${name}(/${escaped(patternPath(dir))}/**)`);
