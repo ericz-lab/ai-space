@@ -592,7 +592,7 @@ class Refusal extends ModelError {
 
 /** Overflow as vendors say it, besides what model/failure.ts knows. */
 const OVERFLOW =
-  /request_too_large|exceeds? max(?:imum)? length|exceeds the (?:available )?context|input token count.*exceeds|maximum prompt length|reduce the length of (?:the |your )?(?:messages|input|prompt)|longer than the model'?s context|exceeded model token limit|prompt has [\d,]+ tokens|context_length_exceeded|model_context_window_exceeded|exceed context limit|input length.{0,40}(?:exceed|too long)|输入.{0,12}(?:过长|超出|超过)|超出.{0,8}(?:最大|上下文).{0,8}(?:长度|限制)/i;
+  /request_too_large|exceeds? max(?:imum)? length|exceeds the (?:available )?context|context size (?:has been |was )?exceeded|input token count.*exceeds|maximum prompt length|reduce the length of (?:the |your )?(?:messages|input|prompt)|longer than the model'?s context|exceeded model token limit|prompt has [\d,]+ tokens|context_length_exceeded|model_context_window_exceeded|exceed context limit|input length.{0,40}(?:exceed|too long)|输入.{0,12}(?:过长|超出|超过)|超出.{0,8}(?:最大|上下文).{0,8}(?:长度|限制)/i;
 
 /** Never says the key: an error is shown, logged and sent to other sessions. */
 function withoutSecrets(message: string, token: string): string {

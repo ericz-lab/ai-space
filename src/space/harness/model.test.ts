@@ -224,6 +224,7 @@ describe("failures", () => {
       [400, "输入内容过长，请缩短", "overflow"],
       [400, "Your request exceeded model token limit: 262144 (requested: 300000)", "overflow"],
       [500, "the request exceeds the available context size, try increasing it", "overflow"],
+      [500, "Context size has been exceeded.", "overflow"],
       [413, "", "overflow"],
       [402, "Insufficient Balance", "quota"],
       [400, "Your credit balance is too low to access the Anthropic API", "quota"],
