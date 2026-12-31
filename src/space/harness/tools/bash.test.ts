@@ -152,6 +152,28 @@ describe.skipIf(WINDOWS)("the sandbox", () => {
     expect(bashTool.access({ command: "x" }, ctx)).toEqual({ kind: "command", command: "x", cwd: ctx.root });
   });
 
+  test("a plain call of the Space runs outside, by the text permissions judged", async () => {
+    const { ctx, seen } = boxed({ env: { PATH: "/usr/bin:/bin" } });
+    await call(bashTool, { command: "space app list | head -1" }, ctx);
+    expect(seen.length).toBe(0);
+    // Beside another program, or in one, it stays inside.
+    await call(bashTool, { command: "space app list; ls" }, ctx);
+    await call(bashTool, { command: "bash -c 'space app list'" }, ctx);
+    expect(seen.length).toBe(2);
+    expect(bashTool.access({ command: "space app list" }, ctx)).toEqual({ kind: "command", command: "space app list", cwd: ctx.root });
+    expect(bashTool.access({ command: " space logs x & ", run_in_background: true }, ctx)).toMatchObject({ command: "space logs x " });
+  });
+
+  test("closed keys and the closed Server are explained", async () => {
+    const { ctx } = boxed();
+    const says = async (text: string) => (await call(bashTool, { command: `echo "${text}"; exit 1` }, ctx)).text;
+    expect(await says("git@github.com: Permission denied (publickey).")).toContain("only through ssh-agent");
+    expect(await says("To get started, run: gh auth login")).toContain("gh is not signed in there");
+    expect(await says("curl: (7) Couldn't connect to server")).toContain("Call `space ...` as a command of its own");
+    expect(await says("cat: /x: Operation not permitted")).toContain("files with keys or tokens");
+    expect(await says("a test failed")).not.toContain("sandbox");
+  });
+
   test("a refusal is explained, and only in the sandbox", async () => {
     const command = "echo 'touch: /etc/x: Operation not permitted'; exit 1";
     const { ctx } = boxed();

@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandNetwork, isReadOnlyCommand } from "../command.ts";
+import { callsSpace, commandNetwork, isReadOnlyCommand } from "../command.ts";
 import { allowedDir, setShellDir, shellDir } from "../files.ts";
 import { MAX_OUTPUT_BYTES, OutputFile, plainText } from "../output.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
@@ -72,7 +72,8 @@ type Command = { command: string; outside: boolean };
 type Ended = { code: number | null; signal: string | null; why: "ended" | "timeout" | "stopped" | "too much"; /** The process group of what it started and left running. */ left: number | null };
 
 const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
-const sandboxed = ({ outside }: Command, ctx: ToolContext) => !outside && ctx.sandbox.kind !== "none" && ctx.mode() !== "bypassPermissions";
+/** A call of the Space's own command line runs outside too: the sandbox closes the Space's Server, and permissions have judged the call by the same text. */
+const sandboxed = ({ command, outside }: Command, ctx: ToolContext) => !outside && !callsSpace(command) && ctx.sandbox.kind !== "none" && ctx.mode() !== "bypassPermissions";
 const writable = (ctx: ToolContext) => [ctx.cwd, ...ctx.dirs, tempOf(ctx.sessionId)];
 
 /** Runs the command in a shell of its own, its output going to `file`, until it ends, `ms` have passed or `signal` says stop. */
@@ -139,9 +140,13 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
   if (!sandboxed(what, ctx)) return "";
   const ask = ctx.mode() === "plan" ? "" : " If the work really needs it (docker, a global install), call Bash again with outside_sandbox set to true: the person is asked.";
   if (/operation not permitted|read-only file system|\bEPERM\b|\bEROFS\b/i.test(output))
-    return `This was most likely the sandbox: commands can write only in ${[ctx.cwd, ...ctx.dirs].join(", ")} and $TMPDIR (not /tmp), and .git/hooks, .git/config, .mcp.json and .claude/settings* are read-only there. Write to one of those directories instead.${ask}`;
-  if (!commandNetwork(what.command, ctx.mode()) && /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|ConnectionRefused|couldn't connect|failed to connect|name resolution|nodename nor servname/i.test(output))
+    return `This was most likely the sandbox: commands can write only in ${[ctx.cwd, ...ctx.dirs].join(", ")} and $TMPDIR (not /tmp); .git/hooks, .git/config, .mcp.json and .claude/settings* are read-only there; files with keys or tokens (~/.ssh, ~/.aws, the Space's .env) cannot be read.${ask}`;
+  if (/permission denied \(publickey|could not read username|gh auth login/i.test(output))
+    return `This was most likely the sandbox: commands cannot read files with keys or tokens, so gh is not signed in there, and git over ssh works only through ssh-agent.${ask}`;
+  const unreachable = /couldn't connect|failed to connect|unable to connect|connection refused|ConnectionRefused|ECONNREFUSED/i.test(output);
+  if (!commandNetwork(what.command, ctx.mode()) && (unreachable || /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|name resolution|nodename nor servname/i.test(output)))
     return `This was most likely the sandbox: this command has no network.${ask}`;
+  if (unreachable) return "If this was the Space's own Server: the sandbox closes it to commands. Call `space ...` as a command of its own, not in a script or beside other programs; then it runs outside the sandbox.";
   return "";
 }
 
@@ -217,6 +222,9 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
 
 // ---------------------------------------------------------------- the tools
 
+/** The text that runs, which is also the text permissions judge: a background command needs no & at its end. */
+const textOf = (input: { command: string; run_in_background?: boolean }) => (input.run_in_background ? input.command.trim().replace(/(?<![&\\])&$/, "") : input.command);
+
 const short = (command: string) => {
   const line = command.trim().split("\n", 1)[0]!;
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
@@ -244,11 +252,10 @@ export const bashTool = defineTool({
   // Not beside a `cd`: where the others run would depend on who is first, and permissions judged one place.
   parallel: (input) => !input.run_in_background && !/\b(?:cd|pushd|popd)\b/.test(input.command) && isReadOnlyCommand(input.command),
   check: (input) => (input.command.trim() ? undefined : "command is empty."),
-  access: (input, ctx) => ({ kind: "command", command: input.command, cwd: shellDir(ctx), ...(input.outside_sandbox ? { outside: true } : {}) }),
+  access: (input, ctx) => ({ kind: "command", command: textOf(input), cwd: shellDir(ctx), ...(input.outside_sandbox ? { outside: true } : {}) }),
   async run(input, ctx) {
-    const outside = input.outside_sandbox ?? false;
-    if (input.run_in_background) return background({ command: input.command.trim().replace(/(?<![&\\])&$/, ""), outside }, input.description ?? short(input.command), ctx);
-    return foreground({ command: input.command, outside }, input.timeout ?? DEFAULT_MS, ctx);
+    const what: Command = { command: textOf(input), outside: input.outside_sandbox ?? false };
+    return input.run_in_background ? background(what, input.description ?? short(input.command), ctx) : foreground(what, input.timeout ?? DEFAULT_MS, ctx);
   },
 });
 
