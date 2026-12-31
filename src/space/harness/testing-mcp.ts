@@ -6,21 +6,26 @@ type Message = { id?: number | string; method?: string; params?: { name?: string
 type Say = (message: object) => void;
 
 const text = (text: string, more: object = {}) => ({ content: [{ type: "text", text }], ...more });
-const tool = (name: string, properties: object = {}, more: object = {}) => ({ name, description: `Does ${name}`, inputSchema: { type: "object", properties }, ...more });
+export const tool = (name: string, properties: object = {}, more: object = {}) => ({ name, description: `Does ${name}`, inputSchema: { type: "object", properties }, ...more });
 
-export function fakeMcp() {
+/** `tools` and `call` take the place of its own; `version` is the protocol it agrees to. */
+export type FakeOptions = { tools?: object[]; call?: (name: string, input: Record<string, unknown>) => object; version?: string };
+
+export function fakeMcp(o: FakeOptions = {}) {
   let extra = false;
   const cancelled: unknown[] = [];
   /** Answers one message through `say`; `slow` never answers. */
   const take = (m: Message, say: Say) => {
     const reply = (result: object) => say({ jsonrpc: "2.0", id: m.id, result });
-    if (m.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" }, instructions: "Say please." });
+    if (m.method === "initialize") return reply({ protocolVersion: o.version ?? "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" }, instructions: "Say please." });
     if (m.method === "notifications/cancelled") return void cancelled.push(m.params);
     if (m.method === "tools/list") {
+      if (o.tools) return reply({ tools: o.tools });
       if (!m.params?.cursor) return reply({ tools: [tool("echo", { n: { type: "number" }, list: { type: "array" }, text: { type: "string" } }, { annotations: { readOnlyHint: true } }), tool("grow")], nextCursor: "2" });
       return reply({ tools: [tool("fail"), tool("slow"), tool("die"), tool("big"), tool("picture"), tool("env"), tool("need", { a: { type: "string" } }, { inputSchema: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } }), ...(extra ? [tool("late")] : [])] });
     }
     if (m.method !== "tools/call") return m.id === undefined ? undefined : say({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no such method" } });
+    if (o.call) return reply(o.call(m.params?.name ?? "", m.params?.arguments ?? {}));
     switch (m.params?.name) {
       case "echo":
         return reply(text(JSON.stringify(m.params.arguments)));

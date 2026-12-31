@@ -107,13 +107,23 @@ export type McpServers = {
 export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): McpServers {
   const servers = Object.entries(configs).map(([name, config]) => new Server(name, config, o));
   const ready = Promise.all(servers.map((s) => s.connect().catch(() => {}))).then(() => {});
+  /** The tools of all servers; of those that would have one name, only the tool that is called so itself keeps it. */
+  const named = (): NamedTool[] => {
+    const all = servers.flatMap((s) => s.tools);
+    const same = Map.groupBy(all, (t) => t.name);
+    return all.map((t) => {
+      const rivals = same.get(t.name)!;
+      return rivals.length === 1 || (t.exact && rivals.filter((r) => r.exact).length === 1) ? t : { ...t, name: apart(t) };
+    });
+  };
   return {
     ready,
     get tools() {
-      return servers.flatMap((s) => s.tools);
+      return named();
     },
     get servers() {
-      return servers.map((s) => s.view());
+      const all = named();
+      return servers.map((s) => ({ ...s.view(), tools: all.flatMap((t) => (t.server === s.name ? [t.name] : [])) }));
     },
     close: async () => void (await Promise.all(servers.map((s) => s.close()))),
   };
@@ -126,8 +136,11 @@ type Ends = { take(message: unknown): void; /** The connection is over, and why.
 
 class McpError extends Error {}
 
+/** `exact`: its server and it are called so themselves, no letter was replaced. */
+type NamedTool = Tool & { server: string; tool: string; exact: boolean };
+
 class Server {
-  tools: Tool[] = [];
+  tools: NamedTool[] = [];
   private status: McpServerView["status"] = "pending";
   private error: string | undefined;
   private instructions: string | undefined;
@@ -138,13 +151,13 @@ class Server {
   private closed = false;
 
   constructor(
-    private readonly name: string,
+    readonly name: string,
     private readonly config: McpConfig,
     private readonly o: McpOptions,
   ) {}
 
-  view(): McpServerView {
-    return { name: this.name, status: this.status, ...(this.error ? { error: this.error } : {}), tools: this.tools.map((t) => t.name), ...(this.instructions ? { instructions: this.instructions } : {}) };
+  view(): Omit<McpServerView, "tools"> {
+    return { name: this.name, status: this.status, ...(this.error ? { error: this.error } : {}), ...(this.instructions ? { instructions: this.instructions } : {}) };
   }
 
   /** Connected, or the one attempt under way. Rejects with why it failed. */
@@ -184,14 +197,14 @@ class Server {
   }
 
   private async list(ms: number): Promise<void> {
-    const found: Tool[] = [];
+    const found: NamedTool[] = [];
     let cursor: string | undefined;
     // A server that always names a next page would keep us here.
     for (let page = 0; page < 100; page++) {
       const answer = await this.request("tools/list", cursor === undefined ? {} : { cursor }, ms);
       for (const raw of Array.isArray(answer.tools) ? answer.tools : []) {
         const doc = fieldsOrNull(raw);
-        if (typeof doc?.name === "string" && !found.some((t) => t.name === toolName(this.name, String(doc.name)))) found.push(this.tool(doc.name, doc));
+        if (typeof doc?.name === "string" && !found.some((t) => t.tool === doc.name)) found.push(this.tool(doc.name, doc));
       }
       if (typeof answer.nextCursor !== "string" || !answer.nextCursor || answer.nextCursor === cursor) break;
       cursor = answer.nextCursor;
@@ -266,12 +279,15 @@ class Server {
     return line?.close().catch(() => {}) ?? Promise.resolve();
   }
 
-  private tool(name: string, doc: Fields): Tool {
+  private tool(name: string, doc: Fields): NamedTool {
     const schema = schemaOf(doc.inputSchema);
     const hints = fieldsOrNull(doc.annotations);
     const readOnly = hints?.readOnlyHint === true;
     const about = typeof doc.description === "string" && doc.description.trim() ? doc.description.trim() : `The tool ${name} of the MCP server ${this.name}.`;
     return {
+      server: this.name,
+      tool: name,
+      exact: plain(this.name) === this.name && plain(name) === name,
       name: toolName(this.name, name),
       description: about.length > MAX_DESCRIPTION ? `${about.slice(0, MAX_DESCRIPTION)}… (cut)` : about,
       schema,
@@ -301,9 +317,14 @@ class Server {
 
 /** Names go to the model's API, which takes letters, digits, `_` and `-`, 64 at most. */
 export function toolName(server: string, tool: string): string {
-  const name = `mcp__${server.replace(/[^\w-]/g, "_")}__${tool.replace(/[^\w-]/g, "_")}`;
-  return name.length <= 64 ? name : `${name.slice(0, 55)}_${Bun.hash(name).toString(16).padStart(16, "0").slice(0, 8)}`;
+  const name = `mcp__${plain(server)}__${plain(tool)}`;
+  return name.length <= 64 ? name : marked(name, name);
 }
+const plain = (name: string) => name.replace(/[^\w-]/g, "_");
+/** Cut, with a mark at its end that `of` alone has. */
+const marked = (name: string, of: string) => `${name.slice(0, 55)}_${Bun.hash(of).toString(16).padStart(16, "0").slice(0, 8)}`;
+/** Its name beside another tool of the same: from what the two are really called, so the same in every session. A rule for the server still holds. */
+const apart = (t: NamedTool) => marked(t.name, JSON.stringify([t.server, t.tool]));
 
 function schemaOf(raw: unknown): JsonSchema {
   const { $schema: _, ...doc } = fieldsOrNull(raw) ?? {};

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcp, loadMcpConfigs, type McpConfig, type McpOptions, type McpServers, toolName } from "./mcp.ts";
 import { loadSettings } from "./settings.ts";
-import { fakeMcp } from "./testing-mcp.ts";
+import { type FakeOptions, fakeMcp, tool } from "./testing-mcp.ts";
 import type { ToolContext } from "./types.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-mcp-")));
@@ -31,13 +31,13 @@ const call = (servers: McpServers, name: string, input: unknown = {}, signal = n
 };
 
 /** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
-function web(kind: "json" | "sse") {
-  const fake = fakeMcp();
+function web(kind: "json" | "sse", o: FakeOptions & { port?: number } = {}) {
+  const fake = fakeMcp(o);
   const seen: { method: string; session: string | null; auth: string | null }[] = [];
   const state = { session: "s1", deleted: 0 };
   let push: ((m: object) => void) | undefined;
   const server = Bun.serve({
-    port: 0,
+    port: o.port ?? 0,
     idleTimeout: 0,
     async fetch(req) {
       const session = req.headers.get("mcp-session-id");
@@ -161,6 +161,43 @@ describe("over HTTP", () => {
     expect(s.servers.map((v) => v.status)).toEqual(["failed", "failed"]);
     expect(s.servers[0]!.error).toContain("HTTP 401");
     expect(s.servers[1]!.error).toContain("cannot be reached");
+  });
+});
+
+const names = (s: McpServers) => s.tools.map((t) => t.name);
+const said = async (s: McpServers, name: string, input?: unknown) => (await call(s, name, input)).content;
+
+describe("two tools of one name", () => {
+  const saying = (word: string, ...tools: string[]) => web("json", { tools: tools.map((t) => tool(t)), call: (name) => ({ content: [{ type: "text", text: `${word} ${name}` }] }) }).config;
+
+  test("of two servers: each has its own, whichever connects first, and calls reach the right one", async () => {
+    const a = saying("weather", "search", "rain"), b = saying("calendar", "search", "day");
+    const one = await connect({ 天气: a, 日历: b });
+    expect(new Set(names(one)).size).toBe(4);
+    const [weather, rain, calendar, day] = names(one);
+    expect([rain, day]).toEqual(["mcp______rain", "mcp______day"]);
+    expect([await said(one, weather!), await said(one, calendar!)]).toEqual(["weather search", "calendar search"]);
+    expect(one.servers.flatMap((v) => v.tools)).toEqual(names(one));
+    expect(names(await connect({ 日历: b, 天气: a })).sort()).toEqual(names(one).sort());
+    for (const name of names(one)) expect(name).toMatch(/^[\w-]{1,64}$/);
+  });
+
+  test("the one whose own name it is keeps it", async () => {
+    const s = await connect({ "my.db": saying("other", "search"), my_db: saying("own", "search") });
+    expect(await said(s, "mcp__my_db__search")).toBe("own search");
+    expect(names(s)[0]).toMatch(/^mcp__my_db__search_[0-9a-f]{8}$/);
+    // Both read "a", "b", "c": nobody's, then.
+    const both = await connect({ a: saying("a", "b__c"), a__b: saying("a__b", "c") });
+    expect(names(both).map((n) => n.slice(0, -8))).toEqual(["mcp__a__b__c_", "mcp__a__b__c_"]);
+  });
+
+  test("of one server: all are listed", async () => {
+    const s = await connect({ s: saying("s", "查询天气", "查询日历", "get.user", "get_user", "get_user") });
+    expect(new Set(names(s)).size).toBe(4);
+    expect(await said(s, "mcp__s__get_user")).toBe("s get_user");
+    expect(await Promise.all(names(s).map((n) => said(s, n)))).toEqual(["s 查询天气", "s 查询日历", "s get.user", "s get_user"]);
+    const long = "很长的工具名称".repeat(10);
+    expect(new Set(names(await connect({ s: saying("s", `${long}甲`, `${long}乙`) }))).size).toBe(2);
   });
 });
 
