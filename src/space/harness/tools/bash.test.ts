@@ -232,6 +232,7 @@ describe("Bash", () => {
     const got = await call(bashTool, { command: `(while :; do echo tick; sleep 0.05; done) & ${pidOf("$!")}` }, ctx);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(got.text).toContain("is still running");
+    expect(got.text).toContain("It ends when this conversation is closed");
     const pid = Number(/^\d+$/m.exec(got.text)![0]), path = /goes to (\S+)\. KillShell/.exec(got.text)![1]!;
     const size = Bun.file(path).size;
     await Bun.sleep(200);
@@ -334,6 +335,7 @@ describe("background", () => {
     const got = await call(bashTool, { command: "echo one; sleep 0.3; echo two; exit 4 &", description: "Count", run_in_background: true }, ctx);
     const id = /as (bash_\w+)\./.exec(got.text)![1]!;
     expect(jobs.list()).toMatchObject([{ id, kind: "bash", description: "Count", status: "running" }]);
+    expect(got.text).toContain("It ends when this conversation is closed");
     await Bun.sleep(120);
     expect((await call(bashOutputTool, { bash_id: id }, ctx)).text).toMatch(/still running .*\n\none$/s);
     const rest = await call(bashOutputTool, { bash_id: id, wait: 5 }, ctx);

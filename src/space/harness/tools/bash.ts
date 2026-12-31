@@ -300,7 +300,10 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
   return "";
 }
 
-const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. ${file.whole ? `What it writes from now on goes to ${file.whole}. ` : ""}KillShell with shell_id "${group}" stops it; else it ends with this conversation.`;
+/** Until when what goes on beside the work does: docs/harness.md, Protocol. Who thinks that it stays tells the person of a server that is gone by then. */
+const LASTS = "It ends when this conversation is closed: seconds after your answer in a run without a person, else some time after the last message. If the person is to go on using it, tell them that and how to start it themselves.";
+
+const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. ${file.whole ? `What it writes from now on goes to ${file.whole}. ` : ""}KillShell with shell_id "${group}" stops it. ${LASTS}`;
 
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
@@ -374,7 +377,7 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
   if (!all) running.set(ctx.jobs, (all = new Map()));
   all.set(id, shell);
   return {
-    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it.${file.whole ? ` Its whole output goes to ${file.whole}.` : ""}`,
+    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it. ${LASTS}${file.whole ? ` Its whole output goes to ${file.whole}.` : ""}`,
     detail: { status: "async_launched", backgroundTaskId: id },
   };
 }
