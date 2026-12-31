@@ -10,7 +10,17 @@
 :root.dark { --bg: #242426; --front: #3a3a3c; --text: #f5f5f7; --dim: #a1a1a6; --line: #48484a; --hover: rgb(255 255 255 / .1); --agent: #0a64d8; --person: #1c7c3c; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; user-select: none; }
-#tabs { height: 38px; display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; }
+#top { height: 38px; display: flex; align-items: center; gap: 8px; padding: 6px 8px 0; }
+#spaces { flex: 0 1 auto; max-width: 55%; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding-right: 8px; border-right: 1px solid var(--line); }
+#spaces[hidden] { display: none; }
+.space { flex: none; height: 28px; display: flex; align-items: center; border-radius: 14px; }
+.space:has([aria-pressed="true"]) { background: var(--front); }
+.space:hover { background: var(--hover); }
+.space .title { height: 28px; max-width: 150px; padding: 0 10px; border-radius: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space .dot { display: inline-block; margin-right: 6px; }
+.space .icon { width: 20px; height: 20px; margin-right: 6px; }
+.space svg { width: 12px; height: 12px; }
+#tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .tab { flex: 0 1 200px; min-width: 60px; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-radius: 8px; }
 .tab:hover { background: var(--hover); }
 .tab[aria-selected="true"] { background: var(--front); }
@@ -38,7 +48,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 </style>
 </head>
 <body>
-<div id="tabs" role="tablist"></div>
+<div id="top"><div id="spaces" role="group" hidden></div><div id="tabs" role="tablist"></div></div>
 <div id="row">
 <button class="icon" id="back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
 <button class="icon" id="forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>

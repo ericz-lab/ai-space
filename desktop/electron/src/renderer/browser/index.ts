@@ -1,8 +1,9 @@
-/** The browser window's bar: tabs, the address, and the strip that says who has a task's page. Drawn from src/main/browser/window.ts's view. */
+/** The browser window's bar: the spaces, the tabs of the one on show, the address, and the strip that says who has a task's page. Drawn from src/main/browser/window.ts's view. */
 import type { BrowserAct, BrowserView } from "../../shared/browser.ts";
 
 const bar = (window as unknown as { browserBar: { onView(fn: (v: BrowserView) => void): void; act(a: BrowserAct): void } }).browserBar;
 const at = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const spaces = at("spaces");
 const tabs = at("tabs");
 const address = at<HTMLInputElement>("address");
 const strip = at("strip");
@@ -42,13 +43,29 @@ bar.onView((v) => {
       tab.className = "tab";
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(t.id === v.active));
-      if (t.who) tab.append(Object.assign(document.createElement("i"), { className: `dot ${t.who}` }));
       const title = Object.assign(document.createElement("button"), { className: "title", textContent: t.title || v.words.newTab, title: t.title });
       title.onclick = () => bar.act({ do: "tab", id: t.id });
       tab.append(title, icon(CROSS, v.words.closeTab, { do: "close", id: t.id }));
       return tab;
     }),
-    icon(PLUS, v.words.newTab, { do: "new" }),
+    // A task's pages are its own: a new tab is the person's, and is made among theirs.
+    ...(v.space ? [] : [icon(PLUS, v.words.newTab, { do: "new" })]),
+  );
+  // Without a task there is one space, and nothing to choose.
+  spaces.hidden = v.spaces.length < 2;
+  spaces.setAttribute("aria-label", v.words.spaces);
+  spaces.replaceChildren(
+    ...v.spaces.map((s) => {
+      const box = document.createElement("div");
+      box.className = "space";
+      const go = Object.assign(document.createElement("button"), { className: "title", title: s.name });
+      go.setAttribute("aria-pressed", String(s.id === v.space));
+      if (s.who) go.append(Object.assign(document.createElement("i"), { className: `dot ${s.who}` }));
+      go.append(s.name);
+      go.onclick = () => bar.act({ do: "space", space: s.id });
+      box.append(go, ...(s.id && s.id === v.space ? [icon(CROSS, v.words.endTask, { do: "end", space: s.id })] : []));
+      return box;
+    }),
   );
   for (const id of ["back", "forward", "reload"] as const) {
     const b = at<HTMLButtonElement>(id);

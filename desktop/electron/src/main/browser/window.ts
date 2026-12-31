@@ -1,6 +1,6 @@
 /**
- * The client's browser (docs/browser.md#in-the-client): one window with tabs, the person's and those
- * of agents' tasks side by side, on sessions of its own (`browserPartition`), so a sign-in made here
+ * The client's browser (docs/browser.md#in-the-client): one window whose tabs are in
+ * spaces, the person's and one for each agent's task, on sessions of its own (`browserPartition`), so a sign-in made here
  * is there for the next task and no Space's cookies ever are. A page is sandboxed, has no preload and
  * no Node; a pop-up is another tab and keeps its opener, as sign-in windows need.
  */
@@ -16,13 +16,16 @@ type Tab = { id: number; view: WebContentsView; wc: WebContents; page: BrowserPa
 type Task = { id: string; name: string; who: "agent" | "person"; reason: string; say: (event: string, m?: Fields) => void };
 
 const MAX_TABS = 40;
+const spaceOf = (t: Tab): string => t.task?.id ?? "";
 
 export class ClientBrowser {
   private win: BrowserWindow | null = null;
   private tabs: Tab[] = [];
   private readonly tasks = new Map<string, Task>();
   private readonly dressed = new WeakSet<Session>();
-  private active = 0;
+  /** The space on show ("" is the person's), and the tab each space is at. */
+  private space = "";
+  private readonly at = new Map<string, number>();
   private next = 1;
   private quitting = false;
   private readonly identity;
@@ -41,7 +44,7 @@ export class ClientBrowser {
   /** The person opens it: the window as it was, or with a first empty tab. */
   show(): void {
     const win = this.window();
-    if (!this.tabs.length) this.add("");
+    if (!this.tabs.length) this.go("");
     win.show();
     win.focus();
   }
@@ -53,8 +56,10 @@ export class ClientBrowser {
     const task: Task = { id, name: o.name.slice(0, 80), who: "agent", reason: "", say };
     this.tasks.set(id, task);
     const win = this.window();
+    const idle = !win.isVisible() || !this.tabs.length;
     this.add(o.account, task);
-    // Seen, without taking the keyboard from what the person is doing.
+    // Seen, without taking the keyboard, or the tab, from what the person is doing.
+    if (idle) this.go(id);
     if (!win.isVisible()) win.showInactive();
   }
 
@@ -67,7 +72,8 @@ export class ClientBrowser {
       task.who = m.who === "person" ? "person" : "agent";
       task.reason = typeof m.reason === "string" ? m.reason : "";
       for (const t of this.tabs) if (t.task === task) t.page.answersDialogs = task.who === "agent";
-      if (task.who === "person") this.select(tab.id);
+      // Handed over: brought up, unless the person is at something else in this window just now.
+      if (task.who === "person" && !this.win?.isFocused()) this.go(id);
       this.draw();
       return {};
     }
@@ -90,6 +96,7 @@ export class ClientBrowser {
 
   private end(id: string): void {
     this.tasks.delete(id);
+    this.at.delete(id);
     for (const t of this.tabs.filter((x) => x.task?.id === id)) this.close(t);
   }
 
@@ -132,6 +139,8 @@ export class ClientBrowser {
       this.win = null;
       const pages = this.tabs;
       this.tabs = [];
+      this.at.clear();
+      this.space = "";
       for (const t of pages) if (!t.wc.isDestroyed()) t.wc.close();
       for (const t of this.tasks.values()) t.say("closed");
       this.tasks.clear();
@@ -173,7 +182,8 @@ export class ClientBrowser {
       if (before) void before.page.handCast(tab.page).then(() => task.say("page")).catch(() => undefined);
     }
     this.tabs.push(tab);
-    this.win?.contentView.addChildView(view);
+    // Under the rest: `select` brings it up where its space is on show.
+    this.win?.contentView.addChildView(view, 0);
     for (const ev of ["page-title-updated", "did-navigate", "did-navigate-in-page", "did-start-loading", "did-stop-loading"] as const) wc.on(ev as "did-stop-loading", () => this.draw());
     wc.on("will-attach-webview", (e) => e.preventDefault());
     const webOnly = (e: { url: string; preventDefault(): void }) => {
@@ -186,7 +196,7 @@ export class ClientBrowser {
       return { action: "allow", createWindow: (o) => this.add(account, tab.task, (o as { webContents?: WebContents }).webContents).wc };
     });
     wc.on("destroyed", () => this.gone(tab));
-    this.select(tab.id);
+    this.select(tab);
     return tab;
   }
 
@@ -211,29 +221,60 @@ export class ClientBrowser {
       if (this.tabOf(task.id)) task.say("page");
       else {
         this.tasks.delete(task.id);
+        this.at.delete(task.id);
         task.say("closed");
       }
     }
-    if (this.active === tab.id) this.select((this.tabs[i] ?? this.tabs[i - 1])?.id ?? 0);
-    else this.draw();
+    const space = spaceOf(tab);
+    if (this.at.get(space) !== tab.id && this.tabs.some((t) => spaceOf(t) === space)) return this.draw();
+    const next = this.tabs.slice(i).find((t) => spaceOf(t) === space) ?? this.tabs.slice(0, i).findLast((t) => spaceOf(t) === space);
+    if (next) return this.select(next);
+    this.at.delete(space);
+    if (this.space !== space) return this.draw();
+    // The space is over: the person's own tabs, or the window's end when it was the last of those.
+    const other = this.tabs.find((t) => !t.task) ?? this.tabs[0];
+    if (other) this.go(spaceOf(other));
+    else if (tab.task) this.go("");
+    else setImmediate(() => { if (!this.tabs.length) this.win?.close(); });
   }
 
-  private select(id: number): void {
-    this.active = id;
-    const tab = this.tabs.find((t) => t.id === id);
+  /** Puts a space on show. */
+  private go(space: string): void {
+    this.space = space;
+    const own = this.tabs.filter((t) => spaceOf(t) === space);
+    const tab = own.find((t) => t.id === this.at.get(space)) ?? own.at(-1);
+    if (tab) this.select(tab);
+    else if (!space) this.add("");
+  }
+
+  private front(): Tab | undefined {
+    return this.tabs.find((t) => t.id === this.at.get(this.space));
+  }
+
+  /** The tab its space is at. Only the space on show shows it: another's change is not seen. */
+  private select(tab: Tab): void {
+    this.at.set(spaceOf(tab), tab.id);
     // All stay on the window, so that one an agent works in is drawn; the one on show is on top.
-    if (tab && this.win && !this.win.isDestroyed()) this.win.contentView.addChildView(tab.view);
+    if (spaceOf(tab) === this.space && this.win && !this.win.isDestroyed()) this.win.contentView.addChildView(tab.view);
     this.draw();
   }
 
   private pressed(a: BrowserAct): void {
-    const tab = this.tabs.find((t) => t.id === this.active);
-    if (a.do === "new") return void this.add("");
+    const tab = this.front();
+    if (a.do === "new") {
+      this.space = "";
+      return void this.add("");
+    }
+    if (a.do === "space") return this.tasks.has(a.space) || !a.space ? this.go(a.space) : undefined;
+    if (a.do === "end") {
+      for (const t of this.tabs.filter((x) => x.task && x.task.id === a.space)) this.close(t);
+      return;
+    }
     if (a.do === "import") return void (this.win && this.imports && this.chrome.open(this.win, this.sessionOf(tab?.account ?? "")));
-    if (a.do === "tab") return this.select(a.id);
-    if (a.do === "close") {
+    if (a.do === "tab" || a.do === "close") {
       const t = this.tabs.find((x) => x.id === a.id);
-      return t && this.close(t);
+      if (!t) return;
+      return a.do === "tab" ? this.select(t) : this.close(t);
     }
     if (!tab) return;
     if (a.do === "take" || a.do === "give") return tab.task?.say(a.do);
@@ -269,11 +310,13 @@ export class ClientBrowser {
     if (!this.win || this.win.isDestroyed()) return;
     this.place();
     const t = this.ctx.i18n.t;
-    const tab = this.tabs.find((x) => x.id === this.active);
+    const tab = this.front();
     const wc = tab && !tab.wc.isDestroyed() ? tab.wc : undefined;
     const view: BrowserView = {
-      tabs: this.tabs.map((x) => ({ id: x.id, title: x.wc.isDestroyed() ? "" : x.wc.getTitle(), ...(x.task ? { who: x.task.who } : {}) })),
-      active: this.active,
+      spaces: [{ id: "", name: t("browserMine") }, ...[...this.tasks.values()].map((x) => ({ id: x.id, name: x.name || t("browserNewTab"), who: x.who }))],
+      space: this.space,
+      tabs: this.tabs.filter((x) => spaceOf(x) === this.space).map((x) => ({ id: x.id, title: x.wc.isDestroyed() ? "" : x.wc.getTitle(), })),
+      active: tab?.id ?? 0,
       url: (wc?.getURL() ?? "").replace(/^about:blank$/, ""),
       loading: wc?.isLoading() ?? false,
       back: wc?.navigationHistory.canGoBack() ?? false,
@@ -281,7 +324,7 @@ export class ClientBrowser {
       ...(tab?.task ? { task: { who: tab.task.who, name: tab.task.name, reason: tab.task.reason } } : {}),
       imports: this.imports,
       dark: nativeTheme.shouldUseDarkColors,
-      words: { import: t("browserImport"), newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
+      words: { import: t("browserImport"), spaces: t("browserSpaces"), endTask: t("browserEndTask"), newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
     };
     this.win.webContents.send(BROWSER.view, view);
   }

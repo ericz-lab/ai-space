@@ -52,8 +52,13 @@ export const browserPartition = (account: string): string => `persist:browser${a
 /** Whether an engine's `account` may name a partition. */
 export const isAccount = (raw: unknown): raw is string => typeof raw === "string" && /^[a-z0-9-]{0,40}$/.test(raw);
 
-export type BrowserTab = { id: number; title: string; /** Who has it, when it is a task's. */ who?: "agent" | "person" };
+export type BrowserTab = { id: number; title: string };
+/** The person's own tabs (`id` ""), or one agent's task with every page it opened. */
+export type BrowserSpace = { id: string; name: string; who?: "agent" | "person" };
 export type BrowserView = {
+  spaces: BrowserSpace[];
+  /** The space on show; `tabs` are its own only. */
+  space: string;
   tabs: BrowserTab[];
   active: number;
   url: string;
@@ -65,9 +70,9 @@ export type BrowserView = {
   /** This system's Chrome can be read ("Import from Chrome"). */
   imports: boolean;
   dark: boolean;
-  words: Record<"import" | "newTab" | "closeTab" | "back" | "forward" | "reload" | "address" | "agentHas" | "personHas" | "take" | "give", string>;
+  words: Record<"import" | "spaces" | "endTask" | "newTab" | "closeTab" | "back" | "forward" | "reload" | "address" | "agentHas" | "personHas" | "take" | "give", string>;
 };
-export type BrowserAct = { do: "go"; text: string } | { do: "tab" | "close"; id: number } | { do: "new" | "back" | "forward" | "reload" | "take" | "give" | "import" };
+export type BrowserAct = { do: "go"; text: string } | { do: "tab" | "close"; id: number } | { do: "space" | "end"; space: string } | { do: "new" | "back" | "forward" | "reload" | "take" | "give" | "import" };
 
 export const BROWSER = { view: "browser:view", act: "browser:act" } as const;
 /** The bar's height, and the strip's, in the window's pixels (src/renderer/browser/index.html draws them). */
@@ -78,6 +83,7 @@ export function parseAct(raw: unknown): BrowserAct | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
   if (m.do === "go") return typeof m.text === "string" && m.text.length < 4000 ? { do: "go", text: m.text } : null;
+  if (m.do === "space" || m.do === "end") return typeof m.space === "string" ? { do: m.do, space: m.space } : null;
   if (m.do === "tab" || m.do === "close") return typeof m.id === "number" ? { do: m.do, id: m.id } : null;
   if (m.do === "new" || m.do === "back" || m.do === "forward" || m.do === "reload" || m.do === "take" || m.do === "give" || m.do === "import") return { do: m.do };
   return null;

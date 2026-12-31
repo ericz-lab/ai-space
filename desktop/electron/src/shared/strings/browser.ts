@@ -1,6 +1,9 @@
 /** The client's browser's words (src/main/browser/). */
 export const en = {
   browserMenu: "Browser",
+  browserMine: "My tabs",
+  browserSpaces: "Spaces",
+  browserEndTask: "End task",
   browserNewTab: "New tab",
   browserCloseTab: "Close tab",
   browserBack: "Back",
@@ -35,6 +38,9 @@ export const en = {
 
 export const zh: Record<keyof typeof en, string> = {
   browserMenu: "浏览器",
+  browserMine: "我的标签页",
+  browserSpaces: "空间",
+  browserEndTask: "结束任务",
   browserNewTab: "新标签页",
   browserCloseTab: "关闭标签页",
   browserBack: "后退",

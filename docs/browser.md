@@ -29,6 +29,7 @@ An account is one of ego's profiles (`space browser accounts`); without `--accou
 
 The desktop client has a browser of its own (Space › Browser): a window with tabs, the person's and those of agents' tasks side by side. It is the Chromium the client already carries, so nothing is installed for it. `space browser open --in client` opens a task there; without `--in`, ego is used where it is installed, else the client.
 
+- **Spaces.** The person's tabs are one space, and each task is another with every page it opened. The bar lists them once there is a task, and shows the tabs of one at a time. A task that starts, opens a page or closes one changes nothing in the space the person is at, nor takes their keyboard; a page handed to them comes up by itself only while they are not in this window. Ending a task's space ends the task. Spaces keep pages apart, not sign-ins: those are the account's.
 - **Sign-ins** are kept in sessions of the browser's own (`persist:browser`, or `persist:browser-<account>` with `--account`), apart from every Space's. On disk their values are sealed with a key in the system's keychain (`enableCookieEncryption`, `package.ts`); a client run from source with the stock Electron keeps them as plain text, so sign in there with test accounts only. The person signs in once, by hand; the next task finds it.
 - **The link.** The client connects to the Space on this computer (`GET /api/browser/engine`), and to no other: agents elsewhere would work with the sign-ins kept here. One socket carries every task. When it closes, the tasks end. It is refused to an agent's token.
 - **Handing over.** The strip over a task's page says who has it, with Take Over and Give Back; `/browser#<task>` on a phone works as with ego.
@@ -46,6 +47,10 @@ The desktop client has a browser of its own (Space › Browser): a window with t
 - **What does not come.** Saved passwords, extensions, a site's local storage, and cookies partitioned by the site around them. A site that ties a session to the browser it began in, as Google can, may ask for a new sign-in.
 
 Permissions a page asks for are refused, and so are downloads while an agent has the page. Closing the window while tasks are open only hides it.
+
+## What an agent is told
+
+Where the browser is on, Space Assistant's prompt says how to use it (`BROWSER_RULE`, `src/space/browser/prompt.ts`): act by number, hand a sign-in, a code or a check to the person with `ask` and go on when it returns, and ask before paying, sending, publishing or deleting. Another agent learns the command from its own prompt or `space browser --help`.
 
 ## Reading a page
 

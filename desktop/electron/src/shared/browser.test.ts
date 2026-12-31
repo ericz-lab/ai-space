@@ -25,7 +25,7 @@ test("an account names a partition of its own and nothing else", () => {
 
 test("the bar sends only what it can do", () => {
   expect(parseAct({ do: "tab", id: 3, more: 1 })).toEqual({ do: "tab", id: 3 });
-  for (const bad of [null, "x", { do: "tab" }, { do: "eval" }, { do: "go" }]) expect(parseAct(bad)).toBeNull();
+  for (const bad of [null, "x", { do: "tab" }, { do: "space" }, { do: "end", space: 1 }, { do: "eval" }, { do: "go" }]) expect(parseAct(bad)).toBeNull();
 });
 
 test("a long message goes in parts that make it again, each under the socket's limit also in Chinese", () => {
