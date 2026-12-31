@@ -110,7 +110,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
 
   return {
     async answer(request, onEvent) {
-      const known = learnt.get(request.model) ?? { refused: new Set<string>() };
+      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), refused: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
       let adapted = 0;
@@ -125,7 +125,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
           if (failure.kind === "overflow") learnWindow(request, failure.message);
-          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known)) {
+          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted)) {
             adapted++;
             continue;
           }
@@ -213,7 +213,12 @@ type Learnt = {
   maxTokens?: number;
   /** Its vendor counts the answer's room into this window. `scale`: its count of an input for each token of our estimate. */
   shared?: { window: number; scale: number };
+  /** It takes no pictures at all. */
   noImages?: boolean;
+  /** So many pictures it takes in one request; the latest are sent. */
+  images?: number;
+  /** Pictures it refused, by their data, with the note that stands in their place. */
+  badImages: Map<string, string>;
   /** It refuses `thinking` and `output_config`. */
   plain?: boolean;
   /** Signatures of thinking it did not take back: another model wrote them, or what stood before them was edited. */
@@ -290,9 +295,15 @@ const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
  */
 function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
   const isClaude = claude(model);
+  /** Pictures at the beginning that are more than the model takes. */
+  let older = known.images === undefined ? 0 : messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
   const image = (b: TextBlock | ImageBlock): Fields => {
     if (b.type === "text") return { type: "text", text: b.text.toWellFormed() };
-    return known.noImages ? { type: "text", text: "[a picture was here; this model cannot see pictures]" } : { ...b };
+    if (known.noImages) return { type: "text", text: "[a picture was here; this model cannot see pictures]" };
+    const bad = known.badImages.get(b.source.data);
+    if (bad !== undefined) return { type: "text", text: bad };
+    if (older-- > 0) return { type: "text", text: `[an earlier picture was left out here: the model service takes ${known.images} at most. Open it again if you need it.]` };
+    return { ...b };
   };
   const taken = new Set<string>();
   /** The ids of the last answer's calls, for the results that follow it: some vendors begin again with `call_0` in every answer. */
@@ -341,6 +352,13 @@ function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMes
   });
 }
 
+/** The data of the pictures in a block, also in one that was made for the wire. */
+function picturesIn(block: Block | Fields): string[] {
+  if (block.type === "tool_result" && Array.isArray(block.content)) return block.content.flatMap(picturesIn);
+  const data = block.type === "image" ? fieldsOrNull(block.source)?.data : undefined;
+  return typeof data === "string" ? [data] : [];
+}
+
 /** DeepSeek ignores `is_error` (its API guide, read 2026-12-30), so the text itself must say it. */
 function saidAsError(content: string | Fields[]): string | Fields[] {
   if (typeof content === "string") return /^\W{0,3}(error|failed)\b/i.test(content) || /^<\w*error/i.test(content) ? content : `Error: ${content || "the call failed and said nothing"}`;
@@ -349,8 +367,45 @@ function saidAsError(content: string | Fields[]): string | Fields[] {
   return [{ type: "text", text: saidAsError(String(first.text)) }, ...content.slice(1)];
 }
 
-/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean {
+/** The model takes no pictures at all, unlike "does not support image format bmp". */
+const TAKES_NO_IMAGES =
+  /unknown variant .?image|expected .{0,16}\btext\b|(?:not|n't) support (?:any )?(?:images?|vision|multimodal|pictures?)(?:[ _-](?:inputs?|urls?|content))?(?![\w/]|.{0,3}(?:format|type|media|larger|bigger|over|above|of) )|(?:images|vision|multimodal|image[ _-](?:inputs?|urls?|content)) (?:is|are) (?:not|only) supported|that support image|not a (?:vision|multimodal)|at most 0 image|text[- ]only|不支持.{0,6}(?:图片|图像|视觉|多模态)(?!.{0,4}(?:格式|类型|大小|尺寸))/i;
+/** They are too many, or too many to be this large. */
+const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maximum of|up to|more than|limit of) (\d+) (?:images?|pictures?)\b|(?:number|count) of (?:images|pictures)|(?:图片|图像).{0,3}数量/i;
+/** "messages.8.content.1.image.source", "messages.2.content.0.tool_result.content.1.image.source". */
+const PLACE = /messages[.[](\d+)\]?\.content[.[](\d+)\]?(?:(?:\.tool_result)?\.content[.[](\d+))?/;
+
+/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. `before`: refusals of this request until now. False when it holds none. */
+function dropImages(said: string, request: ModelRequest, known: Learnt, before: number): boolean {
+  const messages = wireMessages(request, known);
+  const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
+  const all = byMessage.flat();
+  if (!all.length) return false;
+  if (TAKES_NO_IMAGES.test(said)) {
+    known.noImages = true;
+    return true;
+  }
+  const many = TOO_MANY_IMAGES.exec(said);
+  if (many && all.length > 1) {
+    // "Too many images in request: 11 > 10".
+    const most = Number(many[1] ?? /\d+\s*>\s*(\d+)/.exec(said)?.[1]);
+    known.images = most > 0 && most < all.length ? most : Math.floor(all.length / 2);
+    return true;
+  }
+  const place = PLACE.exec(said);
+  const block = place ? messages[Number(place[1])]?.content[Number(place[2])] : undefined;
+  const inner: unknown = place?.[3] && Array.isArray(block?.content) ? block.content[Number(place[3])] : block;
+  const named = isFields(inner) ? picturesIn(inner) : [];
+  // Without a place it is most likely among the last ones: the vendor took the others before. The turn must not end for
+  // a picture, so the third refusal takes all that are left.
+  const bad = before > 1 ? all : named.length ? named : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  const reason = clip(said.replace(/^messages[.[]\S*:\s*/, "").replace(/\s*\(HTTP \d+\)$/, "").replace(/\.$/, ""), 200);
+  for (const data of bad) known.badImages.set(data, `[the model service refused this picture, so it was left out here: ${reason}. A smaller copy or another format may work.]`);
+  return true;
+}
+
+/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. `before`: how often it did so for this request. */
+function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
   const sentMax = outputLimit(request, known);
@@ -376,10 +431,7 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean 
   }
 
   const blocks = request.messages.flatMap((m) => m.content);
-  if (/image|vision|multimodal|图片|图像/i.test(said) && !known.noImages && blocks.some((b) => b.type === "image" || (b.type === "tool_result" && typeof b.content !== "string" && b.content.some((c) => c.type === "image")))) {
-    known.noImages = true;
-    return true;
-  }
+  if (/image|\bvision|multimodal|picture|图片|图像/i.test(said) && dropImages(said, request, known, before)) return true;
   if (/thinking|reasoning/i.test(said)) {
     if (/pass(?:ed)? back|must be (?:provided|included)|is missing|expected.{0,20}thinking/i.test(said) && !/signature/i.test(said)) {
       if (known.missing === "off") return false;

@@ -315,7 +315,7 @@ describe("failures", () => {
         expect([error, (await model.answer(request(), () => {})).content]).toEqual([error, [{ type: "text", text: "then" }]]);
       }
     }
-    const staying: [Json, string][] = [
+    const staying: [Json, ModelError["kind"]][] = [
       [{ type: "invalid_request_error", message: "messages: must not be empty" }, "bad_request"],
       [{ code: 400, message: "Provider returned error" }, "bad_request"],
       [{ message: "invalid api key" }, "auth"],
@@ -416,6 +416,81 @@ describe("what a refusal teaches", () => {
     const { model, sent } = client([refuse(400, "messages[0]: unknown variant `image`, expected `text`"), ok()]);
     await model.answer(request({ messages: [user("see", picture)] }));
     expect(sent[1]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "see" }, { type: "text", text: "[a picture was here; this model cannot see pictures]", cache_control: { type: "ephemeral" } }] }]);
+  });
+  describe("about pictures", () => {
+    const shot = (data: string): Extract<Block, { type: "image" }> => ({ type: "image", source: { type: "base64", media_type: "image/png", data } });
+    /** The pictures of a request as it was sent, a note in the place of one that was left out. */
+    const shown = (body: Json): string[] => {
+      const walk = (b: Json): string[] => (b.type === "image" ? [(b.source as { data: string }).data] : b.type === "tool_result" && Array.isArray(b.content) ? (b.content as Json[]).flatMap(walk) : String(b.text ?? "").startsWith("[") ? [String(b.text)] : []);
+      return (body.messages as { content: Json[] }[]).flatMap((m) => m.content.flatMap(walk));
+    };
+    const others = ["This model does not support image input", "Image inputs are not supported by this model", "No endpoints found that support image input", "Invalid content type. image_url is only supported by certain models.", "At most 0 image(s) may be provided in one prompt.", "该模型不支持图片输入"];
+    test("the model takes none: no more are sent", async () => {
+      for (const words of others) {
+        const { model, sent } = client([refuse(400, words), ok(), ok()]);
+        await model.answer(request({ messages: [user("see", shot("A"))] }));
+        await model.answer(request({ messages: [user("see", shot("B"))] }));
+        expect([words, sent.length, shown(sent[2]!.body)]).toEqual([words, 3, ["[a picture was here; this model cannot see pictures]"]]);
+      }
+    });
+    test("one of them is bad: that one is left out with the reason, the others are still seen", async () => {
+      const reasons = [
+        "You have uploaded an unsupported image. Please make sure your image is valid and has one of the following formats: webp, png, jpeg, and gif.",
+        "image is too large to process: at most 8192 pixels",
+        "Could not process image",
+        "The image was specified using the image/png media type, but the image appears to be a image/jpeg image",
+        "image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes",
+        "This model does not support image format bmp",
+        "不支持的图片格式",
+      ];
+      for (const words of reasons) {
+        const { model, sent } = client([refuse(400, words), ok(), ok()]);
+        // Nothing says which: the last one is new, the vendor took the others before.
+        const messages = [user("a", shot("OLD")), assistant("b"), user("see", shot("BAD"))];
+        await model.answer(request({ messages }));
+        await model.answer(request({ messages: [...messages, assistant("c"), user("and this", shot("NEW"))] }));
+        const note = `[the model service refused this picture, so it was left out here: ${words}. A smaller copy or another format may work.]`.replace("..", ".");
+        expect(sent.map((s) => shown(s.body))).toEqual([["OLD", "BAD"], ["OLD", note], ["OLD", note, "NEW"]]);
+      }
+    });
+    test("the refusal names the place of the bad one", async () => {
+      const tall = (place: string) => refuse(400, `${place}.image.source.base64.data: At least one of the image dimensions exceed max allowed size: 8000 pixels`);
+      const messages = [
+        user("", "a", shot("TALL")),
+        assistant({ type: "tool_use", id: "1", name: "Read", input: {} }),
+        user({ type: "tool_result", tool_use_id: "1", content: [{ type: "text", text: "two" }, shot("GOOD"), shot("TALL 2")] }),
+      ];
+      const { model, sent } = client([tall("messages.0.content.1"), tall("messages.2.content.0.tool_result.content.2"), ok()]);
+      await model.answer(request({ messages }));
+      const reason = "[the model service refused this picture, so it was left out here: At least one of the image dimensions exceed max allowed size: 8000 pixels. A smaller copy or another format may work.]";
+      expect(sent.map((s) => shown(s.body))).toEqual([["TALL", "GOOD", "TALL 2"], [reason, "GOOD", "TALL 2"], [reason, "GOOD", reason]]);
+    });
+    test("refused whatever is left out: the turn goes on without any, and says so in the end when it is not about them", async () => {
+      const messages = ["1", "2", "3", "4", "5"].flatMap((n) => [user("see", shot(n)), assistant("ok")]).concat(user("go on"));
+      const odd = () => refuse(400, "bad image");
+      const { model, sent } = client([odd(), odd(), odd(), ok()]);
+      await model.answer(request({ messages }));
+      expect(sent.map((s) => shown(s.body).filter((p) => p.length === 1).length)).toEqual([5, 4, 3, 0]);
+      const never = client(Array.from({ length: 9 }, odd));
+      expect((await failure(never.model.answer(request({ messages })))).message).toBe("bad image (HTTP 400)");
+      expect(never.sent.length).toBe(4);
+    });
+    test("too many of them: the latest ones are sent", async () => {
+      const many = (n: number) => [user("see", ...Array.from({ length: n }, (_, i) => shot(`P${i}`)))];
+      const { model, sent } = client([refuse(400, "Too many images in request: 12 > 10"), ok(), ok(), ok()]);
+      await model.answer(request({ messages: many(12) }));
+      const older = "[an earlier picture was left out here: the model service takes 10 at most. Open it again if you need it.]";
+      expect(shown(sent[1]!.body)).toEqual([older, older, ...Array.from({ length: 10 }, (_, i) => `P${i + 2}`)]);
+      // One of those left out, opened again, is the latest.
+      await model.answer(request({ messages: [...many(12), assistant("a"), user(shot("P0"))] }));
+      expect(shown(sent[2]!.body).slice(2)).toEqual([older, ...Array.from({ length: 9 }, (_, i) => `P${i + 3}`), "P0"]);
+      await model.answer(request({ messages: many(1) }));
+      expect(shown(sent[3]!.body)).toEqual(["P0"]);
+      // Without a figure: half of them, until they are taken.
+      const strict = client([0, 1].map(() => refuse(400, "messages.0.content.3.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels")).concat(ok()()));
+      await strict.model.answer(request({ messages: many(40) }));
+      expect(strict.sent.map((s) => shown(s.body).filter((p) => p.startsWith("P")).length)).toEqual([40, 20, 10]);
+    });
   });
   test("no thinking settings", async () => {
     const { model, sent } = client([refuse(400, "output_config: Extra inputs are not permitted"), ok(), ok()]);
