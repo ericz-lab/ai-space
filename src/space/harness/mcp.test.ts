@@ -212,6 +212,28 @@ test("what vendors refuse at the top of a schema is said in the description", as
   expect(plain!.description).toBe("Does plain");
 });
 
+test("a value sent as text becomes what the parameter takes, unless it takes text", async () => {
+  const R = { type: "object" };
+  const properties = {
+    limit: { anyOf: [{ type: "integer" }, { type: "null" }] },
+    ids: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+    n: { type: ["number", "null"] },
+    on: { type: "boolean" },
+    r: { $ref: "#/$defs/R" },
+    maybe: { oneOf: [{ $ref: "#/$defs/R" }, { type: "null" }] },
+    one: { allOf: [{ $ref: "#/$defs/R" }] },
+    none: { type: ["number", "null"] },
+    text: { type: ["string", "integer"] },
+    word: { anyOf: [{ type: "integer" }, { enum: ["all"] }] },
+    any: {},
+    lost: { $ref: "#/$defs/Gone" },
+    bad: { type: "integer" },
+  };
+  const s = await connect({ s: web("json", { tools: [tool("q", {}, { inputSchema: { type: "object", properties, $defs: { R } } })], call: (_, input) => ({ content: [{ type: "text", text: JSON.stringify(input) }] }) }).config });
+  const input = { limit: "5", ids: '["a"]', n: "5", on: "true", r: '{"a":1}', maybe: '{"a":1}', one: '{"a":1}', none: "null", text: "5", word: "5", any: "5", lost: "5", bad: "five" };
+  expect(JSON.parse(String(await said(s, "mcp__s__q", input)))).toEqual({ ...input, limit: 5, ids: ["a"], n: 5, on: true, r: { a: 1 }, maybe: { a: 1 }, one: { a: 1 }, none: null });
+});
+
 test("names fit the model's API", () => {
   expect(toolName("a.b c", "d/e")).toBe("mcp__a_b_c__d_e");
   const long = toolName("server", "x".repeat(80));

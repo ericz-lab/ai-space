@@ -344,13 +344,25 @@ function parseInput(raw: unknown, schema: JsonSchema): ReturnType<Tool["parse"]>
   if (!isFields(input)) return { ok: false, error: "the input must be a JSON object with the tool's parameters" };
   const out: Fields = {};
   for (const [key, value] of Object.entries(input)) {
-    const type = fieldsOrNull(schema.properties[key])?.type;
-    const parsed = typeof value === "string" && typeof type === "string" && type !== "string" ? json(value) : undefined;
-    const fits = (type === "array" && Array.isArray(parsed)) || (type === "object" && isFields(parsed)) || ((type === "number" || type === "integer") && typeof parsed === "number") || (type === "boolean" && typeof parsed === "boolean");
-    out[key] = fits ? parsed : value;
+    const types = typeof value === "string" ? typesOf(schema.properties[key], schema) : ["string"];
+    const parsed = types.includes("string") ? undefined : json(String(value));
+    const type = parsed === null ? "null" : Array.isArray(parsed) ? "array" : typeof parsed;
+    out[key] = types.includes(type) || (type === "number" && types.includes("integer")) ? parsed : value;
   }
   const missing = (schema.required ?? []).filter((key) => out[key] === undefined);
   return missing.length ? { ok: false, error: `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} missing` } : { ok: true, input: out };
+}
+
+/** The types a parameter takes, through its alternatives and a `$ref` of the same schema; with "string" among them when that is not plain. */
+function typesOf(raw: unknown, root: JsonSchema, depth = 0): string[] {
+  const doc = fieldsOrNull(raw);
+  if (!doc || depth > 3) return ["string"];
+  if (typeof doc.type === "string") return [doc.type];
+  if (Array.isArray(doc.type)) return doc.type.map(String);
+  const [, defs, name] = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(String(doc.$ref)) ?? [];
+  if (defs && name) return typesOf(fieldsOrNull(fieldsOrNull(root)?.[defs])?.[name], root, depth + 1);
+  const either = [doc.anyOf, doc.oneOf, doc.allOf].find(Array.isArray);
+  return either?.length ? either.flatMap((one: unknown) => typesOf(one, root, depth + 1)) : ["string"];
 }
 
 function json(text: string): unknown {
