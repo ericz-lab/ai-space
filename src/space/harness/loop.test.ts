@@ -144,6 +144,17 @@ describe("the loop", () => {
     r.whole();
   });
 
+  test("two empty answers after some work are an error, and no old words pass for the result", async () => {
+    const work = { text: "First I look.", tools: [{ name: "Echo", input: {} }] };
+    const r = run([work, { content: [] }, { thinking: "hm" }]);
+    expect(await r.done).toMatchObject({ reason: "error", text: "", error: "The model gave an empty answer twice, after 1 tool call. What was done stays, but there is no final answer." });
+    const begun = run([work, { text: "Findings 1 to 40", stopReason: "max_tokens" }, { content: [] }, { content: [] }]);
+    expect(await begun.done).toMatchObject({ reason: "error", text: "Findings 1 to 40" });
+    // It had answered, and has nothing to add to that.
+    const answered = run([work, "The report.", { content: [] }, { content: [] }], { unfinished: () => "steps are open" });
+    expect(await answered.done).toMatchObject({ reason: "done", text: "The report." });
+  });
+
   test("a check that is run again after each change is work, not a loop: red with other words, red with the same, green", async () => {
     const rounds = 14;
     const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });

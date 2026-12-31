@@ -146,6 +146,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   let stopReason: LoopResult["stopReason"] = null;
   let cuts = 0;
   let empties = 0;
+  /** `text` is a whole answer that nothing was done after: a hook or the open steps asked for more. */
+  let answered = false;
   let breaks = 0;
   let nudged = false;
   let hookObjected = false;
@@ -262,7 +264,12 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         tell("Your last answer was cut off at the output limit before you said or did anything: all of it was thinking. Think briefly now and take the next step: one tool call, or your answer.");
         continue;
       }
-      if (++empties > 1) return calls.count ? end("done") : end("error", "The model gave an empty answer twice.");
+      if (++empties > 1) {
+        if (answered) return end("done");
+        // What it said before its last tool call is no answer.
+        text = begun.trim();
+        return end("error", `The model gave an empty answer twice${calls.count ? `, after ${calls.count} tool call${calls.count === 1 ? "" : "s"}. What was done stays, but there is no final answer.` : "."}`);
+      }
       tell("Your last answer was empty. If the task is not done, take the next step with a tool. If it is done, tell the person in a few sentences what you did and what came out.");
       continue;
     }
@@ -279,6 +286,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       cuts = broken ? cuts + 1 : 0;
       // It works again after an empty answer, so a later one gets its second try too.
       empties = 0;
+      answered = false;
       if (signal.aborted) return aborted();
       if (stuck) return end("stuck", stuck);
       if (cuts > MAX_CUTS) return end("error", "The model's tool calls were cut off at the output limit several times in a row.");
@@ -295,6 +303,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       continue;
     }
 
+    answered = true;
     // It wants to end. Once each: a hook's objection, then the steps it left open.
     if (o.hooks?.stop) {
       const { block } = await o.hooks.stop(hookObjected, signal).catch(() => ({ block: undefined }));
