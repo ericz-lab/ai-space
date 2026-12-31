@@ -262,7 +262,7 @@ describe("in a worktree", () => {
     expect(worktree.path).toStartWith(join(t.ctx.home, "worktrees", "adder-"));
     expect(existsSync(join(worktree.path, "pkg", "b.txt"))).toBe(true);
     expect(existsSync(join(cwd, "b.txt"))).toBe(false);
-    expect(readFileSync(join(worktree.path, "pkg", "a.txt"), "utf8")).toBe("a\n");
+    expect(readFileSync(join(worktree.path, "pkg", "a.txt"), "utf8").replace("\r", "")).toBe("a\n");
     expect(t.runs[0]!.system.join("\n")).toContain("1 changed files of");
     expect(await git(t.ctx.cwd, "branch", "--list", worktree.branch)).toContain(worktree.branch);
   });

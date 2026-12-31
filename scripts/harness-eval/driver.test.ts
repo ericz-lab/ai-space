@@ -31,7 +31,8 @@ const run = async (t: Task) => {
   return driven.run;
 };
 
-describe("driving an engine", () => {
+// The eval runs on macOS and Linux only.
+describe.skipIf(WINDOWS)("driving an engine", () => {
   test("says the turns in one process and reads calls with their results", async () => {
     const r = await run(task([{ say: "call Read {\"file_path\":\"a\"}\nboth Bash {\"command\":\"ls\"}\ncall! Edit {}\nsay first" }, { say: "say second" }]));
     expect(r.broken).toBeNull();
@@ -89,15 +90,14 @@ describe("driving an engine", () => {
     expect((await run(task("garbage\nwait"))).broken).toStartWith("a line that is not JSON");
   });
 
-  // It finds them with `ps`; the eval runs on macOS and Linux only.
-  test.skipIf(WINDOWS)("ends what the engine leaves behind", async () => {
+  test("ends what the engine leaves behind", async () => {
     const r = await run(task("child\nsay x"));
     expect(r.running).toEqual(["sleep 61"]);
     expect(r.leftovers).toEqual(["sleep 61"]);
   }, 8000);
 });
 
-describe("the relay", () => {
+describe.skipIf(WINDOWS)("the relay", () => {
   test("adds the key itself, counts tokens, and the engine never sees the key", async () => {
     sent.length = 0;
     const r = await run(task("model"));

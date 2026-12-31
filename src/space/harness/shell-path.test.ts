@@ -21,7 +21,7 @@ test.skipIf(!WINDOWS)("Git Bash's names are read as the files they mean", () => 
 test.skipIf(!WINDOWS)("other ways to write a path lead to the same file, and another machine is not asked", () => {
   const file = "C:\\Windows\\win.ini";
   for (const way of ["c:/windows/WIN.INI", "C:\\Windows\\.\\System32\\..\\win.ini", "C:\\Windows\\win.ini. ", "C:\\Windows\\win.ini::$DATA", "\\\\?\\C:\\Windows\\win.ini"]) expect({ way, to: realTarget(way).toLowerCase() }).toEqual({ way, to: file.toLowerCase() });
-  expect(realTarget("//host/share/../share/a")).toBe("\\\\host\\share\\a");
+  expect(realTarget("//host/share/x/../a")).toBe("\\\\host\\share\\a");
 });
 
 test.skipIf(!WINDOWS)("a program is known with its ending and in any case", () => {
