@@ -482,7 +482,7 @@ export class Engine {
       permissions: p.permissions,
       ...(this.asks ? { ask: (r, stop) => this.card(r, stop) } : {}),
       hooks: conv.hooks,
-      incoming: () => this.incoming(read),
+      incoming: () => this.incoming(read, signal),
       unfinished: (reply) => conv.reminders.unfinished(this.todos(), reply, p.state.mode),
       compaction: this.fit,
       ran: (_tool, access) => {
@@ -519,7 +519,7 @@ export class Engine {
   }
 
   /** What is read before the next model call. */
-  private async incoming(read: Map<Incoming, Said>): Promise<Incoming[]> {
+  private async incoming(read: Map<Incoming, Said>, signal: AbortSignal): Promise<Incoming[]> {
     const { p, conv } = this;
     const out: Incoming[] = [];
     const remind = (text: string | undefined) => void (text && out.push({ kind: "reminder", content: [reminder(text)] }));
@@ -530,10 +530,23 @@ export class Engine {
         this.sayBack(said);
         continue;
       }
+      const text = wordsOf(said.content);
+      const hook = await conv.hooks.prompt?.(text, signal);
+      // The hook was stopped with the turn and has not judged it: the next turn asks again.
+      if (signal.aborted) {
+        this.taken.delete(said);
+        this.queue.unshift(said);
+        break;
+      }
+      if (hook?.block) {
+        this.heldBack(said, hook.block);
+        continue;
+      }
       const incoming: Incoming = { kind: "person", content: said.content };
       read.set(incoming, said);
       out.push(incoming);
-      remind(await this.skillIn(wordsOf(said.content)));
+      remind(await this.skillIn(text));
+      remind(hook?.context);
     }
     for (const { text } of this.reports.splice(0)) out.push({ kind: "job", content: [{ type: "text", text }] });
     for (const text of this.takeMail()) out.push({ kind: "mail", content: [{ type: "text", text }] });

@@ -177,6 +177,35 @@ test("a message a hook held back never reaches the model, also not with the next
   expect(sent()).not.toContain("SECRET");
 });
 
+test("the hook judges a message added to a running turn too", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] }, "Heard one.");
+  const { say, lines, engine } = await start({ settings: noSecrets });
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  for (const text of ["the SECRET is 2", "and be quick"]) engine.say(message(text));
+  expect((await turn).result).toBe("Heard one.");
+  expect(sent()).not.toContain("SECRET");
+  expect(sent()).toContain("and be quick");
+  expect(sent().match(/the hook saw it/g)).toHaveLength(2);
+  expect(repliedTo(lines).sort()).toEqual(["and be quick", "the SECRET is 2", "work"]);
+  expect(lines.some((l) => l.message?.model === "<synthetic>" && l.message.content[0].text.includes("no secrets"))).toBe(true);
+});
+
+test("a stop while the hook thinks leaves the message to a turn of its own", async () => {
+  const slow = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "grep -q SECRET && { sleep 0.5; echo 'no secrets' >&2; exit 2; } || exit 0" }] }] } });
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.2", description: "wait" } }] });
+  const { say, lines, engine } = await start({ settings: slow });
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  engine.say(message("the SECRET is 3"));
+  await until(() => lines.some((l) => l.type === "user" && l.message.content[0]?.type === "tool_result"), "its result");
+  await Bun.sleep(50);
+  engine.interrupt();
+  expect((await turn).result).toContain("no secrets");
+  expect(repliedTo(lines)).toEqual(["work", "the SECRET is 3"]);
+  expect(await Bun.file(fileOf(engine.sessionId)).text()).not.toContain("SECRET");
+});
+
 test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {
   script("ok", "ok");
   const names = async (o: Partial<HarnessOptions>) => {
