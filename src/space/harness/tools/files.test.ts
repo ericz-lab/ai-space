@@ -206,6 +206,19 @@ describe("Edit", () => {
     expect(await text(path)).toBe("k = 1\nm = 2\nk = 3\n");
   });
 
+  test("shows every place it replaced as it is now, up to a limit", async () => {
+    const { edit } = await editing(Array.from({ length: 30 }, (_, i) => (i % 10 === 4 ? "old()" : `line ${i + 1}`)).join("\n"));
+    const got = await edit("old()", "a()\nb()", { replace_all: true });
+    expect(got.text).toEndWith("They now read:\n4\tline 4\n5\ta()\n6\tb()\n7\tline 6\n[…]\n15\tline 14\n16\ta()\n17\tb()\n18\tline 16\n[…]\n26\tline 24\n27\ta()\n28\tb()\n29\tline 26");
+    // Places side by side are shown once, and one line with many of them is one row.
+    const near = await editing("x x\nx\nend\n");
+    expect((await near.edit("x", "y", { replace_all: true })).text).toEndWith("Replaced 3 places in " + near.path + ". They now read:\n1\ty y\n2\ty\n3\tend");
+    const many = await editing("x\n-\n-\n-\n".repeat(1000));
+    const all = (await many.edit("x", "y", { replace_all: true })).text;
+    expect(all).toMatch(/\n\[\d+ more places, not shown\]$/);
+    expect(all.split("\n").length).toBeLessThan(50);
+  });
+
   test("places that overlap are two places", async () => {
     const { path, edit } = await editing("foo\nfoo\nfoo\n");
     expect(await edit("foo\nfoo\n", "bar\n")).toMatchObject({ isError: true, text: expect.stringContaining("2 times (lines 1, 2)") });

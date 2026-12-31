@@ -206,11 +206,39 @@ function patchOf(text: string, spots: number[], wanted: string, next: string): H
   return drawn(hunks);
 }
 
-/** The changed lines as they are now, numbered as Read numbers them. */
-function nowAt(text: string, spot: number, length: number): string {
-  const lines = text.split("\n"), first = Math.max(1, lineAt(text, spot) - 2), last = Math.min(lines.length, lineAt(text, spot + length) + 2);
+/** Lines `first` to `last`, numbered as Read numbers them. */
+function numbered(lines: string[], first: number, last: number): string[] {
   const rows = lines.slice(first - 1, last).map((l, i) => `${first + i}\t${l.length > 300 ? `${l.slice(0, 300)}…` : l}`);
-  return rows.length > 16 ? [...rows.slice(0, 7), `[${rows.length - 14} more lines]`, ...rows.slice(-7)].join("\n") : rows.join("\n");
+  return rows.length > 16 ? [...rows.slice(0, 7), `[${rows.length - 14} more lines]`, ...rows.slice(-7)] : rows;
+}
+
+/** The changed lines as they are now. */
+function nowAt(text: string, spot: number, length: number): string {
+  const lines = text.split("\n");
+  return numbered(lines, Math.max(1, lineAt(text, spot) - 2), Math.min(lines.length, lineAt(text, spot + length) + 2)).join("\n");
+}
+
+/** Rows that the places of one replace_all may take together. */
+const PLACES_ROWS = 40;
+/** The changed lines of several places as they are now, a line around each; places that touch are one. `spots` are those in the old text, `grown` what each change added to its length. */
+function nowAtAll(text: string, spots: number[], length: number, grown: number): string {
+  const lines = text.split("\n"), rows: string[] = [];
+  const range = (i: number) => {
+    const at = spots[i]! + i * grown;
+    return { first: Math.max(1, lineAt(text, at) - 1), last: Math.min(lines.length, lineAt(text, at + length) + 1) };
+  };
+  for (let i = 0; i < spots.length; ) {
+    if (rows.length >= PLACES_ROWS) return [...rows, `[${spots.length - i} more places, not shown]`].join("\n");
+    const { first, last } = range(i++);
+    let end = last;
+    for (; i < spots.length && end - first < 16; i++) {
+      const next = range(i);
+      if (next.first > end + 1) break;
+      end = Math.max(end, next.last);
+    }
+    rows.push(...(rows.length ? ["[…]"] : []), ...numbered(lines, first, end));
+  }
+  return rows.join("\n");
 }
 
 async function edit(path: string, wantedRaw: string, nextRaw: string, all: boolean, ctx: ToolContext): Promise<ToolOutcome> {
@@ -256,7 +284,7 @@ async function edit(path: string, wantedRaw: string, nextRaw: string, all: boole
   if ((await stat(path)).mtimeMs !== info.mtimeMs) return failed(`${path} changed just now, while it was being edited. Read it again, then make the change.`);
   ctx.files.saw(path, await writeWhole(path, text), ctx.files.seen(path)?.partial);
   const now = readText(new TextEncoder().encode(text))!.text;
-  const places = spots.length > 1 ? `Replaced ${spots.length} places in ${path}.${note}` : `Edited ${path}.${note} It now reads:\n${nowAt(now, spots[0]!, next.length)}`;
+  const places = spots.length > 1 ? `Replaced ${spots.length} places in ${path}.${note} They now read:\n${nowAtAll(now, spots, next.length, next.length - wanted.length)}` : `Edited ${path}.${note} It now reads:\n${nowAt(now, spots[0]!, next.length)}`;
   return { content: places, detail: { filePath: path, oldString: clip(wanted, DRAWN), newString: clip(next, DRAWN), replaceAll: all, structuredPatch: patchOf(file.text, spots, wanted, next) } };
 }
 
