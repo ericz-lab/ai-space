@@ -314,6 +314,25 @@ test("what was trimmed is trimmed for a side question and after a resume too", (
   }
 });
 
+test("what another process trimmed is trimmed here too, once it was read again", () => {
+  const s = session(user("go"), assistant("ok"));
+  const fit = (of: Session) => new Fit(of, { client: scriptedModel(), env: env(40_000), model: () => "m", effort: () => undefined, todos: () => [] });
+  const here = fit(s);
+  here.messages([], []);
+  const other = store.open(root, s.head.id)!;
+  say(other, user("read"));
+  for (let i = 0; i < 6; i++) (say(other, assistant(call(`c${i}`))), say(other, user(result(`c${i}`, `${i} `.repeat(9900)))));
+  const sent = fit(other).messages([], []);
+  expect(sent).not.toEqual(other.context());
+  // The vendor counted what was sent, so nothing here says how long the whole is.
+  say(other, assistant("done"), { usage: { input_tokens: estimateTokens(sent), cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 5 } });
+  s.reread!();
+  say(s, user("and?"));
+  expect(here.messages([], []).slice(0, sent.length)).toEqual(sent);
+  // It says nothing twice.
+  expect(s.entries().filter((e) => e.type === "trimmed").length).toBe(1);
+});
+
 test("old results are trimmed when it pays, not one at every step", () => {
   const s = session(user("go"));
   const fit = new Fit(s, { client: scriptedModel(), env: env(200_000), model: () => "m", effort: () => undefined, todos: () => [] });

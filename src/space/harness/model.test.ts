@@ -465,6 +465,24 @@ describe("what a refusal teaches", () => {
       const reason = "[the model service refused this picture, so it was left out here: At least one of the image dimensions exceed max allowed size: 8000 pixels. A smaller copy or another format may work.]";
       expect(sent.map((s) => shown(s.body))).toEqual([["TALL", "GOOD", "TALL 2"], [reason, "GOOD", "TALL 2"], [reason, "GOOD", reason]]);
     });
+    test("only refusals about pictures count, and one whose place is named never takes the others with it", async () => {
+      const tools = ["mcp__a__one", "mcp__a__two"].map((name) => ({ name, description: "", input_schema: { type: "object" as const, properties: {} } }));
+      const schema = () => refuse(400, "tools.0.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level");
+      const pictures = (sent: { body: Json }[]) => shown(sent.at(-1)!.body).filter((p) => !p.startsWith("["));
+      const messages = [user("a", shot("GOOD")), assistant("x"), user("b", shot("BAD 1"), shot("BAD 2"), shot("BAD 3"), shot("BAD 4")), assistant("y"), user("c", shot("LAST"))];
+      const tall = (n: number) => refuse(400, `messages.2.content.${n}.image.source.base64.data: At least one of the image dimensions exceed max allowed size: 8000 pixels`);
+      const named = client([schema(), schema(), tall(1), tall(2), tall(3), tall(4), ok()]);
+      await named.model.answer(request({ messages, tools }));
+      expect(pictures(named.sent)).toEqual(["GOOD", "LAST"]);
+      const unnamed = client([schema(), schema(), refuse(400, "Could not process image"), ok()]);
+      await unnamed.model.answer(request({ messages, tools }));
+      expect(pictures(unnamed.sent)).toEqual(["GOOD", "BAD 1", "BAD 2", "BAD 3", "BAD 4"]);
+      // More of them than there are tries: the turn does not end for that.
+      const many = [user(...Array.from({ length: 20 }, (_, i) => shot(`P${i}`)))];
+      const all = client([...Array.from({ length: 12 }, (_, i) => refuse(400, `messages.0.content.${i}.image.source: too large`)), ok()]);
+      await all.model.answer(request({ messages: many }));
+      expect(pictures(all.sent)).toEqual([]);
+    });
     test("refused whatever is left out: the turn goes on without any, and says so in the end when it is not about them", async () => {
       const messages = ["1", "2", "3", "4", "5"].flatMap((n) => [user("see", shot(n)), assistant("ok")]).concat(user("go on"));
       const odd = () => refuse(400, "bad image");
@@ -480,16 +498,39 @@ describe("what a refusal teaches", () => {
       const { model, sent } = client([refuse(400, "Too many images in request: 12 > 10"), ok(), ok(), ok()]);
       await model.answer(request({ messages: many(12) }));
       const older = "[an earlier picture was left out here: the model service takes 10 at most. Open it again if you need it.]";
-      expect(shown(sent[1]!.body)).toEqual([older, older, ...Array.from({ length: 10 }, (_, i) => `P${i + 2}`)]);
+      expect(shown(sent[1]!.body)).toEqual([...Array(5).fill(older), ...Array.from({ length: 7 }, (_, i) => `P${i + 5}`)]);
       // One of those left out, opened again, is the latest.
       await model.answer(request({ messages: [...many(12), assistant("a"), user(shot("P0"))] }));
-      expect(shown(sent[2]!.body).slice(2)).toEqual([older, ...Array.from({ length: 9 }, (_, i) => `P${i + 3}`), "P0"]);
+      expect(shown(sent[2]!.body).slice(4)).toEqual([older, ...Array.from({ length: 7 }, (_, i) => `P${i + 5}`), "P0"]);
       await model.answer(request({ messages: many(1) }));
       expect(shown(sent[3]!.body)).toEqual(["P0"]);
       // Without a figure: half of them, until they are taken.
       const strict = client([0, 1].map(() => refuse(400, "messages.0.content.3.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels")).concat(ok()()));
       await strict.model.answer(request({ messages: many(40) }));
       expect(strict.sent.map((s) => shown(s.body).filter((p) => p.startsWith("P")).length)).toEqual([40, 20, 10]);
+    });
+    test("the oldest are left out many at a time: what was sent before stays the same at most steps", async () => {
+      for (const [limit, most] of [[10, 5], [3, 23], [1, 24]] as const) {
+        const { model, sent } = client(Array.from({ length: 60 }, () => (body: Json) => {
+          const n = shown(body).filter((p) => p.startsWith("P")).length;
+          return n > limit ? refuse(400, `Too many images in request: ${n} > ${limit}`) : ok()();
+        }));
+        const messages = [user("go")];
+        let before = "";
+        let changes = 0;
+        for (let i = 0; i < 25; i++) {
+          messages.push(assistant(`step ${i}`), user(shot(`P${i}`)));
+          await model.answer(request({ messages }));
+          const seen = shown(sent.at(-1)!.body).filter((p) => p.startsWith("P"));
+          expect(seen.at(-1)).toBe(`P${i}`);
+          expect(seen.length).toBeWithin(Math.min(i + 1, Math.ceil(limit / 2)), limit + 1);
+          const now = JSON.stringify(sent.at(-1)!.body.messages).replaceAll(',"cache_control":{"type":"ephemeral"}', "");
+          if (!now.startsWith(before.slice(0, -1))) changes++;
+          before = now;
+        }
+        expect([limit, changes]).toEqual([limit, expect.any(Number)]);
+        expect(changes).toBeLessThanOrEqual(most);
+      }
     });
   });
   test("an MCP tool it does not take is left out and named, the harness's own never", async () => {
@@ -546,13 +587,14 @@ describe("stopping and silence", () => {
     servers.push(server);
     return createModelClient({ baseUrl: `http://127.0.0.1:${server.port}`, token: TOKEN, auth: "bearer", backoffMs: 1, retries: 1, idleMs: 60, stallMs: 150 });
   };
-  const open = (first: string, everyMs?: number, more = ": ping\n\n") =>
+  const open = (first: string, everyMs?: number, more = ": ping\n\n", times = Number.POSITIVE_INFINITY) =>
     new Response(
       new ReadableStream({
         async start(c) {
           c.enqueue(new TextEncoder().encode(first));
-          while (everyMs) {
+          for (let n = 0; everyMs; n++) {
             await Bun.sleep(everyMs);
+            if (n >= times) return c.close();
             try {
               c.enqueue(new TextEncoder().encode(more));
             } catch {
@@ -591,6 +633,24 @@ describe("stopping and silence", () => {
     const pinged = serve(() => (asked++, open("", 20)));
     expect((await failure(pinged.answer(request()))).message).toBe("the model service gave no answer for 150 ms");
     expect(asked).toBe(2);
+  });
+  test("one that failed only after a long wait gets one more try, those that fail at once all of theirs", async () => {
+    const never = () => new Promise<Response>(() => {});
+    const pings = () => open("", 10);
+    const closed = async () => (await Bun.sleep(110), sse(": ping\n\n"));
+    const lost = new Error("socket closed");
+    // A long answer that breaks off is a lost line, not a wait.
+    const long = () => open(line(start()) + line(textEvents("half")[0]), 20, line(textEvents("half")[1]), 6);
+    const tries = async (...replies: Reply[]) => {
+      const { model, sent } = client(replies, { idleMs: 100, stallMs: 120, retries: 4 });
+      const end = await model.answer(request()).then((a) => a.stopReason, (e) => e.kind);
+      return [sent.length, end];
+    };
+    for (const wait of [never, pings, closed]) expect(await tries(...Array(5).fill(wait))).toEqual([2, "network"]);
+    for (const quick of [lost, long]) expect(await tries(...Array(5).fill(quick))).toEqual([5, "network"]);
+    expect(await tries(never, ok())).toEqual([2, "end_turn"]);
+    expect(await tries(never, lost, lost, lost, ok())).toEqual([5, "end_turn"]);
+    expect(await tries(lost, never, lost, never, ok())).toEqual([4, "network"]);
   });
 });
 

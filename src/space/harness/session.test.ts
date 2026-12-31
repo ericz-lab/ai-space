@@ -139,6 +139,47 @@ test("what another process added is read again, but never in the place of what t
   expect(words(s.context()).at(-1)).toBe("user: which code?");
 });
 
+test("a stored conversation in which every answer began again with the same call id has a new id for each when it is read", () => {
+  const { store, home } = fresh();
+  const s = store.create({ cwd, id: "s" });
+  say(s, user("go"));
+  for (const n of ["a", "b", "c"]) {
+    say(s, assistant(call("call_0"), call(`own_${n}`)));
+    // They came in another order.
+    say(s, user(result(`own_${n}`)));
+    say(s, user(result("call_0", n)));
+    // What was trimmed by the shared id was every result until then.
+    if (n === "b") s.append({ type: "trimmed", ids: ["call_0", "own_a"] });
+  }
+  const before = readFileSync(fileOf(home, "s"), "utf8");
+  const read = store.open(cwd, "s")!;
+  const callsOf = (of: Session) => of.context().flatMap((m) => m.content.flatMap((b) => (b.type === "tool_use" && !b.id.startsWith("own") ? [b.id] : [])));
+  const [a, b, c] = callsOf(read);
+  expect(a).toBe("call_0");
+  expect(new Set([a, b, c]).size).toBe(3);
+  for (const id of [b, c]) expect(id).toMatch(/^[\w-]{1,64}$/);
+  const answers = read.context().flatMap((m) => m.content.flatMap((b) => (b.type === "tool_result" ? [[b.tool_use_id, b.content]] : [])));
+  expect(answers).toEqual([[a, "a"], ["own_a", "of own_a"], [b, "b"], ["own_b", "of own_b"], [c, "c"], ["own_c", "of own_c"]] as [string, string][]);
+  const trimmed = (of: Session) => of.entries().flatMap((e) => (e.type === "trimmed" ? [e.ids] : []));
+  expect(trimmed(read)).toEqual([[a, b, "own_a"]] as string[][]);
+  // The same names each time, in a copy and after a rewind too, and nothing is written for it.
+  expect(readFileSync(fileOf(home, "s"), "utf8")).toBe(before);
+  expect(store.open(cwd, "s")!.context()).toEqual(read.context());
+  expect(store.open(cwd, store.fork(read).head.id)!.context()).toEqual(read.context());
+  expect(callsOf(store.rewind(read, read.entries()[6]!.uuid))).toEqual([a, b] as string[]);
+  // What this version trims it names exactly: the first of them does not stand for all.
+  read.append({ type: "trimmed", ids: [c!] });
+  s.reread!();
+  expect(callsOf(s)).toEqual([a, b, c] as string[]);
+  expect(trimmed(s)).toEqual([[a, b, "own_a"], [c]] as string[][]);
+  const other = store.create({ cwd, id: "t" });
+  say(other, user("go"));
+  for (const n of ["a", "b", "c"]) (say(other, assistant(call("call_0"))), say(other, user(result("call_0", n))));
+  const exact = callsOf(store.open(cwd, "t")!).slice(0, 2);
+  store.open(cwd, "t")!.append({ type: "trimmed", ids: exact });
+  expect(trimmed(store.open(cwd, "t")!)).toEqual([exact]);
+});
+
 test("of two branches the one the person spoke on last is opened, not the one written to last", () => {
   const { store } = fresh();
   const s = store.create({ cwd, id: "s" });

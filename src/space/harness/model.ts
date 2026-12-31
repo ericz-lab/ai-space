@@ -41,6 +41,8 @@ const LONGEST_RETRY_AFTER_MS = 120_000;
 const MAX_ADAPTATIONS = 12;
 /** Tries more for an error whose words nobody knows: most pass, and the person should soon hear one that does not. */
 const UNKNOWN_RETRIES = 2;
+/** Tries more after one that failed when nothing had come for minutes. */
+const SLOW_RETRIES = 1;
 
 /**
  * A client for one address and key. The answer's events go to `onEvent` from the first word of content on, so an attempt
@@ -60,7 +62,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
   };
   const learnt = new Map<string, Learnt>();
 
-  const once = async (request: ModelRequest, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void): Promise<ModelAnswer> => {
+  const once = async (request: ModelRequest, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void, progress: () => void): Promise<ModelAnswer> => {
     const watch = watchdog(request.signal, idleMs, stallMs);
     try {
       const res = await watch.race(send(url, { method: "POST", headers, body: JSON.stringify(requestBody(request, known)), signal: watch.signal, ...({ timeout: false } as object) }));
@@ -95,7 +97,10 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
             const event = parsed(data);
             if (!event) throw new Refusal("network", "the model service sent a line that is not JSON");
             if (event.type === "error" || (event.type === undefined && event.error)) throw refusal(undefined, data, res.headers, token);
-            if (event.type !== "ping") watch.progress();
+            if (event.type !== "ping") {
+              watch.progress();
+              progress();
+            }
             answer.add(event);
             pass(event);
           }
@@ -116,24 +121,37 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
-      let adapted = 0;
+      const refusals = { all: 0, pictures: 0 };
       let unknown = 0;
+      let slow = 0;
       for (let attempt = 1; ; ) {
         if (request.signal.aborted) throw new ModelError("aborted", "stopped");
+        let last = performance.now();
         try {
-          return await once(request, known, onEvent, () => {
-            delivered = true;
-          });
+          return await once(
+            request,
+            known,
+            onEvent,
+            () => {
+              delivered = true;
+            },
+            () => {
+              last = performance.now();
+            },
+          );
         } catch (e) {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
           if (failure.kind === "overflow") learnWindow(request, failure.message);
-          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted, options.onNote)) {
-            adapted++;
+          if (!delivered && refusals.all < MAX_ADAPTATIONS && adapt(failure, request, known, refusals, options.onNote)) {
+            refusals.all++;
             continue;
           }
           const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network" || failure.kind === "other";
-          const maxRetries = failure.kind === "other" ? Math.min(retries, attempt - 1 + UNKNOWN_RETRIES - unknown++) : retries;
+          // By the clock: a vendor with a full queue closes the line itself after ten minutes.
+          const waited = performance.now() - last >= Math.min(idleMs, stallMs);
+          const left = Math.min(waited ? SLOW_RETRIES - slow++ : retries, failure.kind === "other" ? UNKNOWN_RETRIES - unknown++ : retries);
+          const maxRetries = Math.min(retries, attempt - 1 + left);
           const wait = Math.max(failure.retryAfterMs ?? 0, backoff(attempt, backoffMs));
           if (delivered || !again || attempt > maxRetries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
           options.onRetry?.({ attempt, maxRetries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });
@@ -211,6 +229,9 @@ function watchdog(outer: AbortSignal, idleMs: number, stallMs: number) {
 
 // ---------------------------------------------------------------- the request
 
+/** Refusals of one request until now that were answered by a changed one; `pictures`: those about a bad picture. */
+type Refusals = { all: number; pictures: number };
+
 /** What a model's refusals taught about it. */
 type Learnt = {
   maxTokens?: number;
@@ -218,7 +239,7 @@ type Learnt = {
   shared?: { window: number; scale: number };
   /** It takes no pictures at all. */
   noImages?: boolean;
-  /** So many pictures it takes in one request; the latest are sent. */
+  /** So many pictures it takes in one request; only the latest are sent. */
   images?: number;
   /** Pictures it refused, by their data, with the note that stands in their place. */
   badImages: Map<string, string>;
@@ -303,8 +324,16 @@ const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
  */
 function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
   const isClaude = claude(model);
-  /** Pictures at the beginning that are more than the model takes. */
-  let older = known.images === undefined ? 0 : messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
+  /**
+   * Pictures at the beginning that are left out because the model takes only so many: as many as half of what it takes at
+   * once, for each time the cache of all that comes after them is lost.
+   */
+  let older = 0;
+  if (known.images !== undefined) {
+    const many = messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
+    const half = Math.max(1, Math.floor(known.images / 2));
+    older = Math.ceil(many / half) * half;
+  }
   const image = (b: TextBlock | ImageBlock): Fields => {
     if (b.type === "text") return { type: "text", text: b.text.toWellFormed() };
     if (known.noImages) return { type: "text", text: "[a picture was here; this model cannot see pictures]" };
@@ -383,8 +412,8 @@ const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maxi
 /** "messages.8.content.1.image.source", "messages.2.content.0.tool_result.content.1.image.source". */
 const PLACE = /messages[.[](\d+)\]?\.content[.[](\d+)\]?(?:(?:\.tool_result)?\.content[.[](\d+))?/;
 
-/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. `before`: refusals of this request until now. False when it holds none. */
-function dropImages(said: string, request: ModelRequest, known: Learnt, before: number): boolean {
+/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. False when the request holds none. */
+function dropImages(said: string, request: ModelRequest, known: Learnt, before: Refusals): boolean {
   const messages = wireMessages(request, known);
   const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
   const all = byMessage.flat();
@@ -405,15 +434,17 @@ function dropImages(said: string, request: ModelRequest, known: Learnt, before: 
   const inner: unknown = place?.[3] && Array.isArray(block?.content) ? block.content[Number(place[3])] : block;
   const named = isFields(inner) ? picturesIn(inner) : [];
   // Without a place it is most likely among the last ones: the vendor took the others before. The turn must not end for
-  // a picture, so the third refusal takes all that are left.
-  const bad = before > 1 ? all : named.length ? named : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  // a picture, so all that are left go when the third refusal names none, and at the last try.
+  const lastTry = before.all === MAX_ADAPTATIONS - 1;
+  const bad = named.length && !lastTry ? named : before.pictures > 1 || lastTry ? all : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  before.pictures++;
   const reason = clip(said.replace(/^messages[.[]\S*:\s*/, "").replace(/\s*\(HTTP \d+\)$/, "").replace(/\.$/, ""), 200);
   for (const data of bad) known.badImages.set(data, `[the model service refused this picture, so it was left out here: ${reason}. A smaller copy or another format may work.]`);
   return true;
 }
 
-/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. `before`: how often it did so for this request. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number, note?: (text: string) => void): boolean {
+/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. */
+function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: Refusals, note?: (text: string) => void): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
   const sentMax = outputLimit(request, known);

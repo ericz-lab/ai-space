@@ -90,6 +90,27 @@ describe("the loop", () => {
     r.whole();
   });
 
+  test("a call whose id was used before gets one of its own, for the tool, the history and every line about it", async () => {
+    const seen: string[] = [];
+    const look = tool("Read", { run: async (_i, ctx) => (seen.push(ctx.toolUseId), { content: "ok" }) });
+    const twice = { tools: [{ name: "Read", input: {}, id: "call_0" }, { name: "Read", input: {}, id: "call_1" }] };
+    const r = run([twice, twice, "Done.", twice, "Done."], {}, [look]);
+    await r.done;
+    await run([], { client: r.model, session: r.session }, [look]).done;
+    expect(seen.slice(0, 2)).toEqual(["call_0", "call_1"]);
+    expect(new Set(seen).size).toBe(6);
+    expect(r.events.flatMap((e) => (e.type === "assistant" ? e.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : [])) : []))).toEqual(seen.slice(0, 4));
+    expect(results(r.events).map((e) => e.block.tool_use_id)).toEqual(seen.slice(0, 4));
+    r.whole();
+  });
+
+  test("an agent's calls have ids of their own from the first on: its long results lie beside the conversation's", async () => {
+    const seen: string[] = [];
+    const look = tool("Read", { run: async (_i, ctx) => (seen.push(ctx.toolUseId), { content: "ok" }) });
+    for (const id of ["a", "b"]) await run([{ tools: [{ name: "Read", input: {}, id: "call_0" }] }, "Done."], { context: { mode: () => "default", agent: { id, name: id, depth: 1 } } as unknown as ToolContext }, [look]).done;
+    expect(new Set([...seen, "call_0"]).size).toBe(3);
+  });
+
   test("a call cut off at the output limit is not run; the whole ones before it are", async () => {
     const ran: unknown[] = [];
     const t = tool("Write", { run: async (i) => (ran.push(i), { content: "written" }) });
@@ -153,6 +174,43 @@ describe("the loop", () => {
     // It had answered, and has nothing to add to that.
     const answered = run([work, "The report.", { content: [] }, { content: [] }], { unfinished: () => "steps are open" });
     expect(await answered.done).toMatchObject({ reason: "done", text: "The report." });
+  });
+
+  test("a failure is the same whatever its words, as long as nothing was changed since the last one", async () => {
+    let n = 0;
+    const no = tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => ({ content: `1 fail\nRan 1 test in ${++n}.21ms`, isError: true }) });
+    const r = run([{ tools: [{ name: "Bash", input: {} }], when: () => true, times: Infinity }], {}, [no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", error: "Stopped: the agent made the same Bash call 6 times and it failed every time." });
+    expect(results(r.events).map((e) => String(e.block.content).includes("Sending it again will fail again"))).toEqual([false, false, true, true, true, true]);
+  });
+
+  test("what an agent, a job, another session or the person did between two failures is a change too", async () => {
+    let n = 0;
+    const no = () => tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => ({ content: `${++n} fail`, isError: true }) });
+    const others: Record<string, Tool> = {
+      Agent: tool("Agent", { run: async (i) => ({ content: `mended ${JSON.stringify(i)}` }) }),
+      Swarm: tool("Swarm", { run: async (i) => ({ content: `mended ${JSON.stringify(i)}` }) }),
+      AskUserQuestion: tool("AskUserQuestion", { access: () => ({ kind: "person" }), run: async (i) => ({ content: `started it ${JSON.stringify(i)}` }) }),
+      TodoWrite: tool("TodoWrite", { run: async (i) => ({ content: JSON.stringify(i) }) }),
+    };
+    const ends: Record<string, string> = {};
+    for (const [name, other] of Object.entries(others)) {
+      const steps = Array.from({ length: 8 }, (_, i): Script[] => [{ tools: [{ name: "Bash", input: {} }] }, { tools: [{ name, input: { i } }] }]).flat();
+      ends[name] = (await run([...steps, "Done."], {}, [no(), other]).done).reason;
+    }
+    for (const kind of ["job", "mail", "person", "reminder"] as const) {
+      const incoming = () => [{ kind, content: [{ type: "text" as const, text: "try again" }] }];
+      ends[kind] = (await run([{ tools: [{ name: "Bash", input: {} }], times: 8 }, "Done."], { incoming }, [no()]).done).reason;
+    }
+    expect(ends).toEqual({ Agent: "done", Swarm: "done", AskUserQuestion: "done", TodoWrite: "stuck", job: "done", mail: "done", person: "done", reminder: "stuck" });
+  });
+
+  test("a command that failed may have changed something first, but once: the same one again is no change", async () => {
+    let n = 0;
+    const bash = tool("Bash", { access: (i) => ({ kind: "command", command: (i as { command: string }).command }), run: async () => ({ content: `${++n} fail`, isError: true }) });
+    const steps = (edit: (i: number) => string) => Array.from({ length: 8 }, (_, i): Script[] => ["bun test", edit(i)].map((command) => ({ tools: [{ name: "Bash", input: { command } }] }))).flat();
+    const ends = [(i: number) => `sed -i s/a/${i}/ x && bun run typecheck`, () => "sed -i s/a/b/ x && bun run typecheck", (i: number) => `cat /nope${i}`].map(async (edit) => (await run([...steps(edit), "Done."], {}, [bash]).done).reason);
+    expect(await Promise.all(ends)).toEqual(["done", "stuck", "stuck"]);
   });
 
   test("a check that is run again after each change is work, not a loop: red with other words, red with the same, green", async () => {
