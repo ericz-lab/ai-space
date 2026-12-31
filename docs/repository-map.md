@@ -181,6 +181,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
 
+`harness-eval/` (`bun scripts/harness-eval/run.ts`: ai-space's own agent harness and Claude Code on the same tasks with the same model; docs/harness.md#the-eval): `run.ts` (the runner, what is judged and kept), `types.ts` (what a task, a run and a result are), `tasks/` (the tasks by feature), `checks.ts` (what they are judged by), `driver.ts` (one conversation over the `stream-json` protocol), `events.ts` (calls and the step list read from the stream), `engines.ts` (how each engine is started), `relay.ts` (the model's address: the key, the count, the faults), `model.ts` (where the model answers, from gateway.yaml), `sandbox.ts` (the outer sandbox), `report.ts` (the Markdown), `testing-engine.ts` (a stand-in engine for the tests).
+
 `relay-load.ts` (`bun scripts/relay-load.ts`: what a relay costs in memory, per idle Space and per connection, with everything on this machine; docs/remote.md#what-one-machine-holds).
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.

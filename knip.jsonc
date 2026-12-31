@@ -35,6 +35,8 @@
         "scripts/fixtures/home-probe.ts",
         "release/*.ts",
         "scripts/*.ts",
+        "scripts/harness-eval/run.ts",
+        "scripts/harness-eval/testing-engine.ts",
         "deploy/**/*.ts",
         // Shared skills' scripts and the app templates, run or copied in an app's workspace.
         "skills/**/*.ts",

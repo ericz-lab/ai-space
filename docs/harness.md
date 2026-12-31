@@ -34,7 +34,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | P1 | Swarm | several agents on one goal with a shared board: tasks are claimed once, findings are posted, one result | `swarm` |
 | P1 | MCP | servers of `.mcp.json` over stdio and HTTP as tools | `mcp` |
 | P1 | Web | fetch a page as text | `web-fetch` |
-| P1 | Hooks | PreToolUse, PostToolUse, Stop commands that may refuse | `hook` |
+| P1 | Hooks | PreToolUse, PostToolUse, Stop commands that may refuse | `hook-*` |
 
 ## Protocol
 
@@ -108,4 +108,17 @@ A command that cannot work inside asks to run outside (`outside_sandbox` of Bash
 
 ## The eval
 
-`bun scripts/harness-eval/run.ts` ([scripts/harness-eval/](../scripts/harness-eval/)). A task is a directory's files, what the person says, how the person answers cards, and checks. Checks are facts (a hidden test passes, a file is untouched, the step list changed in order, an event came), never another model's opinion. Both harnesses get the same model, limits and checks over the same protocol, each in a temporary home.
+```bash
+bun scripts/harness-eval/run.ts --list
+bun scripts/harness-eval/run.ts --engine space,claude --tasks 'code-*' --repeat 3 --concurrency 6 --json out.json
+```
+
+A task ([scripts/harness-eval/tasks/](../scripts/harness-eval/tasks/)) is a directory's files, what the person says (also while a turn runs, or a stop), how they answer approvals and cards, and checks. Checks are facts (a hidden test passes, a file is untouched, the step list changed in order, an event came), never another model's opinion, and go by what a call does, not by what an engine names its tool. Both engines, `space harness` and the installed `claude`, get the same model, protocol, time limit and checks.
+
+- **The model** is `--model`, a `provider/model` of the workspace's `gateway.yaml` (`new-api/deepseek-flash`). The engines get the address of a relay on this machine, which adds the key: no engine, command or transcript holds it. The relay counts tokens the same way for both, refuses other models, and plays faults: an overload, a request that is too long, an answer that breaks off.
+- **Nothing of the person's.** Each run has a temporary home, no login and no settings; every other host is refused and named in the report.
+- **Model-written commands** run in a sandbox: `space` in its own, `claude` and every check inside an outer one (`sandbox.ts`) that writes only to the run's directory, cannot read the person's home and reaches only this machine. A request to leave the sandbox, and an approval no task lists, is refused and reported. macOS only.
+- **`--json`** keeps the results after each run, so a run that was cut short goes on where it was; `--redo <glob>` does some again. Beside it are the report (`out.md`: passes by feature and task, failed checks, model calls, tokens, cache share, time) and the transcripts of failed runs.
+- A feature an engine lacks by design is `n/a`, with the reason, and counts for nothing.
+
+One model run says little about a task that sometimes fails: compare with `--repeat 3`. Every task fails when the engine does nothing and says it is done.
