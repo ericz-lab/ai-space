@@ -31,7 +31,7 @@ const call = (servers: McpServers, name: string, input: unknown = {}, signal = n
 };
 
 /** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
-function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** To a session it does not know. */ unknown?: () => Response; /** Answers in its place. */ before?: (method: string, req: Request) => Response | undefined } = {}) {
+function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** To a session it does not know. */ unknown?: () => Response; /** Answers in its place. */ before?: (method: string, req: Request, id?: number) => Response | Promise<Response> | undefined } = {}) {
   const fake = fakeMcp(o);
   const seen: { method: string; session: string | null; auth: string | null }[] = [];
   const state = { session: "s1", deleted: 0 };
@@ -48,7 +48,7 @@ function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** To a se
         return new Response(new ReadableStream({ start: (c) => void ((push = (m) => c.enqueue(`event: message\ndata: ${JSON.stringify(m)}\n\n`)), c.enqueue(": hello\n\n")) }), { headers: { "content-type": "text/event-stream" } });
       }
       const m = (await req.json()) as { id?: number; method: string };
-      const instead = o.before?.(m.method, req);
+      const instead = o.before?.(m.method, req, m.id);
       if (instead) return instead;
       if (m.method !== "initialize" && session !== state.session) return o.unknown?.() ?? new Response("unknown session", { status: 404 });
       const said: object[] = [];
@@ -190,6 +190,22 @@ describe("over HTTP", () => {
       expect(s.servers[0]!.status).toBe("connected");
       expect(seen.filter((x) => x.method === "POST" && x.session === null)).toHaveLength(2);
     }
+  });
+  test("opens another session also when the notice of a stopped call finds out", async () => {
+    let told = 0;
+    const before = (method: string) => (method === "tools/call" && !told ? new Promise<Response>(() => {}) : method === "notifications/cancelled" ? void told++ : undefined);
+    const { config, state } = web("json", { before });
+    const s = await connect({ s: config });
+    const stop = new AbortController();
+    const slow = call(s, "mcp__s__slow", {}, stop.signal);
+    await Bun.sleep(20);
+    state.session = "s2";
+    stop.abort();
+    expect((await slow).content).toContain("the person stopped it");
+    for (let i = 0; i < 100 && s.servers[0]!.status === "connected"; i++) await Bun.sleep(5);
+    expect([told, s.servers[0]!.status]).toEqual([1, "failed"]);
+    expect(await said(s, "mcp__s__echo", { n: 1 })).toBe('{"n":1}');
+    expect(s.servers[0]!.status).toBe("connected");
   });
   test("a server that never knows its session is asked twice, not for ever", async () => {
     let calls = 0;
