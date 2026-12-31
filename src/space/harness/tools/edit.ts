@@ -1,5 +1,6 @@
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { clip } from "../../text.ts";
 import { alone, missingFile, pathIn, unseen, writeWhole } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
@@ -142,22 +143,47 @@ export function explainMiss(text: string, wanted: string, next: string, path: st
 // ---------------------------------------------------------------- the answer
 
 type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
-/** Each change as a hunk with three lines around it, for the clients that draw it. */
+/** Characters of a line and of all lines together that a client gets to draw: live chat ends a conversation whose event is over 8 MB. */
+const DRAWN_LINE = 2000;
+const DRAWN = 400_000;
+/** The hunks as a client gets them: long lines cut, and none from the one on that makes them too many. */
+export function drawn(hunks: Hunk[]): Hunk[] {
+  let left = DRAWN;
+  const out: Hunk[] = [];
+  for (const h of hunks) {
+    const lines: string[] = [];
+    for (const l of h.lines) {
+      if ((left -= Math.min(l.length, DRAWN_LINE)) < 0) return out;
+      lines.push(clip(l, DRAWN_LINE));
+    }
+    out.push({ ...h, lines });
+  }
+  return out;
+}
+
+/** Each change as a hunk with three lines around it, for the clients that draw it; what stands on one line is one change. */
 function patchOf(text: string, spots: number[], wanted: string, next: string): Hunk[] {
-  const lines = text.split("\n");
+  const lines = text.split("\n"), hunks: Hunk[] = [];
   let moved = 0;
-  return spots.slice(0, 50).map((spot) => {
-    const first = lineAt(text, spot) - 1, last = lineAt(text, spot + wanted.length) - 1;
-    const start = text.lastIndexOf("\n", spot - 1) + 1, stop = text.indexOf("\n", spot + wanted.length);
-    let before = lines.slice(first, last + 1), after = `${text.slice(spot === 0 ? 0 : start, spot)}${next}${text.slice(spot + wanted.length, stop < 0 ? text.length : stop)}`.split("\n");
+  for (let i = 0; i < spots.length && hunks.length < 50; ) {
+    const spot = spots[i]!, start = spot === 0 ? 0 : text.lastIndexOf("\n", spot - 1) + 1;
+    let after = "", at = start, stop = 0;
+    do {
+      after += text.slice(at, spots[i]) + next;
+      at = spots[i++]! + wanted.length;
+      stop = text.indexOf("\n", at);
+      if (stop < 0) stop = text.length;
+    } while (i < spots.length && spots[i]! <= stop);
+    const first = lineAt(text, spot) - 1, last = lineAt(text, at) - 1;
+    let gone = lines.slice(first, last + 1), come = `${after}${text.slice(at, stop)}`.split("\n");
     let from = first;
-    while (before.length && after.length && before[0] === after[0]) (before = before.slice(1)), (after = after.slice(1)), from++;
-    while (before.length && after.length && before.at(-1) === after.at(-1)) (before = before.slice(0, -1)), (after = after.slice(0, -1));
-    const top = lines.slice(Math.max(0, from - 3), from), bottom = lines.slice(from + before.length, from + before.length + 3);
-    const hunk = { oldStart: from - top.length + 1, oldLines: top.length + before.length + bottom.length, newStart: from - top.length + 1 + moved, newLines: top.length + after.length + bottom.length, lines: [...top.map((l) => ` ${l}`), ...before.map((l) => `-${l}`), ...after.map((l) => `+${l}`), ...bottom.map((l) => ` ${l}`)] };
-    moved += after.length - before.length;
-    return hunk;
-  });
+    while (gone.length && come.length && gone[0] === come[0]) (gone = gone.slice(1)), (come = come.slice(1)), from++;
+    while (gone.length && come.length && gone.at(-1) === come.at(-1)) (gone = gone.slice(0, -1)), (come = come.slice(0, -1));
+    const top = lines.slice(Math.max(0, from - 3), from), bottom = lines.slice(from + gone.length, from + gone.length + 3);
+    hunks.push({ oldStart: from - top.length + 1, oldLines: top.length + gone.length + bottom.length, newStart: from - top.length + 1 + moved, newLines: top.length + come.length + bottom.length, lines: [...top.map((l) => ` ${l}`), ...gone.map((l) => `-${l}`), ...come.map((l) => `+${l}`), ...bottom.map((l) => ` ${l}`)] });
+    moved += come.length - gone.length;
+  }
+  return drawn(hunks);
 }
 
 /** The changed lines as they are now, numbered as Read numbers them. */
@@ -206,7 +232,7 @@ async function edit(path: string, wantedRaw: string, nextRaw: string, all: boole
   ctx.files.saw(path, await writeWhole(path, text), ctx.files.seen(path)?.partial);
   const now = readText(new TextEncoder().encode(text))!.text;
   const places = spots.length > 1 ? `Replaced ${spots.length} places in ${path}.${note}` : `Edited ${path}.${note} It now reads:\n${nowAt(now, spots[0]!, next.length)}`;
-  return { content: places, detail: { filePath: path, oldString: wanted, newString: next, replaceAll: all, structuredPatch: patchOf(file.text, spots, wanted, next) } };
+  return { content: places, detail: { filePath: path, oldString: clip(wanted, DRAWN), newString: clip(next, DRAWN), replaceAll: all, structuredPatch: patchOf(file.text, spots, wanted, next) } };
 }
 
 export const editTool = defineTool({

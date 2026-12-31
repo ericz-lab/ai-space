@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { alone, pathIn, unseen, writeWhole } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
-import { readText } from "./edit.ts";
+import { drawn, readText } from "./edit.ts";
 
 async function write(path: string, content: string, ctx: ToolContext): Promise<ToolOutcome> {
   const info = await stat(path).catch((e: NodeJS.ErrnoException) => e);
@@ -33,7 +33,7 @@ async function write(path: string, content: string, ctx: ToolContext): Promise<T
   const above = old.slice(Math.max(0, top - 3), top), below = old.slice(old.length - bottom, old.length - bottom + 3);
   const start = top - above.length + 1;
   const hunk = { oldStart: start, oldLines: above.length + gone.length + below.length, newStart: start, newLines: above.length + come.length + below.length, lines: [...above.map((l) => ` ${l}`), ...gone.map((l) => `-${l}`), ...come.map((l) => `+${l}`), ...below.map((l) => ` ${l}`)] };
-  return { content: `Wrote ${path} (${size}), replacing what was there.`, detail: { type: "update", filePath: path, structuredPatch: before ? [hunk] : [] } };
+  return { content: `Wrote ${path} (${size}), replacing what was there.`, detail: { type: "update", filePath: path, structuredPatch: before ? drawn([hunk]) : [] } };
 }
 
 export const writeTool = defineTool({

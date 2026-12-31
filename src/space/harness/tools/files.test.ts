@@ -142,6 +142,23 @@ describe("Edit", () => {
     expect(await text(path)).toBe("k = 1\nm = 2\nk = 3\n");
   });
 
+  test("draws the changes of one line once, and stays small for a file of one long line", async () => {
+    const few = await editing("a x b x\nc\nd x\n");
+    expect((await few.edit("x", "why", { replace_all: true })).detail).toMatchObject({ structuredPatch: [
+      { oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: ["-a x b x", "+a why b why", " c", " d x", " "] },
+      { oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: [" a x b x", " c", "-d x", "+d why", " "] },
+    ] });
+    const line = `let v=1;${"x".repeat(1990)};\n`.repeat(100).replaceAll("\n", "");
+    const { path, edit } = await editing(line);
+    const got = await edit("let v=1", "let w=2", { replace_all: true });
+    expect(got.text).toContain("Replaced 100 places");
+    expect(await text(path)).toBe(line.replaceAll("let v=1", "let w=2"));
+    expect(JSON.stringify(got.detail).length).toBeLessThan(20_000);
+    const lines = await editing(`${"y".repeat(1500)}\n`.repeat(1000));
+    const whole = `${"y".repeat(1500)}\n`.repeat(900);
+    expect(JSON.stringify((await lines.edit(whole, whole.replaceAll("y", "z"))).detail).length).toBeLessThan(1_000_000);
+  });
+
   test("keeps line endings, the byte order mark and the mode", async () => {
     const { path, edit } = await editing("\uFEFFone\r\ntwo\r\nbare\nthree\r\n");
     chmodSync(path, 0o755);
@@ -212,6 +229,16 @@ describe("Write", () => {
     expect((await call(writeTool, { file_path: other, content: "x" }, ctx)).isError).toBeUndefined();
     mkdirSync(join(ctx.root, "dir"));
     expect((await call(writeTool, { file_path: "dir", content: "x" }, ctx)).text).toContain("is a directory");
+  });
+
+  test("what a client draws of a very large change is bounded", async () => {
+    const ctx = fresh(), path = join(ctx.root, "data.json");
+    await call(writeTool, { file_path: path, content: "x".repeat(2_000_000) }, ctx);
+    const got = await call(writeTool, { file_path: path, content: "z".repeat(2_000_000) }, ctx);
+    expect(got.detail).toMatchObject({ structuredPatch: [{ oldStart: 1, newStart: 1 }] });
+    expect(JSON.stringify(got.detail).length).toBeLessThan(10_000);
+    await call(writeTool, { file_path: path, content: "line\n".repeat(200_000) }, ctx);
+    expect((await call(writeTool, { file_path: path, content: "other\n".repeat(200_000) }, ctx)).detail).toMatchObject({ structuredPatch: [] });
   });
 
   test("keeps the line endings a file has", async () => {
