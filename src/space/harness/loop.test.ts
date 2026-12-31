@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type Incoming, INTERRUPTED, type LoopEvent, type LoopOptions, runLoop } from "./loop.ts";
 import { createSessionStore, repair } from "./session.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
-import { type Access, type Message, ModelError, type Tool, type ToolContext } from "./types.ts";
+import { type Access, type Message, ModelError, type Tool, type ToolContext, type ToolOutcome } from "./types.ts";
 
 const store = createSessionStore("/nowhere");
 const newSession = () => store.fork(store.create({ cwd: "/work" }), { keep: false });
@@ -122,6 +122,63 @@ describe("the loop", () => {
     expect(await r.done).toMatchObject({ reason: "stuck", error: "Stopped: the agent made the same Bash call 6 times and it failed every time." });
     expect(results(r.events).map((e) => String(e.block.content).includes("Sending it again will fail again"))).toEqual([false, false, true, true, true, true]);
     r.whole();
+  });
+
+  test("a check that is run again after each change is work, not a loop: red with other words, red with the same, green", async () => {
+    const rounds = 14;
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const answers: Record<string, (n: number) => ToolOutcome> = {
+      fewer: (n) => ({ content: `${rounds - n} tests fail`, isError: true }),
+      same: () => ({ content: "exit 1", isError: true }),
+      green: () => ({ content: "" }),
+    };
+    for (const [name, answer] of Object.entries(answers)) {
+      let n = 0;
+      const check = tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => answer(++n) });
+      const steps = Array.from({ length: rounds }, (_, i): Script[] => [{ tools: [{ name: "Write", input: { i } }] }, { tools: [{ name: "Bash", input: {} }] }]).flat();
+      const r = run([...steps, "Done."], {}, [write, check]);
+      expect([name, (await r.done).reason]).toEqual([name, "done"]);
+      expect(results(r.events).some((e) => String(e.block.content).includes("This same call") || String(e.block.content).includes("You made this same call"))).toBe(false);
+    }
+  });
+
+  test("what changes nothing, fails, or is itself a repeat gives a failing call no new count", async () => {
+    const no = tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => ({ content: "exit 1", isError: true }) });
+    const between = [
+      tool("Look", { access: () => ({ kind: "command", command: "git status" }), run: async () => ({ content: String(Math.random()) }) }),
+      tool("Look", { access: () => ({ kind: "read", paths: ["/work/a"] }), run: async () => ({ content: String(Math.random()) }) }),
+      tool("Look", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "not found", isError: true }) }),
+    ];
+    for (const other of between) {
+      const r = run(Array.from({ length: 6 }, (_, i): Script[] => [{ tools: [{ name: "Look", input: { i } }] }, { tools: [{ name: "Bash", input: {} }] }]).flat(), {}, [other, no]);
+      expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 12 });
+    }
+    // The same write over and over: only its first one was a change.
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const r = run([{ tools: [{ name: "Write", input: {} }, { name: "Bash", input: {} }], when: () => true, times: Infinity }], {}, [write, no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 12 });
+  });
+
+  test("a long answer's file, named after the call, does not make it another answer", async () => {
+    const no = tool("Bash", { run: async (_i, ctx) => ({ content: `exit 1, all of it in /outputs/${ctx.toolUseId}.txt`, isError: true }) });
+    const r = run([{ tools: [{ name: "Bash", input: {} }], when: () => true, times: Infinity }], {}, [no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 6 });
+  });
+
+  test("useless changes with the same failing call between them end the turn too, only later", async () => {
+    let i = 0;
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const no = tool("Bash", { run: async () => ({ content: `failed in ${i} ms`, isError: true }) });
+    const r = run(Array.from({ length: 200 }, () => () => ({ tools: [{ name: "Write", input: { i: i++ } }, { name: "Bash", input: {} }] })), {}, [write, no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", error: "Stopped: the agent made the same Bash call 50 times and it failed every time." });
+  });
+
+  test("after a compaction the agent may look again at what it no longer sees", async () => {
+    let asked = 0;
+    const compaction = { messages: () => [], due: () => ++asked === 6, run: async () => ({ preTokens: 1 }) };
+    const no = tool("Bash", { run: async () => ({ content: "exit 1", isError: true }) });
+    const r = run([{ tools: [{ name: "Bash", input: {} }], times: 10 }, "Done."], { compaction }, [no]);
+    expect(await r.done).toMatchObject({ reason: "done", toolCalls: 10 });
   });
 
   test("maxTurns ends it with what was said so far", async () => {

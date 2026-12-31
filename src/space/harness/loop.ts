@@ -1,3 +1,4 @@
+import { isReadOnlyCommand } from "./command.ts";
 import { unparsedMessage } from "./model.ts";
 import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolSpec, type ToolUseBlock, type Verdict } from "./types.ts";
 
@@ -98,12 +99,17 @@ export type LoopResult = {
   usage: TokenUsage;
 };
 
-/** The same call that failed this often gets a hint with its error; so often, and the turn ends. */
+/** The same call that failed this often with the same words gets a hint with its error; so often, and the turn ends. */
 const REPEAT_HINT = 3;
 const REPEAT_STOP = 6;
 /** The same call with the same answer is not an error (a job polled), so it is given more room. */
 const SAME_HINT = 4;
 const SAME_STOP = 12;
+/**
+ * The two above count from the last change on: a check run again after each fix is work. So often in all, whatever was
+ * changed between and whatever the error said, and the turn ends all the same.
+ */
+const TOTAL_STOP = 50;
 /** Times in a row an answer cut at the output limit is continued. */
 const MAX_CUTS = 3;
 /** Times an answer whose line broke in the middle is asked for again; before its first word the client itself retries. */
@@ -156,6 +162,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     o.emit?.({ type: "compacting" });
     try {
       const { preTokens } = await o.compaction!.run(system, tools, signal);
+      // What it saw is gone from its context, so it may look again.
+      calls.recount();
       o.emit?.({ type: "compacted", trigger: "auto", preTokens });
       return null;
     } catch (e) {
@@ -327,10 +335,17 @@ class Heard {
 /** The tool calls of one run: who may run beside whom, permission, hooks, and the watch for a call that repeats. */
 class Calls {
   count = 0;
-  /** A call (name and input) and how often in a row it ended the same way. */
-  private readonly ended = new Map<string, { failures: number; same: number; last: string }>();
+  /** A call (name and input) and how it ended last; `same`: how often in a row so, since something changed; `total`: how often in a row it failed, or answered the same, in all. */
+  private readonly ended = new Map<string, { last: string; failed: boolean; same: number; total: number }>();
+  /** Calls that were run and may have changed something. */
+  private readonly changing = new Set<ToolUseBlock>();
 
   constructor(private readonly o: LoopOptions) {}
+
+  /** Things are not as they were: a call sent again may well end in another way. */
+  recount(): void {
+    for (const e of this.ended.values()) e.same = 0;
+  }
 
   /** Every call of an answer gets its result, in the session too. Answers why the turn must end, if it must. */
   async run(uses: ToolUseBlock[], broken?: ToolUseBlock): Promise<string | undefined> {
@@ -419,6 +434,7 @@ class Calls {
 
     if (ctx.signal.aborted) return failed(NOT_STARTED);
     o.ran?.(tool.name, access);
+    if (mayChange(access)) this.changing.add(use);
     const outcome = await tool.run(input, ctx);
     const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
     const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
@@ -428,21 +444,27 @@ class Calls {
   /** Puts the result in the history; answers why the turn ends when the same call keeps ending the same way. */
   private finish(use: ToolUseBlock, outcome: ToolOutcome): string | undefined {
     const key = `${use.name}\n${JSON.stringify(use.input)}`;
-    const body = JSON.stringify(outcome.content);
-    const was = this.ended.get(key) ?? { failures: 0, same: 0, last: "" };
-    const now = { failures: outcome.isError ? was.failures + 1 : 0, same: was.last === body ? was.same + 1 : 1, last: body };
+    // Without the call's id: the file with the whole of a long answer is named after it.
+    const body = JSON.stringify(outcome.content).replaceAll(use.id, "");
+    const isError = !!outcome.isError;
+    const was = this.ended.get(key);
+    const again = was?.last === body && was.failed === isError;
+    const now = { last: body, failed: isError, same: again ? was.same + 1 : 1, total: again || (was?.failed && isError) ? was.total + 1 : 1 };
+    // The same change once more is none: a loop of those does not hide another.
+    if (this.changing.delete(use) && !isError && !again) this.recount();
     this.ended.set(key, now);
     let content = outcome.content;
-    if (now.failures >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.failures} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
-    else if (!outcome.isError && now.same >= SAME_HINT) content = withNote(content, `You made this same call ${now.same} times and got the same answer each time. Do something else now: use what you know, or tell the person what you are waiting for.`);
+    if (isError && now.same >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.same} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
+    else if (!isError && now.same >= SAME_HINT) content = withNote(content, `You made this same call ${now.same} times and got the same answer each time. Do something else now: use what you know, or tell the person what you are waiting for.`);
     const block: ToolResultBlock = { type: "tool_result", tool_use_id: use.id, content: content.length ? content : "(no output)", ...(outcome.isError ? { is_error: true } : {}) };
     const entry = this.o.session.append({ type: "message", message: { role: "user", content: [block] } });
     this.o.emit?.({ type: "result", uuid: entry.uuid, block, name: use.name, ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}) });
-    if (now.failures >= REPEAT_STOP) return `Stopped: the agent made the same ${use.name} call ${now.failures} times and it failed every time.`;
-    if (now.same >= SAME_STOP) return `Stopped: the agent made the same ${use.name} call ${now.same} times and got the same answer every time.`;
-    return undefined;
+    if (now.same < (isError ? REPEAT_STOP : SAME_STOP) && now.total < TOTAL_STOP) return undefined;
+    return `Stopped: the agent made the same ${use.name} call ${now.total} times and ${isError ? "it failed" : "got the same answer"} every time.`;
   }
 }
+
+const mayChange = (a: Access): boolean => a.kind === "write" || (a.kind === "command" && !isReadOnlyCommand(a.command)) || (a.kind === "mcp" && !a.readOnly);
 
 const failed = (content: string): ToolOutcome => ({ content, isError: true });
 
