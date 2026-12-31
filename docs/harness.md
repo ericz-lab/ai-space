@@ -75,7 +75,7 @@ A tool says what a call will do (`Access` in `types.ts`); `permissions.ts` answe
 | `plan` | runs | asks | refused | refused, unless it only reads | asks; an MCP tool that does not call itself read-only is refused |
 | `bypassPermissions` | runs | runs | runs | runs, without the sandbox | runs |
 
-Writes to `.git`, `.mcp.json`, `.claude/settings*`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
+Writes to `.git`, `.mcp.json`, `.claude/settings*`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. So does reading a file that holds keys or tokens (`secrets.ts`): the Space's `.env`, `run/`, `remote/`, `space.db` and the apps' `space.env`, private keys in `~/.ssh`, the logins of Claude Code, Codex, dsh and other agents, their and the harness's settings files, `~/.aws`, `~/.config/gh`, `~/.netrc` and the like. Grep asks for a directory with such a file in it. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
 
 Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds.
 
@@ -99,9 +99,12 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 
 - Writes go to the work directories, a temporary directory (`$TMPDIR`), new files in `/tmp` (what was there when the session began is kept) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
 - `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*` stay read-only.
-- Everything can be read.
-- The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's own ports are always open, so a program in the sandbox reaches the services that run here.
+- Everything can be read but the files with keys or tokens listed under [Permissions](#permissions), and on macOS the keychain. A command that only reads and names one is refused with the advice to use Read, which asks. git over ssh works through ssh-agent; with a key that is only a file, or a login kept in the keychain or by `gh`, it has to run outside. `SPACE_*TOKEN` variables are taken out of the environment.
+- The Space's own Server does whatever its operator asks, so on macOS its ports are closed: `SPACE_PORT`, the package gateway, the pages, and Caddy's when it is the router, from the Space's `.env` and environment. A call of `space` (alone, after `cd`, or into a filter such as `jq`) runs outside the sandbox, and asks unless a rule such as `Bash(space app:*)` allows it. Within a script, or beside other programs, it stays inside and does not reach the Server.
+- The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's other ports are always open on macOS, for dev servers and tests, so a program in the sandbox reaches the apps and services that run here.
 - macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
+- macOS does not hide the environment that other programs of the person were started with, so a token passed that way can be read.
+- Linux: `bwrap` cannot close single ports. Without the network a command reaches nothing of this machine; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
 - Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made; without the network each command has its own loopback.
 
 A command that cannot work inside asks to run outside (`outside_sandbox` of Bash).
