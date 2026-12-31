@@ -201,6 +201,17 @@ describe("two tools of one name", () => {
   });
 });
 
+test("what vendors refuse at the top of a schema is said in the description", async () => {
+  const either = [{ required: ["id"] }, { required: ["name"] }];
+  const inputSchema = { type: "object", properties: { id: { type: "string" }, name: { anyOf: [{ type: "string" }, { type: "null" }] } }, $defs: { A: { type: "string" } }, anyOf: either, not: { required: ["x"] } };
+  const s = await connect({ s: web("json", { tools: [tool("get", {}, { inputSchema }), tool("plain")], call: () => ({ content: [] }) }).config });
+  const [get, plain] = s.tools;
+  const { anyOf: _, not: __, ...kept } = inputSchema;
+  expect(get!.schema as object).toEqual({ ...kept, required: [] });
+  expect(get!.description).toBe(`Does get\nThe input must also fit this JSON schema: ${JSON.stringify({ anyOf: either, not: { required: ["x"] } })}`);
+  expect(plain!.description).toBe("Does plain");
+});
+
 test("names fit the model's API", () => {
   expect(toolName("a.b c", "d/e")).toBe("mcp__a_b_c__d_e");
   const long = toolName("server", "x".repeat(80));

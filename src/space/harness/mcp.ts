@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { array, boolean, type Decoder, decode, DecodeError, type Fields, fields, fieldsOrNull, isFields, number, object, optional, record, string } from "../decode.ts";
+import { cutText } from "../text.ts";
 import { cutMiddle, keepText, RESULT_CHARS } from "./output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
 import { howToTrust, projectDirs, type Settings, trusted } from "./settings.ts";
@@ -280,7 +281,7 @@ class Server {
   }
 
   private tool(name: string, doc: Fields): NamedTool {
-    const schema = schemaOf(doc.inputSchema);
+    const { schema, also } = schemaOf(doc.inputSchema);
     const hints = fieldsOrNull(doc.annotations);
     const readOnly = hints?.readOnlyHint === true;
     const about = typeof doc.description === "string" && doc.description.trim() ? doc.description.trim() : `The tool ${name} of the MCP server ${this.name}.`;
@@ -289,7 +290,7 @@ class Server {
       tool: name,
       exact: plain(this.name) === this.name && plain(name) === name,
       name: toolName(this.name, name),
-      description: about.length > MAX_DESCRIPTION ? `${about.slice(0, MAX_DESCRIPTION)}… (cut)` : about,
+      description: `${cut(about)}${Object.keys(also).length ? `\nThe input must also fit this JSON schema: ${cut(JSON.stringify(also))}` : ""}`,
       schema,
       parse: (input) => parseInput(input, schema),
       access: () => ({ kind: "mcp", server: this.name, readOnly }),
@@ -315,6 +316,8 @@ class Server {
   }
 }
 
+const cut = (text: string) => (text.length > MAX_DESCRIPTION ? `${cutText(text, MAX_DESCRIPTION)}… (cut)` : text);
+
 /** Names go to the model's API, which takes letters, digits, `_` and `-`, 64 at most. */
 export function toolName(server: string, tool: string): string {
   const name = `mcp__${plain(server)}__${plain(tool)}`;
@@ -326,10 +329,12 @@ const marked = (name: string, of: string) => `${name.slice(0, 55)}_${Bun.hash(of
 /** Its name beside another tool of the same: from what the two are really called, so the same in every session. A rule for the server still holds. */
 const apart = (t: NamedTool) => marked(t.name, JSON.stringify([t.server, t.tool]));
 
-function schemaOf(raw: unknown): JsonSchema {
-  const { $schema: _, ...doc } = fieldsOrNull(raw) ?? {};
+/** `also`: what may not stand at the top of a schema, for vendors refuse the whole request for it; the model reads it in the description. */
+function schemaOf(raw: unknown): { schema: JsonSchema; also: Fields } {
+  const { $schema: _, anyOf, oneOf, allOf, not, enum: values, ...doc } = fieldsOrNull(raw) ?? {};
   const required = Array.isArray(doc.required) ? doc.required.filter((r): r is string => typeof r === "string") : [];
-  return { ...doc, type: "object", properties: fieldsOrNull(doc.properties) ?? {}, required } as JsonSchema;
+  const also = Object.fromEntries(Object.entries({ anyOf, oneOf, allOf, not, enum: values }).filter(([, v]) => v !== undefined));
+  return { schema: { ...doc, type: "object", properties: fieldsOrNull(doc.properties) ?? {}, required } as JsonSchema, also };
 }
 
 /** The server checks its input itself; here only what models get wrong on the way: a value, or all of it, as JSON text. */
