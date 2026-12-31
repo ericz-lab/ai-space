@@ -46,6 +46,13 @@ test("a gateway without Claude Code asks for that first, and for no key: there i
   expect(keys(r("needs-claude", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["claude:install", "codex:command"]);
 });
 
+test("for the gateway, Claude Code is a program to install, with no word of an account or a subscription", () => {
+  const html = words(card(r("needs-claude", [CLAUDE])));
+  expect(html).toBe("还差一步：安装 Claude Code 模型网关的模型由 Claude Code 来运行，不需要登录 Claude。 Claude Code 只需安装，不用登录。用的是模型网关里的模型和密钥。 安装 重新检查 以后再说");
+  // Without a gateway it is the account that answers.
+  expect(words(card(r("none", [CLAUDE])))).toContain("Claude 账号 用 Claude 订阅，通过官方的 Claude Code。 安装并登录");
+});
+
 test("installing goes on to the sign-in, except for the gateway's Claude Code; a peer's is done on the peer", () => {
   const act = (x: Readiness) => setupRows(x, false).find((row) => row.key === "claude")!.act;
   expect(act(r("none", [CLAUDE]))).toEqual({ kind: "install", label: "talk.setup.installSignIn", runtime: "claude-code" });
