@@ -212,6 +212,48 @@ describe("a session's own side", () => {
     expect(pendingMail(home, "parent1")).toBe(0);
   });
 
+  test("one that shares its session with another process says so, and leaves it that one's record", async () => {
+    const home = newHome();
+    const p = script(`const me = mail.joinSessions({ home: args[0]!, session: "b", cwd: "/w", name: "Docs" });
+      console.log("here");
+      for await (const line of console) { me.state(line as "busy" | "idle"); console.log("said"); }`, home);
+    const out = p.stdout.getReader();
+    await out.read();
+    for (let i = 0; i < 2; i++) {
+      const me = joinSessions({ home, session: "b", cwd: "/w" });
+      expect(me.shared()).toBe(true);
+      me.state("busy");
+      expect(findRecord(home, "b")!.pid).toBe(process.pid);
+      if (i) {
+        p.stdin.write("busy\n");
+        await out.read();
+      }
+      me.state("idle");
+      me.close();
+      expect(findRecord(home, "b")).toMatchObject({ pid: p.pid, name: "Docs", state: i ? "busy" : "idle", died: false });
+    }
+    const last = joinSessions({ home, session: "b", cwd: "/w" });
+    p.kill(9);
+    await p.exited;
+    expect(last.shared()).toBe(false);
+    last.close();
+    expect(findRecord(home, "b")).toMatchObject({ pid: process.pid, state: "ended" });
+  });
+
+  test("the process that starts a session, ran it before, or was let go does not share it", async () => {
+    const home = newHome();
+    const p = script(`const me = mail.joinSessions({ home: args[0]!, session: "b", cwd: "/w" }); me.closing(); console.log("here"); await Bun.sleep(20_000);`, home);
+    await p.stdout.getReader().read();
+    expect(findRecord(home, "b")).toMatchObject({ pid: p.pid, state: "idle" });
+    expect(joinSessions({ home, session: "b", cwd: "/w" }).shared()).toBe(false);
+    p.kill(9);
+    // Written by the one that starts it, before the session's own process has joined.
+    writeRecord(home, record({ id: "c", pid: process.ppid, born: processBirths([process.ppid]).get(process.ppid)!, state: "starting" }));
+    expect(joinSessions({ home, session: "c", cwd: "/w", env: child("c") }).shared()).toBe(false);
+    writeRecord(home, record({ id: "d", pid: gone.pid, born: gone.born, state: "busy" }));
+    expect(joinSessions({ home, session: "d", cwd: "/w" }).shared()).toBe(false);
+  });
+
   test("a child whose process was killed is told to its parent at its next start, once", async () => {
     const home = newHome();
     const p = script(`mail.joinSessions({ home: args[0]!, session: "c", cwd: "/w", env: ${JSON.stringify(child("c"))} }); console.log("here"); await Bun.sleep(20_000);`, home);

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
-import { sendMail } from "./mail.ts";
+import { findRecord, processBirths, sendMail, writeRecord } from "./mail.ts";
 import { memoryDir } from "./memory.ts";
 import { type Line, readLine } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
@@ -200,6 +200,36 @@ test("a resumed conversation is told once which background work ended without a 
   expect(told).not.toContain(jobs["quick one"]!);
   expect(told).not.toContain(jobs.watcher!);
   expect(await asked({})).toBeUndefined();
+});
+
+test("work of another process that still runs the conversation is not called lost, only when that process is gone", async () => {
+  script({ tools: [{ name: "Agent", input: { description: "research", prompt: "FAR JOB", run_in_background: true } }] }, { when: (r) => of(r, "FAR JOB"), hang: true }, "It works.");
+  const first = await start();
+  await first.say("start it");
+  const id = first.engine.sessionId;
+  // The two run in this process here; the record says that the first is another one.
+  const other = Bun.spawn(["sleep", "30"]);
+  const { died: _, ...record } = findRecord(home, id)!;
+  writeRecord(home, { ...record, pid: other.pid, born: processBirths([other.pid]).get(other.pid)! });
+
+  // Each turn a process of its own, as one without `interactive` is.
+  for (const text of ["how is it going?", "and now?"]) {
+    script("It is at work.");
+    const once = await start({ resume: id });
+    await once.say(text);
+    expect(sent()).not.toContain("goes on in a new process");
+    await once.close();
+  }
+  const { say } = await start({ resume: id });
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30", description: "own server", run_in_background: true } }] }, "It runs.");
+  await say("start the server");
+  expect(sent()).not.toContain("goes on in a new process");
+  other.kill();
+  await other.exited;
+  script("I look what is there.");
+  await say("go on");
+  expect(sent().match(/does not report any more:\\n- research[^"]*/)?.[0]).toBeTruthy();
+  expect(sent().split("goes on in a new process")[1]).not.toContain("own server");
 });
 
 test("so it is with a command that went on into the conversation after a /clear", async () => {

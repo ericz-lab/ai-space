@@ -348,6 +348,19 @@ async function once(args: string[], stdin?: string) {
   return { out, err, code };
 }
 
+test("work in the background is called lost once its process is let go, not while another one only goes on beside it", async () => {
+  const isAgent = (r: { messages: { content: unknown }[] }) => JSON.stringify(r.messages[0]!.content).includes("SLOW JOB");
+  script({ tools: [{ name: "Agent", input: { description: "research", prompt: "SLOW JOB", run_in_background: true } }] }, { when: isAgent, hang: true }, "Started it.", "It is at work.", "I look what is there.");
+  const { live: first, run } = live({ message: "go", permissionMode: "bypassPermissions" });
+  await run.done;
+  expect((await once(["-p", "how is it going?", "--resume", run.session, "--model", "fake/one"])).out).toContain("It is at work.");
+  expect(sent()).not.toContain("goes on in a new process");
+  // As the pool starts a conversation again with other settings: the old process is still ending when the new one begins.
+  first.close();
+  await live({ message: "and now?", sessionId: run.session, permissionMode: "bypassPermissions" }).run.done;
+  expect(sent()).toContain("does not report any more:\\n- research");
+});
+
 test("one message: text, json from stdin, stream-json; errors and exit codes", async () => {
   script("Plain.", "As JSON.", "Lines.");
   expect(await once(["-p", "hi", "--model", "fake/one"])).toMatchObject({ out: "Plain.\n", err: "", code: 0 });

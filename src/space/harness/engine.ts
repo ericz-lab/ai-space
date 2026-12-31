@@ -125,6 +125,8 @@ export class Engine {
   private mail = false;
   /** What the agent must be told of work begun before this conversation. Said once, with the first turn. */
   private news: string | undefined;
+  /** Whether work of an earlier process may be lost and the agent has not been told. */
+  private resumed = true;
   private running: { stop: AbortController; done: Promise<void> } | null = null;
   private readonly cards = new Map<string, (answer: PersonAnswer) => void>();
   private serial = 0;
@@ -162,7 +164,6 @@ export class Engine {
       },
     };
     this.conv = p.conversation;
-    this.news = lostJobs(this.conv.session);
     this.fit = this.fitOf(this.conv.session, () => p.state.model, () => this.todos());
     this.conv.presence.onMail(() => this.mailCame());
   }
@@ -370,6 +371,11 @@ export class Engine {
   }
 
   private tellNews(): void {
+    // Another process that still runs the conversation reports there; what is lost shows once it is gone.
+    if (this.resumed && !this.conv.presence.shared()) {
+      this.resumed = false;
+      this.news = lostJobs(this.conv.session, this.p.jobs.list());
+    }
     if (this.news) this.meta(reminder(this.news));
     this.news = undefined;
   }
@@ -613,6 +619,7 @@ export class Engine {
   /** Nothing comes from the person any more. */
   closeInput(): void {
     this.asks = false;
+    this.conv.presence.closing();
     for (const settle of [...this.cards.values()]) settle({ behavior: "deny", message: CLOSED });
   }
 
@@ -678,6 +685,7 @@ export class Engine {
     this.touched.length = 0;
     this.writes = 0;
     this.news = undefined;
+    this.resumed = false;
   }
 
   /**
@@ -871,8 +879,9 @@ const STARTED = /(?:\(job |in the background as )((?:agent|bash)_[a-z0-9]{5})\b/
 /**
  * What the conversation, opened again, still takes for running: background work begun in it of which no report came,
  * for it ended with its process. What stands in a fork from before the copy is the original's, where it may still run.
+ * `own`: this process's jobs.
  */
-function lostJobs(session: Session): string | undefined {
+function lostJobs(session: Session, own: JobView[]): string | undefined {
   const calls = new Map<string, Fields>();
   const open = new Map<string, string>();
   for (const e of session.entries()) {
@@ -897,6 +906,7 @@ function lostJobs(session: Session): string | undefined {
       }
     }
   }
+  for (const j of own) open.delete(j.id);
   if (!open.size) return undefined;
   return `This conversation goes on in a new process. What still ran in the background when the last one ended does not report any more:\n${[...open.values()].map((l) => `- ${l}`).join("\n")}\nDo not wait for it. Part of its work may be done: look before you start it again, and tell the person when it matters for what they asked.`;
 }
