@@ -52,6 +52,14 @@ describe("default", () => {
     expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${slashes(join(extra, "a"))}`)]).toEqual(["allow", "allow", "allow"]);
     expect([bash(p, "bun test"), bash(p, "cat /etc/hosts"), bash(p, "cat ../x"), bash(p, "cat out/secret"), bash(p, "cat ou*/secret"), bash(p, "cd .. && ls")]).toEqual(["ask", "ask", "ask", "ask", "ask", "ask"]);
   });
+  test("a key of the environment is not printed unasked", () => {
+    for (const mode_ of ["default", "acceptEdits"] as const) {
+      mode = mode_;
+      const p = make({ allow: ["Bash(bun test:*)"] });
+      for (const command of ["set", "cat <<< $MY_TOKEN", "cat <<EOF\n$MY_TOKEN\nEOF", "bun test && cat <<EOF\n$MY_TOKEN\nEOF", "for x in $MY_TOKEN; do echo $x; done"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
+      for (const command of ["set -e; ls", "cat <<EOF\n$USER\nEOF", "bun test <<EOF\n$MY_TOKEN\nEOF"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+    }
+  });
   test("a command is judged from the directory it starts in", () => {
     const p = make({ allow: ["Bash(bun test:*)"] });
     const at = (command: string, dir: string) => p.decide("Bash", {}, { kind: "command", command, cwd: dir }).decision;

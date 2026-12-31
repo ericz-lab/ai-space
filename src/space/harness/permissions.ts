@@ -129,7 +129,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
       const line = [...part.assigns, ...part.words.map((w) => w.raw), ...part.redirects.map((r) => `${r.op}${r.target.raw}`)].join(" ");
       const own = readsOnly(line, { cwd, home: person });
       const still = part.words[0]?.text === "cd" || part.words.slice(1).every((w) => (WINDOWS ? /^-[^\\/:]*$/ : /^-[^/]*$/).test(w.text) || here(w));
-      if (own.readOnly && still) return !own.paths.every((path) => file("Read", "read", path).decision === "allow");
+      if (own.readOnly && still && !part.secret) return !own.paths.every((path) => file("Read", "read", path).decision === "allow");
       // An output goes where a file tool may write, whatever the program is.
       const outputs = part.redirects.every(({ op, target }) => {
         if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text)) || (target.text === "/dev/null" && !target.dynamic)) return true;

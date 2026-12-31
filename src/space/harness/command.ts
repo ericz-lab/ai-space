@@ -15,7 +15,7 @@ const WINDOWS = process.platform === "win32";
 export type Word = { text: string; dynamic: boolean; glob: number; raw: string; secret?: boolean };
 type Redirect = { op: string; target: Word };
 /** One simple command. `op` joins it to the one before; `inner` are the substitutions and groups in it. */
-export type Item = { op: string; assigns: string[]; words: Word[]; redirects: Redirect[]; inner: Item[][] };
+export type Item = { op: string; assigns: string[]; words: Word[]; redirects: Redirect[]; inner: Item[][]; /** A variable that looks like a key is in its here-document, or in the words of its loop. */ secret?: boolean };
 export type Parsed = { items: Item[]; /** Some part may run more than once. */ loops: boolean; /** What was not understood. */ why?: string };
 
 class Unknown extends Error {}
@@ -126,7 +126,7 @@ class Reader {
       const c = this.src[this.i];
       if (c === undefined || c === ";" || c === "\n") return;
       if ("()|&<>".includes(c)) throw new Unknown("for");
-      this.word(item);
+      if (this.word(item).secret) item.secret = true;
     }
   }
 
@@ -170,7 +170,7 @@ class Reader {
       while (inside.i < inside.src.length) {
         const c = inside.src[inside.i];
         if (c === "\\") inside.i += 2;
-        else if (c === "$") inside.dollar(doc.item, true);
+        else if (c === "$") doc.item.secret = inside.dollar(doc.item, true)?.secret || doc.item.secret;
         else if (c === "`") inside.backtick(doc.item);
         else inside.i++;
       }
@@ -307,7 +307,7 @@ export function parseCommand(command: string, home = ""): Parsed {
 
 /** Every simple command of it, also those in groups and substitutions. */
 export function simpleCommands(items: Item[]): Item[] {
-  return items.flatMap((item) => [...(item.words.length || item.assigns.length || item.redirects.length ? [item] : []), ...item.inner.flatMap(simpleCommands)]);
+  return items.flatMap((item) => [...(item.words.length || item.assigns.length || item.redirects.length || item.secret ? [item] : []), ...item.inner.flatMap(simpleCommands)]);
 }
 
 /** Words as rules are written, quotes taken off: `git commit -m a message`. */
@@ -397,6 +397,7 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
       if (found) paths.push(...found);
       return !!found;
     };
+    if (item.secret || item.redirects.some(({ op, target }) => op === "<<<" && target.secret)) return "it prints a secret";
     for (const { op, target } of item.redirects) {
       if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text))) continue;
       if (op === "<" || op === "<&") {
@@ -493,7 +494,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
     case "command":
       return texts[0] === "-v" || texts[0] === "-V" ? null : "it runs another program";
     case "set":
-      return texts.every((t) => /^([-+][euxo]+|pipefail)$/.test(t)) ? null : "it changes the shell";
+      return !texts.length ? "it prints the environment" : texts.every((t) => /^([-+][euxo]+|pipefail)$/.test(t)) ? null : "it changes the shell";
     case "hostname":
       return texts.every((t) => /^-[sf]$/.test(t)) ? null : "it may set the host's name";
     case "date":
