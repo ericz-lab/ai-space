@@ -131,7 +131,7 @@ or off. A computer, a narrow window and a laptop with a touchscreen stay as they
 | Minimize, maximize, close, dragging | the phone's own |
 
 - **Left out**: Quick Chat, Quick Order with the screenshot editor, voice in any app, Live Desk, the floating ball, the
-  desk pet and the tray (`featuresFor` in `src/main/features/index.ts`), with their settings (`hasSection`).
+  desk pet, the client's own browser and the tray (`featuresFor` in `src/main/features/index.ts`), with their settings (`hasSection`).
   `aispace://chat?agent=…&text=…` begins a new conversation in the Space instead. In General, "Keep running in the
   background" is the tray's switch.
 - **A finger.** Chromium on Linux takes every phone for a computer with a mouse. The client says otherwise
@@ -1433,14 +1433,15 @@ It shows:
 
 ## The permission helper
 
-macOS only. A click on a missing Accessibility or Screen Recording opens System Settings at its list
+macOS only. A click on a missing Accessibility, Screen Recording or Full Disk Access opens System Settings at its list
 and, beside that window, a small panel with this app's icon to drag into the list: the app is added
 and allowed, with no hunting for it through "+". `src/main/features/permission-helper.ts` (the window
 and the drag), the flow `src/main/permission-helper.ts`, the rules `src/shared/permission-helper.ts`,
 the page `src/renderer/permission-helper/`.
 
-- **Where it is asked for**: Settings › Voice (Permissions, and Accessibility in Set up) and Quick
-  Order's box without a picture. Another feature runs the command `permission.help` with
+- **Where it is asked for**: Settings › Voice (Permissions, and Accessibility in Set up), Quick
+  Order's box without a picture, and the browser's import from Chrome (Full Disk Access,
+  [browser.md](browser.md#sign-ins-from-chrome)). Another feature runs the command `permission.help` with
   `{ kind, done }`, only from a person's click: the client never opens it by itself.
   - The microphone keeps its own way (the system's prompt, then the pane): its list takes no
     dropped app.

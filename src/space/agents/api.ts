@@ -150,6 +150,8 @@ export type AgentsApiOptions = {
   capabilities?: () => (AppCapabilities & { peer?: string })[];
   /** ai-space's shared skills directory, for agents' `space:<skill>` references. */
   sharedSkills?: string;
+  /** Agents have a browser here: Space Assistant is told how to use it (docs/browser.md#what-an-agent-is-told). */
+  browser?: boolean;
   /**
    * Who is calling, for the routes an app may reach with its own token (docs/panel.md#apps-and-their-agents):
    * `null` for the owner (a session, a device, the operator token, or no gate at all), an app's name for its
@@ -545,7 +547,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
   const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
     const who = await identify(app, name);
-    if (app === SPACE_APP && name === ASSISTANT_NAME) return { ...who, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws, opts.sharedSkills), SPACE_APP), tools: [] };
+    if (app === SPACE_APP && name === ASSISTANT_NAME) return { ...who, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws, opts.sharedSkills, opts.browser), SPACE_APP), tools: [] };
     if (app === SPACE_APP && name === FIXER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";

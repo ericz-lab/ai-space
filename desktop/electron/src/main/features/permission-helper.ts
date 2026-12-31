@@ -1,12 +1,12 @@
 /**
  * The permission helper (docs/electron-desktop.md#the-permission-helper), macOS only: a click on a
- * missing Accessibility or Screen Recording opens System Settings at its list and, beside that
+ * missing Accessibility, Screen Recording or Full Disk Access opens System Settings at its list and, beside that
  * window, a small panel with this app's icon to drag into it. The flow is
  * src/main/permission-helper.ts, the rules src/shared/permission-helper.ts, the look at System
  * Settings src/main/mac/settings-watch.ts; this is the panel's window and its page's calls.
  *
  * - Opened by other features, from a person's click only: `ctx.commands.run(PERMISSION_HELP,
- *   { kind, done })` (Settings › Voice, Quick Order's box).
+ *   { kind, done })` (Settings › Voice, Quick Order's box, the browser's import from Chrome).
  * - The panel is never focused, so it never takes the keyboard from System Settings: Esc is a global
  *   shortcut only while the pointer is over the panel.
  * - What is dragged is this process's own .app bundle (Electron.app in a development run). The page
@@ -15,16 +15,17 @@
  *
  * A hidden `--screenshot` run opens no System Settings, looks at no window and no permission, and
  * drags nothing. `--permission-helper-shot=<state>` draws the panel beside a made-up window in a
- * state (accessibility, screen, left, below, allowed, restart); `drive` follows that window as it
+ * state (accessibility, screen, files, left, below, allowed, restart); `drive` follows that window as it
  * moves and quits, printing `[permission-helper] …`.
  */
-import { app, BrowserWindow, globalShortcut, type IpcMainEvent, ipcMain, type NativeImage, nativeImage, nativeTheme, screen } from "electron";
-import { existsSync } from "node:fs";
+import { app, BrowserWindow, globalShortcut, type IpcMainEvent, ipcMain, type NativeImage, nativeImage, nativeTheme, screen, shell } from "electron";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { homedir } from "node:os";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BRAND } from "../../brand.ts";
 import type { Rect } from "../../shared/overlay.ts";
-import { bundleName, bundleOf, HELPER, helps, PERMISSION_HELP, type PermissionHelp, type PermissionHelperView, PH, type SettingsLook } from "../../shared/permission-helper.ts";
+import { bundleName, bundleOf, HELPER, type HelpKind, helps, PERMISSION_HELP, type PermissionHelp, type PermissionHelperView, PH, type SettingsLook } from "../../shared/permission-helper.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { screenGrantOfNewProcess, watchSettings } from "../mac/settings-watch.ts";
 import { type HelperShown, PermissionHelper } from "../permission-helper.ts";
@@ -42,6 +43,16 @@ export const permissionHelperFeature: Feature = {
     if (ctx.flags.permissionHelperShot && ctx.flags.screenshot) void panel.shot(ctx.flags.permissionHelperShot, ctx.flags.screenshot);
   },
 };
+
+/** Full Disk Access has no call that asks for it: only it opens this file, whose contents are not read. */
+function filesGrant(): "granted" | "denied" {
+  try {
+    closeSync(openSync(join(homedir(), "Library/Application Support/com.apple.TCC/TCC.db"), "r"));
+    return "granted";
+  } catch {
+    return "denied";
+  }
+}
 
 class HelperPanel {
   private win: BrowserWindow | null = null;
@@ -73,9 +84,9 @@ class HelperPanel {
         return () => clearTimeout(id);
       },
       openPane: (kind) => {
-        if (!this.quiet) openPane(ctx.platform, kind);
+        if (!this.quiet) this.pane(kind);
       },
-      grant: (kind) => (this.quiet ? (this.fake.granted ? "granted" : "denied") : permissions(ctx.platform)[kind]),
+      grant: (kind) => (this.quiet ? (this.fake.granted ? "granted" : "denied") : kind === "files" ? filesGrant() : permissions(ctx.platform)[kind]),
       fresh: () => (this.quiet ? Promise.resolve(this.fake.fresh) : screenGrantOfNewProcess()),
       watch: (onLook) => {
         if (!this.quiet) return watchSettings(onLook, ctx.log);
@@ -114,12 +125,17 @@ class HelperPanel {
     if (!helps(this.ctx.platform, kind)) return;
     if (!this.bundle) {
       this.ctx.log(`permission helper: no app bundle to drag (${process.execPath})`);
-      if (!this.quiet) openPane(this.ctx.platform, kind);
+      if (!this.quiet) this.pane(kind);
       done?.(false);
       return;
     }
     void this.readIcon(this.bundle);
     this.flow.open(kind, done);
+  }
+
+  private pane(kind: HelpKind): void {
+    if (kind === "files") void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+    else openPane(this.ctx.platform, kind);
   }
 
   private async readIcon(bundle: string): Promise<void> {
@@ -303,7 +319,7 @@ class HelperPanel {
       this.setIcon(nativeImage.createFromPath(own).resize({ width: 256, height: 256, quality: "best" }));
     }
     let told: string | undefined;
-    this.help({ kind: state === "accessibility" || state === "left" || state === "allowed" ? "accessibility" : "screen", done: (granted) => (told = granted ? "allowed" : "not allowed") });
+    this.help({ kind: state === "accessibility" || state === "left" || state === "allowed" ? "accessibility" : state === "files" ? "files" : "screen", done: (granted) => (told = granted ? "allowed" : "not allowed") });
     if (!(await this.until(() => !!this.win?.isVisible() && !!this.icon))) this.out("fail: the panel did not show");
     if (state === "drive") await this.drive(at, () => told);
     if (state === "allowed") this.fake.granted = true;

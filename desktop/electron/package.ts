@@ -111,6 +111,9 @@ export function config(version: string, iconDir: string): Configuration {
     protocols: [{ name: BRAND.name, schemes: ["aispace"] }],
     extraMetadata: { name: BRAND.executable, productName: BRAND.name, version, main: "dist/main.cjs" },
     asar: true,
+    // Electron keeps cookies as plain text unless told otherwise; the browser holds real sign-ins
+    // (docs/browser.md#in-the-client). One way: a client without this cannot read what one with it wrote.
+    electronFuses: { enableCookieEncryption: true },
     asarUnpack: ["**/node_modules/uiohook-napi/**", "dist/native/**"],
     // The Server payload of the system and CPU being packaged (electron-builder fills in ${os} and ${arch}).
     extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],

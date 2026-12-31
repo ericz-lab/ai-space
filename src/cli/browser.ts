@@ -2,7 +2,7 @@ import { need, noMore, parseArgs, parseDuration } from "./args.ts";
 import type { Ctx, Noun } from "./types.ts";
 import { UsageError } from "./types.ts";
 
-type Task = { id: string; name: string; account: string; control: "agent" | "person"; reason: string; url: string; title: string };
+type Task = { id: string; name: string; in?: string; account: string; control: "agent" | "person"; reason: string; url: string; title: string };
 type Look = { url?: string; title?: string; text?: string; png?: string };
 
 const path = (id: string, verb = "") => `/api/browser/tasks/${encodeURIComponent(id)}${verb && `/${verb}`}`;
@@ -14,24 +14,26 @@ const list = async (ctx: Ctx, argv: string[]) => {
   if (!res.enabled) return ctx.print.line("browser: not enabled on this machine (SPACE_BROWSER_ENABLED=1)"), 1;
   ctx.print.table(res.tasks, [
     { title: "id", get: (t) => t.id }, { title: "name", get: (t) => t.name }, { title: "account", get: (t) => t.account || "default" },
-    { title: "with", get: (t) => t.control }, { title: "page", get: (t) => t.url },
+    { title: "in", get: (t) => t.in ?? "ego" }, { title: "with", get: (t) => t.control }, { title: "page", get: (t) => t.url },
   ], "no browser tasks");
   return 0;
 };
 
 const accounts = async (ctx: Ctx, argv: string[]) => {
-  noMore(parseArgs(argv, {}).positional, 0);
-  const res = await (await ctx.client()).get<{ accounts: { id: string; name: string; isDefault: boolean }[] }>("/api/browser/accounts", { timeoutMs: 60_000 });
+  const { flags, positional } = parseArgs(argv, { in: { kind: "value" } });
+  noMore(positional, 0);
+  const res = await (await ctx.client()).get<{ accounts: { id: string; name: string; isDefault: boolean }[] }>(`/api/browser/accounts?in=${encodeURIComponent(flags.in ?? "")}`, { timeoutMs: 60_000 });
   if (ctx.flags.json) return ctx.print.data(res.accounts), 0;
-  ctx.print.table(res.accounts, [{ title: "account", get: (a) => a.name }, { title: "default", get: (a) => (a.isDefault ? "yes" : "") }], "ego has no profile");
+  ctx.print.table(res.accounts, [{ title: "account", get: (a) => a.name }, { title: "default", get: (a) => (a.isDefault ? "yes" : "") }], "no profile");
   return 0;
 };
 
 const open = async (ctx: Ctx, argv: string[]) => {
-  const { flags, positional } = parseArgs(argv, { account: { kind: "value" }, name: { kind: "value" } });
+  const { flags, positional } = parseArgs(argv, { account: { kind: "value" }, in: { kind: "value" }, name: { kind: "value" } });
   const url = need(positional, 0, "URL");
   noMore(positional, 1);
-  const { task } = await (await ctx.client()).post<{ task: Task }>("/api/browser/tasks", { url, account: flags.account ?? "", name: flags.name ?? url }, { timeoutMs: 120_000 });
+  if (flags.in && flags.in !== "ego" && flags.in !== "client") throw new UsageError("--in is ego or client");
+  const { task } = await (await ctx.client()).post<{ task: Task }>("/api/browser/tasks", { url, account: flags.account ?? "", in: flags.in ?? "", name: flags.name ?? url }, { timeoutMs: 120_000 });
   if (ctx.flags.json) return ctx.print.data(task), 0;
   ctx.print.line(`task ${task.id}`);
   return look(ctx, task.id, { do: "snapshot" });
@@ -117,8 +119,8 @@ export const browserNoun: Noun = {
   summary: "web pages an agent works in and the person can take over",
   verbs: {
     ls: { usage: "", summary: "the open tasks", run: list },
-    accounts: { usage: "", summary: "ego's profiles, each with its own sign-ins", run: accounts },
-    open: { usage: "URL [--account NAME] [--name TEXT]", summary: "open a page in ego, with an account's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
+    accounts: { usage: "[--in ego|client]", summary: "the browser's profiles, each with its own sign-ins", run: accounts },
+    open: { usage: "URL [--in ego|client] [--account NAME] [--name TEXT]", summary: "open a page in ego or the desktop client, with a profile's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
     snapshot: { usage: "ID", summary: "the page as text, what can be acted on numbered", run: act(0, () => ({ do: "snapshot" })) },
     goto: { usage: "ID URL", summary: "open another address", run: act(1, ([url]) => ({ do: "goto", url })) },
     click: { usage: "ID REF|X,Y", summary: "click a numbered thing, or a point on the screenshot", run: act(1, ([to]) => ({ do: "click", ...target(to) })) },

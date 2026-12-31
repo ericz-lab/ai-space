@@ -70,6 +70,8 @@ src/renderer/shot-editor/    Quick Order's screenshot editor: marks on the pictu
                              preload/shot-editor.ts, the rules shared/shot-editor.ts; paint.ts draws view and output)
 src/renderer/permission-helper/  the panel with the app's icon to drag into System Settings (macOS; features/permission-helper.ts,
                              main/permission-helper.ts, main/mac/settings-watch.ts, the rules shared/permission-helper.ts)
+src/renderer/browser/        the browser window's bar (docs/browser.md#in-the-client; main/browser/, features/browser.ts,
+                             preload/browser.ts, the rules shared/browser.ts)
 src/renderer/preview-pick/   the Develop preview's picker, run in an isolated world of the previewed page (bundled to
                              dist/preview-pick.js; main/preview-views.ts, the rules shared/preview.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked

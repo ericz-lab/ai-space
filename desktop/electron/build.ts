@@ -18,6 +18,9 @@
  *                             them: Quick Chat's page, the panel's chat (src/renderer/quick-chat/)
  *   preview-pick.js           the Develop page's Preview picker, run by the main process in an isolated
  *                             world of a preview view (src/renderer/preview-pick/world.ts)
+ *   browser-preload.cjs, renderer/browser/
+ *                             the browser window's bar: its bridge and page (src/preload/browser.ts,
+ *                             src/renderer/browser/), loaded from disk in a session of its own
  *   native/                   native/ as it is: what runs beside the client on one system (Windows'
  *                             foreground watch, native/win32/foreground.ps1)
  *   voice-overlay.cjs, renderer/voice/
@@ -111,6 +114,12 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "permission-helper-preload.js", "permission-helper-preload.cjs");
   await bundle(join(src, "renderer", "permission-helper", "index.tsx"), join(DIST, "renderer", "permission-helper"), "index", { ...o, target: "browser", format: "iife" });
   await cp(join(src, "renderer", "permission-helper", "index.html"), join(DIST, "renderer", "permission-helper", "index.html"));
+  await bundle(join(src, "preload", "browser.ts"), DIST, "browser-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "browser-preload.js", "browser-preload.cjs");
+  await bundle(join(src, "renderer", "browser", "index.ts"), join(DIST, "renderer", "browser"), "index", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "browser", "index.html"), join(DIST, "renderer", "browser", "index.html"));
+  await bundle(join(src, "renderer", "browser", "import.ts"), join(DIST, "renderer", "browser"), "import", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "browser", "import.html"), join(DIST, "renderer", "browser", "import.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
   // The Develop page's Preview picker, run in an isolated world of a preview view (src/main/preview-views.ts); its stylesheet goes in as text.

@@ -3,6 +3,7 @@
  * A new feature is one file here exporting a `Feature` and one line in this list.
  */
 import type { Feature } from "../ctx.ts";
+import { browserFeature } from "./browser.ts";
 import { connectionsFeature } from "./connections.ts";
 import { deepLinksFeature } from "./deep-links.ts";
 import { deskPetFeature } from "./desk-pet.ts";
@@ -25,9 +26,9 @@ import { trayFeature } from "./tray.ts";
 import { updateFeature } from "./update.ts";
 import { voiceFeature } from "./voice.ts";
 
-const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, updateFeature];
-/** What is made for a keyboard's shortcuts, a tray, or a pointer over other windows. */
-const COMPUTER_ONLY: ReadonlySet<Feature> = new Set([quickChatFeature, quickOrderFeature, trayFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature]);
+const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, browserFeature, updateFeature];
+/** What is made for a keyboard's shortcuts, a tray, a pointer over other windows, or a window wider than a phone. */
+const COMPUTER_ONLY: ReadonlySet<Feature> = new Set([quickChatFeature, quickOrderFeature, trayFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, browserFeature]);
 
 /** The features of this computer; a phone has none of `COMPUTER_ONLY` (docs/electron-desktop.md#on-a-linux-phone). */
 export const featuresFor = (phone: boolean): Feature[] => (phone ? FEATURES.filter((f) => !COMPUTER_ONLY.has(f)) : FEATURES);

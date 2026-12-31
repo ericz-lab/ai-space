@@ -5,6 +5,7 @@ import { AWAY_MS, bundleName, bundleOf, GONE_MS, helps, parseLook, phaseOf, plac
 test("only macOS's Accessibility and Screen Recording take a dropped app", () => {
   expect(helps("darwin", "accessibility")).toBe(true);
   expect(helps("darwin", "screen")).toBe(true);
+  expect(helps("darwin", "files")).toBe(true);
   expect(helps("darwin", "microphone")).toBe(false);
   expect(helps("win32", "microphone")).toBe(false);
   expect(helps("linux", "screen")).toBe(false);

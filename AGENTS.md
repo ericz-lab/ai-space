@@ -82,7 +82,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/model/` - model calls and the usage ledger; docs/model.md
 - `src/space/notify/` - chat notifications; docs/notify.md
 - `src/space/ops/` - the Space's self-watch; docs/ops.md
-- `src/space/orders/` - orders and the Director; docs/orders.md
+- `src/space/orders/` - orders, the Director; docs/orders.md
 - `src/space/packages/` - packages, the catalog; docs/app-packages.md
 - `src/space/pages/` - W-Pages; docs/pages.md
 - `src/space/panel/` - the panel's server side; docs/panel.md
@@ -100,7 +100,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/talks/` - conversations apps start; docs/talks.md
 - `src/space/team/` - the team of agents; docs/orders.md
 - `src/space/terminal/` - the web terminal; docs/terminal.md
-- `src/space/usage/` - opens and time in use; docs/usage.md
+- `src/space/usage/` - opens, time in use; docs/usage.md
 - `src/space/work/` - work on all machines; docs/work.md
 - `src/space/worktrees/` - git worktrees; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md

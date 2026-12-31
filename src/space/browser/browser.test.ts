@@ -254,3 +254,52 @@ withEgo("a person at the hub takes over a page on a peer; the hub's agents and t
     await peer.stop(true);
   }
 }, 20_000);
+
+test("a task in the desktop client: only a person's client offers it, both sides hand it over, and it ends with the client", async () => {
+  const engine = `${space.url.href.replace("http", "ws")}api/browser/engine`;
+  expect((await fetch(engine.replace("ws", "http"), { headers: { authorization: "Bearer operator" } })).status).toBe(403);
+  expect((await call("", { name: "x", url: "https://example.com", in: "client" })).status).toBe(503);
+  expect((await call("", { name: "x", url: "https://example.com", in: "elsewhere" })).status).toBe(400);
+
+  const seen: Fields[] = [];
+  const client = new WebSocket(engine);
+  client.onmessage = (e) => {
+    const m = fieldsOrNull(JSON.parse(String(e.data))) ?? {};
+    seen.push(m);
+    const value = m.op === "profiles" ? { profiles: [{ id: "", name: "Default", isDefault: false }, { id: "p-1", name: "shop", isDefault: true }] } : m.op === "open" ? { account: m.account || "shop" } : m.op === "where" ? { url: "https://shop.example/", title: "Shop" } : m.op === "goto" || m.op === "snapshot" ? { text: "@1 button \"Save\"" } : {};
+    if (m.op !== "cdp") return client.send(JSON.stringify({ id: m.id, value }));
+    // A screenshot is longer than one message may be.
+    const whole = JSON.stringify({ id: m.id, value: { data: "p".repeat(1_500_000) } });
+    for (let i = 0; i < whole.length; i += 500_000) client.send(JSON.stringify({ part: whole.slice(i, i + 500_000), last: i + 500_000 >= whole.length }));
+  };
+  await new Promise((r) => { client.onopen = r; });
+  expect((await call("", { name: "x", url: "https://example.com", in: "client", account: "x".repeat(81) })).status).toBe(400);
+  expect((await service.accounts("client")).map((p) => p.name)).toEqual(["Default", "shop"]);
+  const task = fieldsOrNull((await call("", { name: "Order", url: "https://shop.example", in: "client" })).body.task) ?? {};
+  expect(task).toMatchObject({ in: "client", account: "shop", title: "Shop", control: "agent" });
+  const opened = seen.find((m) => m.op === "open");
+  expect(opened).toMatchObject({ op: "open", name: "Order", account: "" });
+  const press = async (event: string, control: string) => {
+    client.send(JSON.stringify({ event, task: opened?.task }));
+    for (let i = 0; i < 100 && (await service.list())[0]?.control !== control; i++) await Bun.sleep(10);
+    expect((await service.list())[0]?.control).toBe(control as "agent");
+  };
+  await press("take", "person");
+  expect((await call(`/${task.id}/act`, { do: "snapshot" })).status).toBe(409);
+  await press("give", "agent");
+  expect((await call(`/${task.id}/act`, { do: "snapshot" })).body.text).toContain("Save");
+  expect(String((await call(`/${task.id}/act`, { do: "screenshot" })).body.png).length).toBe(1_500_000);
+  // Points and holds are not in the client's browser: refused in words, and nothing of them is sent there.
+  for (const wrong of [{ do: "click", x: 4, y: 2 }, { do: "hold", ref: "@1" }]) expect(await call(`/${task.id}/act`, wrong)).toMatchObject({ status: 400, body: { error: expect.stringContaining("ego only") } });
+  expect((await call(`/${task.id}/act`, { do: "click", ref: "@1" })).status).toBe(200);
+  expect(seen.filter((m) => ["hold", "release", "screenshot"].includes(String(m.op)))).toEqual([]);
+  expect(seen.filter((m) => m.op === "control").map((m) => m.who)).toEqual(["person", "agent"]);
+  client.close();
+  for (let i = 0; i < 100 && (await service.list()).length; i++) await Bun.sleep(10);
+  expect(await service.list()).toEqual([]);
+});
+
+test("SPACE_BROWSER_IN is where a task that names no browser opens, and another does not stand in for it", async () => {
+  const at = new BrowserService({ env: { ...process.env, SPACE_BROWSER_ENABLED: "1", SPACE_BROWSER_EGO: join(import.meta.dir, "testing-ego.ts"), SPACE_BROWSER_IN: "client" }, notify: async () => {} });
+  await expect(at.open({ name: "x", url: "https://example.com", account: "" })).rejects.toThrow("client");
+});

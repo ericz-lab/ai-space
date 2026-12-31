@@ -10,9 +10,10 @@ import type { Platform } from "./platform.ts";
 import type { Grant, PermissionKind } from "./voice.ts";
 
 /** What System Settings takes a dropped app for. The microphone's list takes none: only the system's prompt adds an app there. */
-export type HelpKind = "accessibility" | "screen";
+/** `files`: Full Disk Access, for the browser's "Import from Chrome" (main/browser/chrome-import.ts). */
+export type HelpKind = "accessibility" | "screen" | "files";
 
-export const helps = (platform: Platform, kind: PermissionKind): kind is HelpKind => platform === "darwin" && (kind === "accessibility" || kind === "screen");
+export const helps = (platform: Platform, kind: PermissionKind | HelpKind): kind is HelpKind => platform === "darwin" && (kind === "accessibility" || kind === "screen" || kind === "files");
 
 /**
  * The .app this process runs from, by its executable (`<bundle>.app/Contents/MacOS/<name>`): what is
