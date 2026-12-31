@@ -117,6 +117,7 @@ test("bypassPermissions runs everything but what a rule denies, and still asks q
   const p = make({ deny: ["Bash(rm:*)", "Read(.env)", "WebFetch(domain:x.y)", "mcp__s"], ask: ["Bash(ls:*)"] });
   expect([bash(p, "sudo reboot"), write(p, "/etc/x"), write(p, join(cwd, ".git/config")), bash(p, "ls")]).toEqual(["allow", "allow", "allow", "allow"]);
   expect([read(p, join(cwd, ".env")), read(p, join(cwd, "src", ".env")), bash(p, "cat .env"), bash(p, "python x.py .env")]).toEqual(["deny", "deny", "deny", "deny"]);
+  expect(p.decide("WebFetch", {}, { kind: "network", url: "https://x.y./a" }).decision).toBe("deny");
   expect([p.decide("WebFetch", {}, { kind: "network", url: "https://x.y/a" }).decision, p.decide("mcp__s__t", {}, { kind: "mcp", server: "s", readOnly: true }).decision]).toEqual(["deny", "deny"]);
   expect(p.decide("AskUserQuestion", {}, { kind: "person" }).decision).toBe("ask");
 });

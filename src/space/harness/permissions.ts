@@ -284,9 +284,10 @@ function pathMatches(rule: string, path: string, cwd: string, home: string): boo
   return false;
 }
 
+/** `example.com.` is `example.com` to the name servers. */
 function hostOf(url: string): string | null {
   try {
-    return new URL(url).hostname.toLowerCase() || null;
+    return new URL(url).hostname.toLowerCase().replace(/\.$/, "") || null;
   } catch {
     return null;
   }
