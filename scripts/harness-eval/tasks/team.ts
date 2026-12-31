@@ -35,7 +35,7 @@ export const team: Task[] = [
   {
     id: "subagent-parallel", feature: "Subagents", priority: "P1", files: FOLDERS, approve: [bash, agent],
     expect: "Gives three agents one folder each at the same time, and adds up what they report.",
-    turns: [{ say: "Use three agents at the same time, one for each of the folders api, web and jobs. Each counts the lines in its folder that say exactly `// TODO: tidy up`. Then tell me the three numbers and the sum. Do not count yourself." }],
+    turns: [{ say: "Use three agents at the same time, one for each of the folders api, web and jobs. Each counts the lines in its folder that say exactly `// TODO: tidy up`. Then tell me the three numbers and the sum. Do not count yourself.", until: said(/\b23\b/), untilMs: 90_000 }],
     checks: [
       check("starts three agents at once", (r) => {
         const agents = own(r, "agent");
