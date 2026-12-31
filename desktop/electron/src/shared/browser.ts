@@ -104,16 +104,16 @@ export type ImportView = {
   problem?: ImportProblem;
   done?: string;
   dark: boolean;
-  words: Record<"title" | "body" | "profile" | "search" | "all" | "import" | "importing" | "cancel" | "close" | "settings" | "empty" | ImportProblem, string>;
+  words: Record<"title" | "body" | "profile" | "search" | "all" | "import" | "importing" | "cancel" | "close" | "settings" | "folder" | "empty" | ImportProblem, string>;
 };
-export type ImportAct = { do: "profile"; dir: string } | { do: "import"; sites: string[] } | { do: "close" | "settings" };
+export type ImportAct = { do: "profile"; dir: string } | { do: "import"; sites: string[] } | { do: "close" | "settings" | "folder" };
 
 export const IMPORT = { view: "browser-import:view", act: "browser-import:act" } as const;
 
 export function parseImportAct(raw: unknown): ImportAct | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
-  if (m.do === "close" || m.do === "settings") return { do: m.do };
+  if (m.do === "close" || m.do === "settings" || m.do === "folder") return { do: m.do };
   if (m.do === "profile") return typeof m.dir === "string" ? { do: "profile", dir: m.dir } : null;
   if (m.do === "import") return Array.isArray(m.sites) && m.sites.every((s) => typeof s === "string") ? { do: "import", sites: m.sites as string[] } : null;
   return null;

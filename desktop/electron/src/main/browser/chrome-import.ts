@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, nativeTheme, type Session, shell } from "electron";
+import { app, BrowserWindow, dialog, nativeTheme, type Session, shell } from "electron";
 import { IMPORT, type ImportAct, type ImportProblem, type ImportView, parseImportAct } from "../../shared/browser.ts";
 import type { Ctx } from "../ctx.ts";
 import { ChromeError, chromeCookies, chromeKey, chromeProfiles, chromeSites } from "./chrome-cookies.ts";
@@ -77,6 +77,16 @@ export class ChromeImport {
     });
   }
 
+  /**
+   * macOS answers no for an app that reads another's folder, without asking the person. A folder they
+   * choose themselves in the system's panel is open to this app; only Chrome's own is taken.
+   */
+  private async choose(): Promise<void> {
+    if (!this.win) return;
+    const { filePaths } = await dialog.showOpenDialog(this.win, { defaultPath: chromeRoot(), properties: ["openDirectory", "showHiddenFiles"], message: this.ctx.i18n.t("browserImportFolderSay") });
+    if (filePaths[0] === chromeRoot()) await this.start();
+  }
+
   private async pick(dir: string): Promise<void> {
     this.state = { ...this.state, profile: dir, sites: [], chosen: [] };
     this.state.sites = await chromeSites(chromeRoot(), dir);
@@ -88,6 +98,7 @@ export class ChromeImport {
     if (a.do === "close") return this.win?.close();
     if (a.do === "settings") return void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
     if (this.state.busy) return;
+    if (a.do === "folder") return this.choose();
     if (a.do === "profile") return this.trying(() => this.pick(a.dir));
     if (a.do !== "import") return;
     const sites = a.sites.filter((s) => this.state.sites.some((x) => x.site === s));
@@ -131,7 +142,7 @@ export class ChromeImport {
       ...this.state,
       dark: nativeTheme.shouldUseDarkColors,
       words: {
-        title: t("browserImport"), body: t("browserImportBody"), profile: t("browserImportProfile"), search: t("browserImportSearch"), all: t("browserImportAll"), import: t("browserImportGo"), importing: t("browserImportBusy"), cancel: t("browserImportCancel"), close: t("browserImportClose"), settings: t("browserImportSettings"), empty: t("browserImportEmpty"),
+        title: t("browserImport"), body: t("browserImportBody"), profile: t("browserImportProfile"), search: t("browserImportSearch"), all: t("browserImportAll"), import: t("browserImportGo"), importing: t("browserImportBusy"), cancel: t("browserImportCancel"), close: t("browserImportClose"), settings: t("browserImportSettings"), folder: t("browserImportFolder"), empty: t("browserImportEmpty"),
         denied: t("browserImportDenied", { brand: this.ctx.brand }), absent: t("browserImportAbsent"), format: t("browserImportFormat"), key: t("browserImportKey"), none: t("browserImportNone"),
       },
     };

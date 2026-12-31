@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { browserPartition, chromeIdentity, isAccount, messageParts, parseAct, typedAddress } from "./browser.ts";
+import { browserPartition, chromeIdentity, isAccount, messageParts, parseAct, parseImportAct, typedAddress } from "./browser.ts";
 
 test("its pages say Chrome, of the version they run on, the same in both places", () => {
   const i = chromeIdentity({ chrome: "156.0.8078.100", platform: "darwin", systemVersion: "27.0.0", arch: "arm64" });
@@ -36,4 +36,10 @@ test("a long message goes in parts that make it again, each under the socket's l
   const read = parts.map((p) => JSON.parse(p) as { part: string; last: boolean });
   expect(read.map((p) => p.part).join("") === long).toBe(true);
   expect(read.map((p) => p.last)).toEqual([false, false, true]);
+});
+
+test("the import sheet's presses, and nothing else", () => {
+  expect(parseImportAct({ do: "folder" })).toEqual({ do: "folder" });
+  expect(parseImportAct({ do: "import", sites: ["x.com"] })).toEqual({ do: "import", sites: ["x.com"] });
+  for (const bad of [null, "folder", { do: "profile" }, { do: "import", sites: [1] }, { do: "read" }]) expect(parseImportAct(bad)).toBeNull();
 });

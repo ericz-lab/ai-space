@@ -42,7 +42,7 @@ The desktop client has a browser of its own (Space › Browser): a window with t
 
 - **Only the person starts it**, in that sheet. No command, route or agent's task can. Once a site is imported, agents that work in this browser can use it as the person, and the sheet says so.
 - **What is read.** `chrome-cookies.ts` copies the profile's cookie database, reads the copy and deletes it. Chrome's files are not written. The sites are listed by name without opening a value. To open them, macOS asks the person for Chrome's key in the Keychain ("Chrome Safe Storage"). Values go straight into the client's session: none is logged, shown, or sent to the Server.
-- **Access.** macOS may keep other apps from Chrome's folder; the sheet then says so and opens Full Disk Access in System Settings.
+- **Access.** macOS 27 refuses an app that reads another's folder without asking the person. The sheet then offers the system's folder panel, already at Chrome's folder: a folder the person chooses there is open to the client. Full Disk Access in System Settings is the wider way, if that is refused too.
 - **What does not come.** Saved passwords, extensions, a site's local storage, and cookies partitioned by the site around them. A site that ties a session to the browser it began in, as Google can, may ask for a new sign-in.
 
 Permissions a page asks for are refused, and so are downloads while an agent has the page. Closing the window while tasks are open only hides it.

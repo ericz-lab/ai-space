@@ -46,8 +46,10 @@ bridge.onView((v) => {
   search.setAttribute("aria-label", w.search);
   at("all").textContent = w.all;
   at("close").textContent = v.done ? w.close : w.cancel;
-  at("settings").textContent = w.settings;
-  at("settings").hidden = v.problem !== "denied";
+  for (const id of ["folder", "settings"] as const) {
+    at(id).textContent = w[id];
+    at(id).hidden = v.problem !== "denied";
+  }
   profile.replaceChildren(...v.profiles.map((p) => new Option(p.name, p.dir, false, p.dir === v.profile)));
   profile.disabled = v.busy;
   const say = at("say");
@@ -73,6 +75,7 @@ at("all").onclick = () => {
   list();
 };
 at("import").onclick = () => bridge.act({ do: "import", sites: [...ticked] });
+at("folder").onclick = () => bridge.act({ do: "folder" });
 at("settings").onclick = () => bridge.act({ do: "settings" });
 at("close").onclick = () => bridge.act({ do: "close" });
 document.onkeydown = (e) => { if (e.key === "Escape") bridge.act({ do: "close" }); };
