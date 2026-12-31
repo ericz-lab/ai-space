@@ -42,7 +42,12 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 
 Out: `system` `init`, `status` (`compacting`), `compact_boundary`, `task_started`, `task_updated`, `task_notification`, `background_tasks_changed`; `stream_event`; `assistant`; `user` (tool results; replays with `isReplay`); `control_request` `can_use_tool`; `control_response`; `result`. In: `user`; `control_request` `initialize`, `interrupt`, `set_model`, `set_permission_mode`, `apply_flag_settings`; `control_response`. A subagent's lines carry `parent_tool_use_id`.
 
-Added by this harness: `control_request` `status` (the figures of `/status`) and `side_question` (`{question}`, answered while a turn runs).
+Added by this harness:
+
+- `control_request` `status` (the figures of `/status`, and `text` as a person reads them) and `side_question` (`{question}`, answered `{answer}` while a turn runs).
+- `/btw` and `/status` said while a turn runs answer at once in lines of their own, `{"type":"aside","id","question","status":"started"|"answered"|"failed","text"|"error"}`, always before that turn's `result`. Between turns they are turns of their own, whose words come as an `assistant` line of the model `<synthetic>`. Neither is written to the conversation. `/compact` and `/clear` wait for the turn to end.
+
+A turn is begun by a message, or by a background job's report or another session's mail when none runs (`result.origin.kind` is then `task-notification`). What comes in while one runs is read before its next model call; what comes too late for that begins the next turn. When stdin closes, the process finishes what it has begun, waits for its background agents and gives background commands five more seconds. Exit codes: 0 answered, 1 the turn or the start failed, 2 a wrong flag, 128 and the signal's number when stopped by one.
 
 ## The model
 
