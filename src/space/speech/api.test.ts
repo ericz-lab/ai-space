@@ -15,7 +15,7 @@ import type { StudioPeer } from "./voice-studio.ts";
  * (here, through one peer, nowhere), app tokens, voices, and live dictation end to end.
  */
 
-type Seen = { path: string; caller: string | null; body?: string; start?: string };
+type Seen = { path: string; caller: string | null; body?: string; source?: string; start?: string };
 const seen: Seen[] = [];
 let gpu: ReturnType<typeof Bun.serve>;
 
@@ -27,7 +27,7 @@ beforeAll(() => {
       "/api/asr": {
         POST: async (req) => {
           const form = await req.formData();
-          seen.push({ path: "/api/asr", caller: req.headers.get("x-space-caller"), body: `${form.get("language") ?? ""}|${form.get("context") ?? ""}` });
+          seen.push({ path: "/api/asr", caller: req.headers.get("x-space-caller"), body: `${form.get("language") ?? ""}|${form.get("context") ?? ""}`, source: String(form.get("source")) });
           return Response.json({ text: `heard ${await (form.get("file") as File).text()}`, language: "zh", segments: [{ start: 0, end: 1.5, text: "heard" }], elapsed: 0.2 });
         },
       },
@@ -147,7 +147,7 @@ describe("the panel's voice input, through the speech layer", () => {
       const r = await fetch(`${s.url}/api/voice/transcribe`, { method: "POST", body: audio("hello", { language: "zh", context: "AI Space" }) });
       expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject({ ok: true, text: "heard hello", language: "zh", segments: [{ start: 0, end: 1.5, text: "heard" }], provider: "voice-studio" });
-      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|AI Space" });
+      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|AI Space", source: "space/voice-input" });
       // The bus keeps its row, as before; the speech ledger adds its own.
       expect(s.busStore.listCalls({}).map((c) => [c.caller, c.app, c.capability, c.status])).toEqual([["space", "voice-studio", "transcribe", 200]]);
       expect(s.store.recent()[0]).toMatchObject({ app: "space", tag: "voice-input", capability: "transcribe", provider: "voice-studio", kind: "voice-studio", status: "ok", audioSeconds: 1.5, chars: 11, inputBytes: 5 });
@@ -161,7 +161,7 @@ describe("the panel's voice input, through the speech layer", () => {
     try {
       const r = await fetch(`${s.url}/api/voice/transcribe`, { method: "POST", body: audio("hello", { language: "zh-Hans" }) });
       expect(r.status).toBe(200);
-      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|" });
+      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|", source: "space/voice-input" });
       await session(`${s.ws}/api/voice/realtime`, dictate("en-US"));
       expect(seen.filter((x) => x.path === "/api/asr/realtime").at(-1)?.body).toBe("en");
       // Empty stays empty: the provider detects the language.
@@ -402,8 +402,8 @@ speech:
     const plain = space({ at: "local" });
     try {
       await session(`${plain.ws}/api/voice/realtime`, dictate());
-      // No terms, no context: the start voice-studio always got, byte for byte.
-      expect(realtime()).toBe('{"type":"start","format":"pcm_s16le","sample_rate":16000,"channels":1,"language":"zh"}');
+      // No terms, no context: the protocol's fields and whose speech it is.
+      expect(realtime()).toBe('{"type":"start","format":"pcm_s16le","sample_rate":16000,"channels":1,"language":"zh","source":"space/voice-input"}');
       await session(`${plain.ws}/api/speech/live`, dictate("zh", { context: "Claude Code" }));
       expect(JSON.parse(realtime()).context).toBe("Claude Code");
       expect((await fetch(`${plain.url}/api/speech`).then((x) => x.json())).terms).toEqual([]);
@@ -414,7 +414,7 @@ speech:
     const s = space({ at: "local", config });
     try {
       await session(`${s.ws}/api/voice/realtime`, dictate());
-      expect(JSON.parse(realtime())).toEqual({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh", context: "skill, ai-space" });
+      expect(JSON.parse(realtime())).toEqual({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh", source: "space/voice-input", context: "skill, ai-space" });
       await session(`${s.ws}/api/speech/live`, dictate("zh", { context: "AI-Space, Claude Code" }));
       expect(JSON.parse(realtime()).context).toBe("skill, ai-space, Claude Code");
       // A context that is not text of at most 300 characters is refused like the other fields.
@@ -437,7 +437,7 @@ speech:
     const s = space({ at: "local", config });
     try {
       await fetch(`${s.url}/api/voice/transcribe`, { method: "POST", body: audio("hi", { language: "zh", context: "Claude Code" }) });
-      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|skill, ai-space, Claude Code" });
+      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "space", body: "zh|skill, ai-space, Claude Code", source: "space/voice-input" });
       await fetch(`${s.url}/api/voice/transcribe`, { method: "POST", body: audio("hi", { language: "zh" }) });
       expect(seen.at(-1)?.body).toBe("zh|skill, ai-space");
       await fetch(`${s.url}/api/speech/transcribe`, { method: "POST", body: audio("hi", { language: "zh", context: "Claude Code" }) });
@@ -489,7 +489,7 @@ describe("the assistant's dictation", () => {
       const r = await fetch(`${s.url}/api/assistant/speech/transcribe`, { method: "POST", headers: NOTES, body: audio("hi", { language: "zh", context: "Claude Code", tag: "other" }) });
       expect(r.status).toBe(200);
       expect(await r.json()).toMatchObject({ ok: true, text: "heard hi", provider: "voice-studio" });
-      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "notes", body: "zh|skill, ai-space, Claude Code" });
+      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "notes", body: "zh|skill, ai-space, Claude Code", source: "notes/voice-input" });
       expect(s.store.recent()[0]).toMatchObject({ app: "notes", tag: "voice-input", capability: "transcribe", status: "ok" });
     } finally {
       s.stop();

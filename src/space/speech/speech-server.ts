@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FailureKind } from "../model/failure.ts";
 import { fetchConfigured } from "../proxy-env.ts";
-import { ProviderError, type LiveTarget, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCapability, type SpeechServerAddress, type SpeechServerSpec, type TranscribeInput, type TranscribeResult } from "./types.ts";
+import { ProviderError, sourceOf, type LiveTarget, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCaller, type SpeechCapability, type SpeechServerAddress, type SpeechServerSpec, type TranscribeInput, type TranscribeResult } from "./types.ts";
 import { httpError, transcriptOf } from "./voice-studio.ts";
 
 /**
@@ -253,11 +253,12 @@ export class SpeechServerAdapter implements SpeechAdapter {
 
   // ------------------------------------------------------------------------------------------- calls
 
-  async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
+  async transcribe(input: TranscribeInput, caller: SpeechCaller): Promise<TranscribeResult> {
     const form = new FormData();
     form.append("file", input.file, input.filename);
     if (input.language) form.append("language", input.language);
     if (input.context) form.append("context", input.context);
+    form.append("source", sourceOf(caller));
     const { res } = await this.request("/api/asr", { method: "POST", body: form }, { ...(input.signal ? { signal: input.signal } : {}), timeoutMs: CALL_TIMEOUT_MS });
     if (!res.ok) throw await this.refused(res);
     return transcriptOf(this.name, await res.json().catch(() => null), input.language);

@@ -11,7 +11,7 @@ type Call = { cap: string; where: "local" | "peer"; body: unknown };
 type Answer = Response | Error | (() => Response);
 
 const DONE = { status: "done", text: "hello there", language: "en", segments: [{ start: 0, end: 2.5, text: "hello there" }], elapsed: 1.2 };
-const caller = { app: "notes", tag: "" };
+const caller = { app: "notes", tag: "dictation" };
 const input = (signal?: AbortSignal) => ({ file: new Blob(["sound"]), filename: "a.mp3", language: "en", context: "AI Space", ...(signal ? { signal } : {}) });
 
 function studio(opts: { at?: "local" | "peer"; caps: string[]; answers: Answer[]; clock?: { t: number } }) {
@@ -69,7 +69,7 @@ describe("voice-studio file transcription", () => {
     const out = await s.adapter.transcribe(input(), caller);
     expect(out).toEqual({ text: "hello there", language: "en", segments: [{ start: 0, end: 2.5, text: "hello there" }], audioSeconds: 2.5 });
     expect(s.calls).toEqual([
-      { cap: "transcribe-start", where: "peer", body: { file: "file", language: "en", context: "AI Space" } },
+      { cap: "transcribe-start", where: "peer", body: { file: "file", language: "en", context: "AI Space", source: "notes/dictation" } },
       { cap: "transcribe-result", where: "peer", body: { id: "j1", wait: 25 } },
       { cap: "transcribe-result", where: "peer", body: { id: "j1", wait: 25 } },
       { cap: "transcribe-result", where: "peer", body: { id: "j1", wait: 25 } },

@@ -1,6 +1,6 @@
 import type { FailureKind } from "../model/failure.ts";
 import { MAX_CALL_BODY_BYTES, MAX_CALL_TIMEOUT_MS } from "../bus/types.ts";
-import { ProviderError, type LiveTarget, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCaller, type SpeechCapability, type TranscribeInput, type TranscribeResult, type VoiceStudioSpec } from "./types.ts";
+import { ProviderError, sourceOf, type LiveTarget, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCaller, type SpeechCapability, type TranscribeInput, type TranscribeResult, type VoiceStudioSpec } from "./types.ts";
 
 /**
  * The self-hosted provider (docs/speech.md#kinds): the `voice-studio` app, on this space or on a peer,
@@ -121,6 +121,7 @@ export class VoiceStudioAdapter implements SpeechAdapter {
     form.append("file", input.file, input.filename);
     if (input.language) form.append("language", input.language);
     if (input.context) form.append("context", input.context);
+    form.append("source", sourceOf(caller));
     const at = this.place("transcribe");
     const req = new Request("http://speech.invalid/", { method: "POST", body: form, ...(input.signal ? { signal: input.signal } : {}) });
     if (this.hasJobs(at)) return this.transcribeJob(at, req, input, caller);

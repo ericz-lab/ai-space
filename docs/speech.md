@@ -97,6 +97,10 @@ Without the file, or without its `speech:` section, the space has the one provid
 - **Keys** stay in the environment (the workspace `.env` is loaded into it). A provider whose `apiKeyEnv` is empty is kept but off, with a warning at boot; a call to it says so, and a fallback list skips it.
 - **`live`** uses `default.live` and `fallback.live` when given, else `asr`'s.
 
+### Source
+
+A self-hosted server (`voice-studio`, `speech-server`) is told whose speech a request is: `source` is `<app>/<tag>` (`space/voice-input`, `ai-notes/dictation`), a field of the live `start` and a form field of a file. The Space itself keeps no audio. A server may use it to keep the person's own dictation on the operator's machine, as voice-studio does when that is turned on in its page (its README, Kept recordings); one that does not know the field ignores it. No cloud provider gets it.
+
 ### Terms
 
 `terms:` lists the names and words the person says that a recognizer would otherwise get wrong: live dictation heard "skill" as "scale" and "ai-space" as "ABS". The Space sends them, joined with `, `, as the recognizer's `context`, the short text Qwen3-ASR (behind `voice-studio` and `speech-server`) is biased with; an `openai-compatible` provider gets it as Whisper's `prompt`, and `minimax` has no prompt and gets nothing.
@@ -223,10 +227,10 @@ What a server implements to be a speech server, under its base URL `B`:
 | Route | Request | Answer |
 | --- | --- | --- |
 | `GET B/api/identity?nonce=<hex>` | no auth; `nonce` is 32 to 128 lowercase hex characters (the Space sends 64, from a CSPRNG, new each time) | `200 { "ok": true, "app": "<the implementation's name>", "proof": "<hex>" }`, where `proof` is the lowercase hex HMAC-SHA256 keyed by the token (its UTF-8 bytes) over the UTF-8 message `voice-studio-identity:` followed by the nonce. 404 when the server has no token configured. Never a redirect. |
-| `POST B/api/asr` | multipart: `file` (the audio), optional `language` (`zh`, `en`; empty or absent: detect it), optional `context` (terms the speech may contain) | `200 { "text", "language", "segments": [{ "start", "end", "text" }] }`, times in seconds; `segments` may be empty |
+| `POST B/api/asr` | multipart: `file` (the audio), optional `language` (`zh`, `en`; empty or absent: detect it), optional `context` (terms the speech may contain), `source` ([whose speech it is](#source)) | `200 { "text", "language", "segments": [{ "start", "end", "text" }] }`, times in seconds; `segments` may be empty |
 | `POST B/api/tts` | JSON `{ "text", "voices": [names] }`; `voices` empty means the server's default; several voices read a `Speaker N:` script (the Space sends at most 4) | `200` a WAV (`audio/wav`) |
 | `GET B/api/voices` | | `200 { "voices": [names] }` |
-| `WS B/api/asr/realtime` | the [live protocol](#live-protocol), version 1, from the client's `start` on; the `start` may carry `context` (at most 300 characters: the [terms](#terms) and the client's words, to bias the recognizer with), which a server that cannot use it ignores | the same; the Space passes the frames through untouched |
+| `WS B/api/asr/realtime` | the [live protocol](#live-protocol), version 1, from the client's `start` on; the `start` may carry `context` (at most 300 characters: the [terms](#terms) and the client's words, to bias the recognizer with), which a server that cannot use it ignores, and carries `source` ([whose speech it is](#source)) | the same; the Space passes the frames through untouched |
 
 - **Auth**: every route but the identity probe requires `Authorization: Bearer <token>`, the WebSocket handshake too, and answers 401 or 403 without it. The `app` field names the implementation (voice-studio answers `"voice-studio"`); the Space does not check it: the proof is what authenticates. The message prefix `voice-studio-identity:` is part of the interface whatever the server is called.
 - **Errors**: a refusal of the request is a 400, 413 or 422 with `{ "detail" }` or `{ "error" }`, and the Space answers the caller with that status; a busy GPU is a 503 (the call moves to a fallback provider), any other failure a 5xx. A live session reports `{"type":"error","code":"busy"}` and closes with 1013 when it cannot take one now.
@@ -265,7 +269,7 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 
 `WS /api/speech/live` speaks the Space's own stream protocol. Version 1 is the protocol `voice-studio` defined for `/api/asr/realtime`, so the self-hosted adapter passes it through and an API adapter translates its vendor's frames into it.
 
-1. The client sends `{"type":"start","format":"pcm_s16le","sample_rate":16000,"channels":1,"language":"zh"}`, optionally with `tag`, `provider` and `context` (at most 300 characters: words the speech may contain). Format, rate and channels are fixed in version 1; `language` empty lets the provider detect it ([Languages](#languages)). The `start` the provider gets carries `context`: the Space's [terms](#terms), then the client's `context`, within 300 characters; with neither it has no `context` key, as before.
+1. The client sends `{"type":"start","format":"pcm_s16le","sample_rate":16000,"channels":1,"language":"zh"}`, optionally with `tag`, `provider` and `context` (at most 300 characters: words the speech may contain). Format, rate and channels are fixed in version 1; `language` empty lets the provider detect it ([Languages](#languages)). The `start` the provider gets carries `context`: the Space's [terms](#terms), then the client's `context`, within 300 characters; with neither it has no `context` key. It also carries [`source`](#source).
 2. The Space picks the provider ([Choosing a provider](#choosing-a-provider)) and opens its stream. A provider whose socket cannot be opened (the machine is off, the peer is down) is a link failure: the next candidate is tried before anything reached the client. Once a provider answered, the session stays with it.
 3. The provider answers `loading` while its model loads, then `ready` (`sample_rate`, `max_seconds`, `max_frame_bytes`), to which the Space adds `provider` and, for the person's own dictation, `dictation_seconds` ([How long one recording may be](#how-long-one-recording-may-be)). The client may record from the start and send what it held after `ready`.
 4. The client sends **binary** signed 16-bit little-endian mono PCM at 16 kHz, at most 100 ms (3,200 bytes) per frame.
@@ -314,7 +318,7 @@ What every provider path takes as it is: `zh`, `en`, `ja` and `ko` (voice-studio
 | `costUsd` | from the [price table](#prices), when the provider has a price; absent otherwise |
 | `fallbackFrom`, `tries`, `trace` | as for model calls ([model.md](model.md#trace)) |
 
-Audio and text are not stored, only their sizes.
+Audio and text are not stored here, only their sizes ([Source](#source): a self-hosted server may keep them).
 
 ### Prices
 

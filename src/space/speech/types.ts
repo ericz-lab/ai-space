@@ -218,6 +218,9 @@ export function tidyTranscript(text: string): string {
 /** Who is calling, for the ledger and the bus record: an app, or `space` for the operator and the panel. */
 export type SpeechCaller = { app: string; tag: string };
 
+/** The caller as a self-hosted speech server is told it (`source`, docs/speech.md#source): `space/voice-input`, `notes/dictation`. */
+export const sourceOf = (caller: SpeechCaller): string => `${caller.app}/${caller.tag}`;
+
 export type Segment = { start: number; end: number; text: string };
 
 /**

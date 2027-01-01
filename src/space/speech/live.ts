@@ -3,7 +3,7 @@ import type { FailureKind } from "../model/failure.ts";
 import { openSocket } from "../proxy-env.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { LiveSession, SpeechService } from "./service.ts";
-import { languageHint, MAX_CONTEXT_CHARS, ProviderError, SpeechError, speechContext, TAG_PATTERN, PROVIDER_NAME_PATTERN, type LiveTarget, type SpeechAdapter, type SpeechCaller } from "./types.ts";
+import { languageHint, MAX_CONTEXT_CHARS, ProviderError, sourceOf, SpeechError, speechContext, TAG_PATTERN, PROVIDER_NAME_PATTERN, type LiveTarget, type SpeechAdapter, type SpeechCaller } from "./types.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
@@ -35,7 +35,7 @@ export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "te
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
-  let start: { type: "start"; language: string; context?: string } & typeof FORMAT;
+  let start: { type: "start"; language: string; source: string; context?: string } & typeof FORMAT;
   let caller = opts.caller;
   let index = 0;
   let up: WebSocket | undefined;
@@ -207,9 +207,9 @@ export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "te
         if (msg.provider !== undefined && (typeof msg.provider !== "string" || !PROVIDER_NAME_PATTERN.test(msg.provider))) return refuse("invalid_request", "provider must be a provider name");
         if (msg.context !== undefined && (typeof msg.context !== "string" || msg.context.length > MAX_CONTEXT_CHARS)) return refuse("invalid_request", `context must be text of at most ${MAX_CONTEXT_CHARS} characters`);
         // Live is the person's own dictation: the Space's terms first (docs/speech.md#terms). With none and no
-        // context of the client's, no context key at all, so the provider gets the start it always got.
+        // context of the client's, no context key at all.
         const context = speechContext(opts.service.terms, typeof msg.context === "string" ? msg.context : "");
-        start = { type: "start", ...FORMAT, language: languageHint(lang), ...(context ? { context } : {}) };
+        start = { type: "start", ...FORMAT, language: languageHint(lang), source: sourceOf(caller), ...(context ? { context } : {}) };
         try {
           session = opts.service.live(caller, typeof msg.provider === "string" ? { provider: msg.provider } : {});
         } catch (e) {
