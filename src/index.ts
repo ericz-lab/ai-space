@@ -43,7 +43,7 @@ import { createPeerPermissionRoutes, createPermissionRoutes } from "./space/perm
 import { policySubjects } from "./space/permissions/subjects.ts";
 import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
 import { openToRuns } from "./space/permissions/run-gate.ts";
-import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
+import { DictationLength, SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createDictationLengthRoutes, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
@@ -607,6 +607,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: speechStore,
     localOnly: (app) => registry.get(app)?.manifest.speech?.localOnly === true,
   });
+  const dictationLength = new DictationLength(store.db);
   const reloadSpeech = async () => speech.reload(await loadSpeechState());
   // Shortcuts (docs/shortcuts.md): the actions the command box and the Shortcuts panel run, as the operator.
   const shortcutStore = new ShortcutStore(config.dbPath);
@@ -1418,7 +1419,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     panel: panelRoutes,
     cardApp: (token) => agents.cardTokenApp(token),
     clipMode: (agent, mode) => permissions.clip(agent, mode),
-    speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) },
+    speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds },
     script: buildAssistantScript({ dev }),
     trust: assistantTrust,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
@@ -1542,7 +1543,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         },
         appForToken: (t) => storage.appForToken(t),
       })],
-      ["app", createSpeechRoutes({ service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
+      ["app", createSpeechRoutes({ service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds })],
+      ["owner", createDictationLengthRoutes(dictationLength)],
       ["app", createBusRoutes({ bus, store: busStore, events: store, token: config.apiToken, appForToken: (t) => storage.appForToken(t), remote, consumers })],
       ["owner", createShortcutRoutes({ shortcuts })],
       ["owner", createStorageRoutes({ storage, token: config.apiToken })],

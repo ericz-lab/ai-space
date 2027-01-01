@@ -86,7 +86,7 @@ function peer(name: string, url = "https://peer.invalid"): StudioPeer & { forwar
   };
 }
 
-function space(opts: { at: "local" | "peer" | "none"; config?: SpeechConfig; peers?: Record<string, StudioPeer>; localOnly?: string[] }) {
+function space(opts: { at: "local" | "peer" | "none"; config?: SpeechConfig; peers?: Record<string, StudioPeer>; localOnly?: string[]; seconds?: number }) {
   const busStore = new BusStore(":memory:");
   const bus = new Bus({ store: busStore, events: new Store(":memory:"), servicePort: (app) => (app === "voice-studio" && opts.at === "local" ? gpu.port : undefined), log: () => {} });
   if (opts.at === "local") {
@@ -126,7 +126,7 @@ function space(opts: { at: "local" | "peer" | "none"; config?: SpeechConfig; pee
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    routes: createSpeechRoutes({ service, token: "op", appForToken: async (t) => (t === "notes-token" ? "notes" : undefined) }) as never,
+    routes: createSpeechRoutes({ service, token: "op", appForToken: async (t) => (t === "notes-token" ? "notes" : undefined), ...(opts.seconds ? { dictationSeconds: () => opts.seconds! } : {}) }) as never,
     websocket: terminalWebSocket,
   });
   return { url: `http://127.0.0.1:${server.port}`, ws: `ws://127.0.0.1:${server.port}`, busStore, store, service, peers, stop: () => server.stop(true) };
@@ -335,6 +335,20 @@ describe("live dictation", () => {
       expect(s.store.recent()[0]).toMatchObject({ app: "space", tag: "voice-input", capability: "live", provider: "voice-studio", status: "ok", audioSeconds: 0.15, chars: 4, language: "zh" });
     } finally {
       s.stop();
+    }
+  });
+
+  test("the person's dictation is told how long it may be, never more than the provider takes; another session is not", async () => {
+    for (const [seconds, told] of [[2400, 2400], [9000, 2700]] as const) {
+      const s = space({ at: "local", seconds });
+      try {
+        const ready = async (path: string, extra = {}) => (await session(`${s.ws}${path}`, dictate("zh", extra))).events.find((e) => e.type === "ready");
+        expect(await ready("/api/voice/realtime")).toMatchObject({ dictation_seconds: told });
+        expect(await ready("/api/speech/live", { tag: "voice-input" })).toMatchObject({ dictation_seconds: told });
+        expect(await ready("/api/speech/live")).not.toHaveProperty("dictation_seconds");
+      } finally {
+        s.stop();
+      }
     }
   });
 
