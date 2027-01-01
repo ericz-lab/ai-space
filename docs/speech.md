@@ -39,6 +39,7 @@ The panel's older routes stay and now go through the same layer, so the other cl
 | `GET /api/voice` | `{ ok, transcribe }`: whether the default ASR provider (or one of its fallbacks) can be reached |
 | `POST /api/voice/transcribe` | `POST /api/speech/transcribe` with the tag `voice-input`, and the Space's [terms](#terms) before the client's `context` |
 | `WS /api/voice/realtime` | `WS /api/speech/live` with the tag `voice-input` |
+| `GET`, `PUT /api/voice/length` | the owner's: `{ ok, seconds, min, max }`, how long one dictation may be ([below](#how-long-one-recording-may-be)); `PUT` takes `{ seconds }` |
 
 `voice-studio` keeps its `provides:` (`transcribe`, `speak`) for the apps that still call it through the bus; they move to `/api/speech/*` one by one ([Migration](#migration)).
 
@@ -266,7 +267,7 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 
 1. The client sends `{"type":"start","format":"pcm_s16le","sample_rate":16000,"channels":1,"language":"zh"}`, optionally with `tag`, `provider` and `context` (at most 300 characters: words the speech may contain). Format, rate and channels are fixed in version 1; `language` empty lets the provider detect it ([Languages](#languages)). The `start` the provider gets carries `context`: the Space's [terms](#terms), then the client's `context`, within 300 characters; with neither it has no `context` key, as before.
 2. The Space picks the provider ([Choosing a provider](#choosing-a-provider)) and opens its stream. A provider whose socket cannot be opened (the machine is off, the peer is down) is a link failure: the next candidate is tried before anything reached the client. Once a provider answered, the session stays with it.
-3. The provider answers `loading` while its model loads, then `ready` (`sample_rate`, `max_seconds`, `max_frame_bytes`), to which the Space adds `provider`. The client may record from the start and send what it held after `ready`.
+3. The provider answers `loading` while its model loads, then `ready` (`sample_rate`, `max_seconds`, `max_frame_bytes`), to which the Space adds `provider` and, for the person's own dictation, `dictation_seconds` ([How long one recording may be](#how-long-one-recording-may-be)). The client may record from the start and send what it held after `ready`.
 4. The client sends **binary** signed 16-bit little-endian mono PCM at 16 kHz, at most 100 ms (3,200 bytes) per frame.
 5. Events: `{"type":"partial","segment_id":0,"text":…}` replaces the current segment's draft; `{"type":"final",…}` commits it once, even when empty.
 6. `{"type":"stop"}` ends the session: the remaining finals, then `{"type":"done"}` and the close. `{"type":"cancel"}` abandons it.
@@ -277,6 +278,16 @@ The Space holds at most 640 frames (about a minute of speech) while the provider
 Inside ai-space a session needs no socket of its own: `openLive({ service, caller, start, onEvent, onClose })` in `live.ts` drives the same relay through an in-memory stand-in for the client's socket and answers `{ send(pcm), stop(), cancel(), closed }`, so the provider, the fallback, the terms and the ledger row are those above. `send` takes 16 kHz PCM of any length and cuts it into frames of at most 100 ms; `onEvent` gets each event as the protocol sends it; `cancel` closes the provider's socket and writes the row at once. Live Desk's [cascade](livedesk.md#cascade) hears through it.
 
 A browser socket must come from the panel's origin, as for `/api/voice/realtime`; an app's backend connects with its token in the `Authorization` header (`/api/assistant/speech/live` for the person's dictation through the [assistant](#assistant)).
+
+## How long one recording may be
+
+Settings › General › **Longest dictation** (语音输入单次最长时间): from 1.5 minutes, the default, to 40. It is one setting of the Space for every client (`src/space/speech/length.ts`, in `panel_kv`); the route takes any whole number of seconds from 30 to 2,700, the most voice-studio takes in one session.
+
+- **How a client learns it.** From `dictation_seconds` in the `ready` of each live session with the tag `voice-input`, so a change holds from the next recording on, with nothing to read or keep beforehand. It is never more than the provider's own `max_seconds`: with Gemini ten minutes, whatever is set.
+- **Counted from the first sample.** What was recorded while the model loaded counts too. Ten seconds before the end the client says so; at the end it is as if the person had stopped.
+- **90 seconds still hold** where no `ready` says otherwise: an older Space, and a recording for which no live session began, which goes up as a clip.
+- **A connection that drops** does not cost what was said. The web panel records on and sends the whole recording as clips at the end, in parts of ten minutes, since one file may be 25 MB; the phones keep the words that had come in the box; the desktop client puts them on the clipboard and says so.
+- **The screen stays on** while a phone records: in the dark its page or app would be stopped, and the microphone with it.
 
 ## Languages
 
