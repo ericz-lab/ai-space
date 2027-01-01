@@ -1,3 +1,4 @@
+import { parseUrl } from "../space/parse-url.ts";
 import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
 import { isSectionName, sectionNow } from "./settings-host.ts";
@@ -128,7 +129,7 @@ export function parsePageLink(hash: string): PageLink | null {
  * panel at `/classic`, so a person who works there stays there; null for any other address.
  */
 export function classicAddress(href: string, origin: string): string | null {
-  const u = URL.canParse(href, origin) ? new URL(href, origin) : null;
+  const u = parseUrl(href, origin);
   if (!u || u.origin !== origin || u.pathname !== "/") return null;
   return parsePanelPage(u.search) || parsePanelLink(u.hash) || parsePageLink(u.hash) ? `${CLASSIC}${u.search}${u.hash}` : null;
 }

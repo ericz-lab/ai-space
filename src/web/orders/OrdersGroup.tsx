@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { mdHtml } from "../chat-markdown.ts";
 import { Glyph } from "../Glyph.tsx";
+import { useGrow } from "../grow.ts";
 import { tellBox } from "../narrow.ts";
 import { FullMark, RunSteps, useScrollToWaiting } from "../ChatWork.tsx";
 import { answerJson, sendJson } from "../api.ts";
@@ -177,6 +178,7 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const own = useRef<HTMLTextAreaElement>(null);
+  useGrow(own, text || t("orders.group.placeholder"));
   const posts = useRef(new SameAgain());
   useEffect(() => { setText(""); setErr(""); }, [group.id]);
   const at = dismissed === text ? null : mentionQuery(text, caret);

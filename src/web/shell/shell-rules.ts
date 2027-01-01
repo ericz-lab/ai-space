@@ -6,6 +6,7 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { FRAME_PATH } from "../../space/packages/frame-protocol.ts";
 import { LOOPBACK, siteOf } from "../../space/app-bar.ts";
 import { type Decoder, array, integer, object, record, tagged, text } from "../../space/decode.ts";
+import { parseUrl } from "../../space/parse-url.ts";
 import type { AgentInfo } from "../api.ts";
 import { groupKeyOf } from "../agent-groups.ts";
 import { CLASSIC, NEXT } from "../front.ts";
@@ -241,7 +242,7 @@ export function oldLink(hash: string, agents: AgentInfo[]): Led | null {
 
 /** The address of a document that shows the shell or the old panel, whichever its host picks (front.ts). */
 const ownAddress = (href: string, origin: string): URL | null => {
-  const u = URL.canParse(href, origin) ? new URL(href, origin) : null;
+  const u = parseUrl(href, origin);
   return u && u.origin === origin && (u.pathname === "/" || u.pathname === NEXT) ? u : null;
 };
 
@@ -310,9 +311,9 @@ export function orderFocus(ref: string | undefined): { order?: number; group?: n
  * for a page it counts as secure: https, or this machine's own names.
  */
 export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }, helped: readonly string[] = []): boolean {
-  if (app.manifestOnly || !URL.canParse(href, page.origin)) return false;
-  const u = new URL(href, page.origin), here = new URL(page.origin);
-  if (!/^https?:$/.test(u.protocol)) return false;
+  const u = app.manifestOnly ? null : parseUrl(href, page.origin);
+  if (!u || !/^https?:$/.test(u.protocol)) return false;
+  const here = new URL(page.origin);
   if (isPackage(href)) return here.protocol === "https:" || (LOOPBACK.test(here.hostname) && here.hostname !== "[::1]");
   if (/^\/_space\/open\//.test(u.pathname)) return false;
   return helped.includes(u.origin) || LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));

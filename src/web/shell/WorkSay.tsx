@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { type Trouble, dictate, dictationAt, useDictation } from "../develop/composer/dictation.ts";
 import VoiceButton from "../develop/composer/VoiceButton.tsx";
+import { useGrow } from "../grow.ts";
 import { useLang } from "../i18n.ts";
 import { LiveVoice, loadVoiceLanguage, voiceLanguage } from "../voice.ts";
 
@@ -18,6 +19,8 @@ export default function WorkSay({ box, label, send, disabled, onSend, onText }: 
   const { t, lang } = useLang();
   const id = useId();
   const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  useGrow(field, text);
   const [trouble, setTrouble] = useState("");
   const heard = useDictation(box);
   const put = (next: string) => {
@@ -44,6 +47,7 @@ export default function WorkSay({ box, label, send, disabled, onSend, onText }: 
       <div className="wk-say-box">
         <textarea
           id={id}
+          ref={field}
           className="field"
           rows={2}
           maxLength={4000}

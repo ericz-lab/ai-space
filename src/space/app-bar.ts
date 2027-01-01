@@ -8,6 +8,7 @@
  * message only from its own frame and draws what it says as text and masks, never as markup.
  */
 import { type Decoded, type Decoder, array, boolean, fail, lenient, object, oneOf, optional, refine, string } from "./decode.ts";
+import { parseUrl } from "./parse-url.ts";
 import { SHELL_KEYS, type ShellKey } from "./shell-keys.ts";
 
 export const BAR_PATH = "/_space/bar.js";
@@ -20,7 +21,7 @@ export const SHELL_HEADER = "X-Space-Shell";
 /** The shell it names, as an origin; "" without one. */
 export function shellNamed(req: Request): string {
   const said = req.headers.get(SHELL_HEADER) ?? "";
-  return /^https?:\/\//.test(said) && URL.canParse(said) ? new URL(said).origin : "";
+  return (/^https?:\/\//.test(said) && parseUrl(said)?.origin) || "";
 }
 /**
  * The name of a frame whose place draws the bar: the page reads it before its first paint, and it outlives
@@ -135,8 +136,8 @@ export const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWit
  */
 export function trustsParent(own: string, parent: string, embedder: string | null): boolean {
   if (embedder) return parent === embedder;
-  if (!URL.canParse(own) || !URL.canParse(parent)) return false;
-  const a = new URL(own), b = new URL(parent);
+  const a = parseUrl(own), b = parseUrl(parent);
+  if (!a || !b) return false;
   if (LOOPBACK.test(a.hostname) && LOOPBACK.test(b.hostname)) return true;
   return a.protocol === "https:" && b.protocol === "https:" && siteOf(a.hostname) === siteOf(b.hostname);
 }
@@ -147,6 +148,6 @@ export const EMBEDDER_SLOT = "%SPACE_BAR_EMBEDDER%";
 /** The script for a page framed by `embedder`; null: the shell the desktop client names, else whoever its site allows. */
 export async function barResponse(req: Request, script: () => Promise<string>, embedder: string | null): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-  const js = (await script()).replaceAll(EMBEDDER_SLOT, embedder === null ? shellNamed(req) : URL.canParse(embedder) ? new URL(embedder).origin : "");
+  const js = (await script()).replaceAll(EMBEDDER_SLOT, embedder === null ? shellNamed(req) : (parseUrl(embedder)?.origin ?? ""));
   return new Response(req.method === "HEAD" ? null : js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
