@@ -1,3 +1,4 @@
+import { LOOPBACK } from "../app-bar.ts";
 import { tokenEquals } from "../auth/caller.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, routerApp } from "../usage/api.ts";
 import { ROAD_HEADER } from "./caddyfile.ts";
@@ -16,7 +17,8 @@ import { ROAD_HEADER } from "./caddyfile.ts";
  * `/api/space` already gives anyone; what it lets another site learn is that this browser reaches here.
  *
  * `GET /_space/mesh` is the same probe for the mesh origin (docs/router.md#the-mesh-origin), with the same answer and the same
- * allowed origins, on any name under the mesh domain. It answers only what came through the router's mesh site: the router's
+ * allowed origins, on any name under the mesh domain, and one more: a page on loopback, the panel of a Space on the viewer's own
+ * machine, as the desktop client opens it, which no Space can name by its address. It answers only what came through the router's mesh site: the router's
  * key with `X-Space-Road: mesh` and no `X-Space-App`. Every app site sets `X-Space-App` with the key, and the mesh site drops
  * a client's, so no other site and no client of ai-space's own port can pass for it.
  */
@@ -28,6 +30,9 @@ const MESH_PATH = "/_space/mesh";
 function throughRoadSite(req: Request, key: string, road: "direct" | "mesh"): boolean {
   return tokenEquals(req.headers.get(ROUTER_KEY_HEADER) ?? "", key) && req.headers.get(ROAD_HEADER) === road && !req.headers.has(APP_HEADER);
 }
+
+/** True for the origin of a page on the viewer's own machine. */
+const onLoopback = (origin: string): boolean => URL.canParse(origin) && LOOPBACK.test(new URL(origin).hostname);
 
 export type DirectProbeOptions = {
   /** This Space's id (`/api/space`). */
@@ -41,22 +46,22 @@ export type DirectProbeOptions = {
 type Handler = (req: Request) => Response;
 
 export function createDirectProbeRoutes(opts: DirectProbeOptions): Record<string, Partial<Record<"GET" | "OPTIONS", Handler>>> {
-  const cors = (req: Request): Record<string, string> => {
+  const cors = (req: Request, allowed: (origin: string) => boolean): Record<string, string> => {
     const origin = req.headers.get("origin");
-    if (!origin || !opts.allowed(origin)) return {};
+    if (!origin || !allowed(origin)) return {};
     return { "access-control-allow-origin": origin, "access-control-allow-private-network": "true", vary: "Origin" };
   };
-  const answer = (req: Request, preflight: boolean, through: (req: Request) => boolean): Response => {
+  const answer = (req: Request, preflight: boolean, through: (req: Request) => boolean, allowed: (origin: string) => boolean): Response => {
     if (!through(req)) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
-    const allow = cors(req);
+    const allow = cors(req, allowed);
     const headers = { "cache-control": "no-store", ...allow };
     if (preflight) return new Response(null, { status: 204, headers: { ...headers, ...(allow["access-control-allow-origin"] ? { "access-control-allow-methods": "GET", "access-control-max-age": "600" } : {}) } });
     return Response.json({ ok: true, spaceId: opts.spaceId }, { headers });
   };
-  const probe = (through: (req: Request) => boolean) => ({ GET: (req: Request) => answer(req, false, through), OPTIONS: (req: Request) => answer(req, true, through) });
+  const probe = (through: (req: Request) => boolean, allowed = opts.allowed) => ({ GET: (req: Request) => answer(req, false, through, allowed), OPTIONS: (req: Request) => answer(req, true, through, allowed) });
   return {
     [DIRECT_PATH]: probe((req) => !!routerApp(req, opts.routerKey) || throughRoadSite(req, opts.routerKey, "direct")),
-    [MESH_PATH]: probe((req) => throughRoadSite(req, opts.routerKey, "mesh")),
+    [MESH_PATH]: probe((req) => throughRoadSite(req, opts.routerKey, "mesh"), (origin) => onLoopback(origin) || opts.allowed(origin)),
   };
 }
 
