@@ -181,7 +181,7 @@ A peer's CLI is installed on the peer: the card links the vendor's page.
 
 A runtime can answer through a model gateway instead of the vendor its CLI was made for: Claude Code with `gateway: space` (the built-in model gateway), [the Space harness](#the-space-harness) always, `gateway: <url>` (another one, by its address), and `anthropic-api` with a gateway's `url` (or `gateway: space`, deprecated: an app now names a gateway model and needs no runtime, [model.md](model.md#models)). What a model gateway is, the built-in one's `gateway.yaml` (with its `tiers:`, which every `gateway: space` runtime uses unless it pins its own `models:`), its limits (passthrough only: vendors with an Anthropic Messages endpoint for text, no Codex), and how to use another gateway are in [model-gateway.md](model-gateway.md).
 
-The gateway's own models need no runtime in the file: a conversation picks one directly, and a runtime the registry derives from `gateway.yaml` (`model_gateway`) runs it in Claude Code ([model-gateway.md](model-gateway.md#in-a-conversation)). `RuntimeRegistry.get` and `resolve` know it; `list`, `tierOptions` and `spec` do not, so whatever walks the configured runtimes is without it.
+The gateway's own models need no runtime in the file: a conversation picks one directly, and a runtime the registry derives from `gateway.yaml` runs it, in ai-space's own harness (`space_harness`) or in Claude Code (`model_gateway`), as the person chooses ([model-gateway.md](model-gateway.md#in-a-conversation)). `RuntimeRegistry.get` and `resolve` know both; `list`, `tierOptions` and `spec` do not, so whatever walks the configured runtimes is without them.
 
 ## Code
 
@@ -525,7 +525,7 @@ runtimes:
     models: { advanced: deepseek/deepseek-v4-pro }   # optional pins: the gateway's provider/model, or a group
 ```
 
-- **Opt-in.** No other key is accepted, nothing writes the entry (`init`, setup and Settings do not offer it), and it is not the default unless `default:` names it.
+- **Opt-in as a runtime of the file**, for apps, tasks and defaults; a conversation has it without an entry ([above](#model-gateways)). No other key is accepted, nothing writes the entry (`init`, setup and Settings do not offer it), and it is not the default unless `default:` names it.
 - **The model** always comes through the built-in [model gateway](model-gateway.md): each process gets its loopback address and a token of its own, and `ANTHROPIC_API_KEY` is left out. A pick is a tier (the runtime's pin, else the gateway's [tier](model-gateway.md#tiers), else the nearest) or a gateway model by name, `space/deepseek/deepseek-v4-pro`; none named is `intermediate`. With the gateway off, without any tier, or for a model that is gone, the turn or run ends at once with that reason and nothing is started. `ssh:`, `machines:` and [fallback lists](model-machines.md#fallback) do not take it.
 - **The command** is this installation's own, run by the Bun that runs ai-space: the same from a checkout and from a release archive. It works in the conversation's directory, where Bun would load that project's `.env` and `bunfig.toml` (whose `preload` runs code) into the harness itself; `--no-env-file` and `--config=` with an empty file, `space-harness.bunfig.toml`, keep both out.
 - **The protocol** is Claude Code's, with its flags, so the code is Claude Code's too: `ClaudeLive`, `chatArgs`, `agentArgs`. One difference: the harness counts tokens from zero in each process, also in a resumed conversation, so a resumed conversation's first turn is told whole (`ownTotals`).

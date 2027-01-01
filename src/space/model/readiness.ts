@@ -23,7 +23,7 @@ import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
  * - `unknown`: not probed yet, a probe that ran out of time or had no network, or a peer that does not answer.
  * - `limited`: what could answer rests after a credit, quota, rate or transport failure.
  * - `key-refused`: the gateway's only providers refused their keys.
- * - `needs-claude`: the gateway has models, but Claude Code, which runs them, is not there.
+ * - `needs-claude`: an older peer's word: its gateway has models and only Claude Code runs them, which is not there.
  * - `signed-out`: an agent CLI is there, and none can be used.
  * - `none`: nothing is there.
  */
@@ -101,12 +101,10 @@ export function readinessHere(deps: { health: RuntimeHealth; runtimes: RuntimeRe
       parts.push(rest ? "limited" : "usable");
     }
   }
-  // Until Claude Code was looked for, the gateway's models are offered on trust.
-  const looked = clis.some((c) => c.kind === "claude-code" && c.installed !== undefined);
+  // ai-space's own harness runs them, so a key is enough and no CLI is waited for.
   for (const m of gateway?.models ?? []) {
     const rest = deps.resting(m.model.slice(0, m.model.indexOf("/")));
     if (m.unavailable) parts.push("refused");
-    else if (!looked) parts.push("unknown");
     else if (rest) {
       rests.push({ name: m.vendor, ...rest });
       parts.push("limited");

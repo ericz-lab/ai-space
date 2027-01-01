@@ -13,6 +13,9 @@ import { type RegisteredApp, manifestFor } from "./registry.ts";
 
 export type ViewI18n = Record<string, I18nText>;
 
+/** On what a runtime's models answer, as the model menu groups them: a subscription its CLI is signed in to, the model gateway's keys, or an API of its own. */
+export type ModelSource = { by: "subscription" | "gateway" | "api"; name: string };
+
 export type AgentView = {
   /** `<app>/<name>`, or `<peer>/<app>/<name>` for an agent on a peer. */
   id: string;
@@ -36,8 +39,8 @@ export type AgentView = {
    * The page shows it beside Send and sends it as its model; a request that names none keeps the default.
    */
   standIn?: string;
-  /** Runtime/tier values the chat may pick (docs/panel.md#agent-models). */
-  modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
+  /** Runtime/tier values the chat may pick (docs/panel.md#agent-models), each with what it answers on (`ModelSource`; absent from an older peer's). */
+  modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; from?: ModelSource; unavailable?: "signed-out" | "offline" }[];
   /** The model gateway's own models the chat may pick besides (docs/model-gateway.md#in-a-conversation); absent when it has none. */
   gateway?: GatewayChoices;
   /** What each runtime's chat can do on the machine the agent is on, by runtime name; absent from an older peer's. */

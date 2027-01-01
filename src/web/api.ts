@@ -2,6 +2,7 @@ import type { SessionHit } from "../space/agents/search.ts";
 import type { GatewaySite } from "../space/gateway/config.ts";
 import type { GatewayKind } from "../space/gateway/types.ts";
 import type { InboxSummary } from "../space/notify/inbox.ts";
+import type { ModelSource } from "../space/panel/view.ts";
 import type { GatewayChoices } from "../space/runtimes/gateway-models.ts";
 import type { ChatFeatures } from "../space/runtimes/types.ts";
 import type { EventTrigger, RunStatus, Schedule } from "../space/scheduler/types.ts";
@@ -49,7 +50,7 @@ export type AgentInfo = {
 };
 
 /** A runtime/tier choice as every picker gets it; `unavailable` says why it is shown but cannot be picked (docs/model-machines.md#inventory). */
-export type ModelChoice = { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" };
+export type ModelChoice = { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; from?: ModelSource; unavailable?: "signed-out" | "offline" };
 /** A model of the built-in model gateway an app's override may name, with no runtime (docs/model.md#models): text for run, image for pictures. */
 export type GatewayModelChoice = { value: string; gateway: "text" | "image"; model: string };
 

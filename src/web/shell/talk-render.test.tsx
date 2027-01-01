@@ -14,7 +14,7 @@ import { Who } from "./Start.tsx";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkSteps from "./TalkSteps.tsx";
-import { modelItems, modelNow, refusal } from "./ModelPill.tsx";
+import { harnessNow, modelItems, modelNow, onLastHarness, refusal } from "./ModelPill.tsx";
 
 const agents: AgentInfo[] = [{ id: "space/engineer", app: "space", name: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, avatar: "", appIcon: "", runtime: "claude" }];
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents, conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
@@ -85,24 +85,85 @@ test("the box names the model that answers: the person's pick, else the session'
   expect(words(box(false, { ...agents[0]!, defaultModel: "codex/sol", modelOptions: models }))).toBe("Ask first sol");
 });
 
+const t0 = ((k: string, v?: Record<string, string>) => (v?.name ? `${k} ${v.name}` : k)) as never;
+
 test("the models: the default is marked, one in force but not offered is there, and another kind cannot take over", () => {
-  const rows = (now: string, locked: string | null) => modelItems(models, now, "codex/sol", locked, (k) => k, noop).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected]);
-  expect(rows("codex/sol", null)).toEqual([["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", false, true]]);
-  expect(rows("claude/old", "claude")).toEqual([["old", undefined, false, true], ["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", true, false]]);
+  const rows = (now: string, locked: string | null) => modelItems(models, now, "codex/sol", locked, t0, noop).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected]);
+  const head = ["talk.subscriptions", undefined, false, false];
+  expect(rows("codex/sol", null)).toEqual([head, ["opus", "claude", false, false], ["sol", "codex · talk.default", false, true]]);
+  expect(rows("claude/old", "claude")).toEqual([["old", undefined, false, true], head, ["opus", "claude", false, false], ["sol", "codex · talk.default", true, false]]);
 });
 
-const gateway: GatewayChoices = { models: [{ value: "model_gateway/anthropic/claude-opus-5-6", model: "anthropic/claude-opus-5-6", vendor: "Anthropic" }, { value: "model_gateway/router/deepseek/deepseek-chat", model: "router/deepseek/deepseek-chat", vendor: "router" }] };
+const pinned = (runtime: string, tier: ModelChoice["tier"], model: string, by: "subscription" | "gateway" | "api", name: string): ModelChoice => ({ value: `${runtime}/${tier}`, runtime, tier, model, from: { by, name } });
+const gateway: GatewayChoices = { models: [{ value: "model_gateway/anthropic/claude-opus-5-6", model: "anthropic/claude-opus-5-6", vendor: "Anthropic" }, { value: "model_gateway/router/deepseek/deepseek-chat", model: "router/deepseek/deepseek-chat", vendor: "router" }], runs: { space: "space-harness", space_harness: "space-harness", model_gateway: "claude-code" } };
 
-test("the gateway's models are a group of their own, named with their vendor, and stay apart from the runtimes in a begun conversation", () => {
-  const rows = (now: string, locked: string | null, of: GatewayChoices | undefined = gateway) => modelItems(models, now, "codex/sol", locked, (k) => k, noop, of).slice(-3).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected, !!i.apart]);
-  expect(rows("codex/sol", null)).toEqual([
-    ["sol", "codex · modelTier.intermediate · talk.default", false, true, true],
-    ["claude-opus-5-6", "talk.gateway · Anthropic", false, false, true],
-    ["deepseek/deepseek-chat", "talk.gateway · router", false, false, false],
+test("the subscriptions: each model once, a group for each, in one order whatever runtimes.yaml has", () => {
+  const list = [pinned("dsh", "basic", "deepseek-flash", "subscription", "DeepSeek"), pinned("dsh", "junior", "deepseek-flash", "subscription", "DeepSeek"), pinned("codex", "basic", "luna", "subscription", "ChatGPT"), pinned("claude", "basic", "haiku", "subscription", "Claude"), pinned("claude", "advanced", "opus", "subscription", "Claude")];
+  const rows = (now: string, fallback: string, of = list) => modelItems(of, now, fallback, null, t0, noop).map((i) => [i.key, i.label, i.hint, !!i.selected, !!i.apart]);
+  expect(rows("dsh/junior", "claude/basic")).toEqual([
+    ["subscriptions", "talk.subscriptions", undefined, false, false],
+    ["claude/basic", "haiku", "Claude · talk.default", false, false],
+    ["claude/advanced", "opus", "Claude", false, false],
+    ["codex/basic", "luna", "ChatGPT", false, true],
+    // The tier in force is the row's.
+    ["dsh/junior", "deepseek-flash", "DeepSeek", true, true],
   ]);
-  expect(rows("codex/sol", "codex").map((r) => r[2])).toEqual([false, true, true]);
-  // Begun on the gateway: another of its models may take over, a runtime may not.
-  expect(rows(gateway.models[0]!.value, "model_gateway").map((r) => [r[2], r[3]])).toEqual([[true, false], [false, true], [false, false]]);
+  const two = [...list, pinned("work", "basic", "haiku", "subscription", "Claude")];
+  expect(rows("", "", two).filter((r) => r[1] === "haiku").map((r) => r[2])).toEqual(["Claude (claude)", "Claude (work)"]);
+});
+
+test("the API's models are a part of their own: once for each vendor, whichever harness runs them", () => {
+  const all = [...models, pinned("space", "basic", "anthropic/claude-opus-5-6", "gateway", "space"), pinned("glm", "basic", "glm-5", "api", "glm")];
+  const api = (now: string, locked: string | null = null, of: GatewayChoices = gateway, picked: (v: string) => void = noop) => {
+    const items = modelItems(all, now, "space/basic", locked, t0, picked, of, { kind: harnessNow(now, of, null), onPick: noop });
+    return items.slice(items.findIndex((i) => i.key === "harness"));
+  };
+  const rows = (...a: Parameters<typeof api>) => api(...a).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected, !!i.apart]);
+  expect(rows("codex/sol")).toEqual([
+    ["talk.api", "talk.runWith Claude Code", false, false, false],
+    ["claude-opus-5-6", "Anthropic · talk.default", false, false, false],
+    ["deepseek/deepseek-chat", "router", false, false, true],
+    ["glm-5", "glm", false, false, true],
+  ]);
+  // A tier of a runtime that goes through the gateway is that model, on that harness.
+  expect(rows("space/basic").slice(0, 2).map((r) => [r[1], r[3]])).toEqual([["talk.runWith Space", false], ["Anthropic · talk.default", true]]);
+  // A conversation on a subscription keeps to it.
+  expect(rows("codex/sol", "codex").map((r) => r[2])).toEqual([false, true, true, true]);
+  // Begun on the API: another of its models may take over in the same runtime, and the harness is no choice any more.
+  const got: string[] = [];
+  const begun = api("space/anthropic/claude-opus-5-6", "space", gateway, (v) => got.push(v));
+  expect(begun.map((i) => [!!i.disabled, !!i.selected])).toEqual([[false, false], [false, true], [false, false], [true, false]]);
+  expect(begun[0]!.sub).toBeUndefined();
+  begun[2]!.onPick!();
+  api("space_harness/router/deepseek/deepseek-chat", null, gateway, (v) => got.push(v))[1]!.onPick!();
+  api("codex/sol", null, gateway, (v) => got.push(v))[1]!.onPick!();
+  // The default on its own harness is followed, not pinned.
+  expect(got).toEqual(["space/router/deepseek/deepseek-chat", "space/basic", "model_gateway/anthropic/claude-opus-5-6"]);
+  // An older peer names no harness: its own values, and nothing to switch.
+  const older = api("codex/sol", null, { models: gateway.models });
+  expect(older[0]).not.toHaveProperty("sub");
+  expect(older[1]!.key).toBe(gateway.models[0]!.value);
+});
+
+test("the harness: the one in force, then the person's last, then the machine's first; one that is missing is to install, not to pick", () => {
+  const lacks: GatewayChoices = { ...gateway, models: gateway.models.map((m) => ({ ...m, value: `space_harness/${m.model}` })), missing: "claude-code" };
+  expect(harnessNow("codex/sol", gateway, null)).toBe("claude-code");
+  expect(harnessNow("codex/sol", gateway, "space-harness")).toBe("space-harness");
+  expect(harnessNow("model_gateway/anthropic/claude-opus-5-6", gateway, "space-harness")).toBe("claude-code");
+  expect(harnessNow("codex/sol", lacks, "claude-code")).toBe("space-harness");
+  expect(onLastHarness(gateway.models[0]!.value, gateway, "space-harness")).toBe("space_harness/anthropic/claude-opus-5-6");
+  expect(onLastHarness("codex/sol", gateway, "space-harness")).toBe("codex/sol");
+  expect(onLastHarness(lacks.models[0]!.value, lacks, "claude-code")).toBe(lacks.models[0]!.value);
+
+  const page = (of: GatewayChoices) => modelItems([], "", "", null, t0, noop, of, { kind: harnessNow("", of, null), onPick: noop, install: "INSTALL" }).find((i) => i.key === "harness")!.sub!;
+  expect(page(gateway).label).toBe("talk.runTitle");
+  expect(page(gateway).items.map((i) => [i.label, i.says, !!i.selected, !!i.onPick])).toEqual([["Space", "talk.runBuiltIn", false, true], ["Claude Code", "talk.runKeys", true, true]]);
+  const [space, claude] = page(lacks).items;
+  expect([space!.selected, claude!.body, claude!.onPick]).toEqual([true, "INSTALL", undefined]);
+});
+
+test("with nothing but a key there is no part for subscriptions", () => {
+  expect(modelItems([], "", "", null, t0, noop, gateway).filter((i) => i.head).map((i) => i.label)).toEqual(["talk.api"]);
 });
 
 test("a gateway's model that is gone is named, marked, and does not become another", () => {

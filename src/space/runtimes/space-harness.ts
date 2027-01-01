@@ -23,7 +23,8 @@ type Env = Record<string, string | undefined>;
 /** A process that may start: the model it gets, its environment, and the run its answers are traced under. */
 type Route = { model: string; run: string; env: (base: Env | undefined) => Env };
 
-export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModels }, deps: { gateway?: GatewayLink } = {}): RuntimeAdapter {
+/** `own`: the runtime of the gateway's own models (gateway-models.ts), whose every call goes to the one model the turn names. */
+export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModels }, deps: { gateway?: GatewayLink; own?: boolean } = {}): RuntimeAdapter {
   const cli = spec.bin ?? spaceHarnessCommand();
   const live = new LivePool({ fingerprint: gatewayFingerprint });
   const home = () => spec.home ?? harnessHome();
@@ -33,7 +34,8 @@ export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModel
     const link = deps.gateway;
     const url = link?.base();
     if (!link || !url) return { error: `runtime ${spec.name} answers through the built-in model gateway, which is off: ${link?.problem() ?? "this space has none"}` };
-    const tiers = filledTiers(overGatewayTiers(spec.models, link.tiers()));
+    if (deps.own && !named) return { error: gatewayModelGone("its model") };
+    const tiers = filledTiers(deps.own ? { basic: named } : overGatewayTiers(spec.models, link.tiers()));
     const model = named || tiers.intermediate;
     if (!model) return { error: `runtime ${spec.name} has no model: choose the model gateway's tiers in Settings, or pin one under models: in runtimes.yaml` };
     if (!link.kindsOf(model)?.includes("text")) return { error: gatewayModelGone(model) };
@@ -47,7 +49,7 @@ export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModel
     name: spec.name,
     kind: "space-harness",
     backend: "local",
-    capabilities: { complete: false, agent: true, chat: true },
+    capabilities: { complete: false, agent: !deps.own, chat: true },
 
     complete: () => Promise.reject(new Unsupported(spec.name, "completions")),
 

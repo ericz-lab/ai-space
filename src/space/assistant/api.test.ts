@@ -194,6 +194,14 @@ describe("effectiveChoice", () => {
     const m = { ...machine("box", true, []), gateway: { models: [{ value, model: "minimax/MiniMax-M3", vendor: "MiniMax" }] } };
     expect(effectiveChoice([m], { machine: "box", model: value })).toEqual({ machine: "box", runtime: "model_gateway", model: value, source: "choice" });
     expect(pickError([m], { machine: "box", model: value })).toBeNull();
+    // On another harness the machine has, and not on one it lacks.
+    const own = "space_harness/minimax/MiniMax-M3";
+    const runs = { space_harness: "space-harness", model_gateway: "claude-code" } as const;
+    expect(pickError([m], { machine: "box", model: own })).toBeTruthy();
+    expect(effectiveChoice([{ ...m, gateway: { ...m.gateway, runs } }], { machine: "box", model: own })).toMatchObject({ runtime: "space_harness", model: own });
+    const lacks = { ...m, gateway: { models: [{ ...m.gateway.models[0]!, value: own }], runs, missing: "claude-code" as const } };
+    expect(pickError([lacks], { machine: "box", model: own })).toBeNull();
+    expect(pickError([lacks], { machine: "box", model: value })).toBeTruthy();
     const without = { ...m, gateway: { models: [] } };
     expect(effectiveChoice([without], { machine: "box", model: value }).fallback?.reason).toBe("model-gone");
     expect(pickError([without], { machine: "box", model: value })).toBe("minimax/MiniMax-M3 is no longer in the model gateway; pick another model");

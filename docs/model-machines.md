@@ -233,11 +233,11 @@ The first line that fits is the state:
 
 | State | When | A message may go |
 | --- | --- | --- |
-| `ready` | a chat runtime is installed and signed in, or the gateway has a model and Claude Code is there to run it, signed in or not | yes |
+| `ready` | a chat runtime is installed and signed in, or the gateway has a model: [the Space harness](runtimes.md#the-space-harness) runs it, so a key is enough | yes |
 | `unknown` | not probed yet, a probe that ran out of time or found no network, a CLI that may answer without its own sign-in, a peer that does not answer or is too old to tell | yes |
 | `limited` | what could answer rests after a credit, quota, rate or transport failure; `limited` says which, why and until when | yes, it may be back sooner |
 | `key-refused` | nothing is left but gateway providers that refused their key (`refused`) | no |
-| `needs-claude` | the gateway has models, and Claude Code is not installed | no |
+| `needs-claude` | only from an older peer, whose gateway has models and no Claude Code to run them | no |
 | `signed-out` | a CLI is installed, and none is signed in and used by a runtime | no |
 | `none` | no CLI and no gateway model | no |
 
