@@ -17,7 +17,16 @@ export type TalkMenuItem = {
   disabled?: boolean;
   /** A line above it. */
   apart?: boolean;
-  sub?: { items: TalkMenuItem[]; foot?: string };
+  /** The heading of a part of the list, not a choice: with `sub`, its hint is the button that opens it. */
+  head?: boolean;
+  /** A second line under its name. */
+  says?: string;
+  /** In place of a choice: a line with a control of its own. */
+  body?: ReactNode;
+  /** `label`: the sub-menu's own title, when it is not the row's. */
+  sub?: { items: TalkMenuItem[]; foot?: string; label?: string };
+  /** In a sub-menu: picking it goes back to the first page instead of closing the menu. */
+  back?: boolean;
   onPick?: () => void;
 };
 
@@ -32,7 +41,7 @@ export function menuRoom(over: number, under: number, up: boolean): { up: boolea
 /** The rows whose label or title holds every word of `q`, case ignored. */
 export function findItems(items: TalkMenuItem[], q: string): TalkMenuItem[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  return items.filter((i) => words.every((w) => `${i.label} ${i.title ?? ""}`.toLowerCase().includes(w)));
+  return items.filter((i) => !i.head && words.every((w) => `${i.label} ${i.title ?? ""}`.toLowerCase().includes(w)));
 }
 
 /** A button and the menu under it (or over it, with `up`): arrows, Escape, a click outside. It stays inside the window and scrolls. */
@@ -67,7 +76,7 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
   const trigger = useRef<HTMLButtonElement>(null);
   const rows = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(".tk-menu button:not(:disabled)") ?? [])];
   const open = page !== null;
-  const parent = items.find((i) => i.key === page && i.sub);
+  const parent = [...items, ...tail].find((i) => i.key === page && i.sub);
   const [whole, setWhole] = useState(false);
   const [q, setQ] = useState("");
   const field = useRef<HTMLInputElement>(null);
@@ -93,6 +102,12 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
     addEventListener("resize", measure);
     return () => removeEventListener("resize", measure);
   }, [open, up]);
+  useLayoutEffect(() => {
+    // The choice in force is in sight, also in a list longer than the room it has. Only the menu scrolls, not the page.
+    const on = root.current?.querySelector<HTMLElement>(".tk-menu-row[aria-checked=true]");
+    const menu = on?.closest<HTMLElement>(".tk-menu");
+    if (on && menu) menu.scrollTop = Math.max(0, on.offsetTop + on.offsetHeight / 2 - menu.clientHeight / 2);
+  }, [page, room?.height]);
   useEffect(() => {
     // The first of those "More" brought, in the place it had.
     if (whole && first !== undefined) rows()[first]?.focus({ preventScroll: true });
@@ -113,18 +128,26 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
   };
   const pick = (i: TalkMenuItem) => {
     if (i.sub) return setPage(i.key);
-    close();
+    if (i.back) setPage("");
+    else close();
     i.onPick?.();
   };
-  const row = (i: TalkMenuItem) => (
+  const more = <Glyph name="chevron" size={11} className="tk-menu-more" />;
+  const head = (i: TalkMenuItem) => (
+    <div key={i.key} className="tk-menu-head" role="presentation">
+      <b>{i.label}</b>
+      {i.sub ? <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => pick(i)}><span>{i.hint}</span>{more}</button> : i.hint && <small>{i.hint}</small>}
+    </div>
+  );
+  const row = (i: TalkMenuItem) => (i.head ? head(i) : i.body ? <div key={i.key} role="presentation">{i.body}</div> : (
     <button key={i.key} type="button" role={i.selected === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.selected} aria-haspopup={i.sub ? "menu" : undefined} disabled={i.disabled} title={i.title} className={`tk-menu-row${i.apart ? " apart" : ""}`} onClick={() => pick(i)}>
       {i.lead}
-      <span className="tk-menu-label">{i.label}</span>
+      <span className="tk-menu-label">{i.label}{i.says && <em>{i.says}</em>}</span>
       {i.hint && <small>{i.hint}</small>}
-      {i.sub && <Glyph name="chevron" size={11} className="tk-menu-more" />}
+      {i.sub && more}
       {i.selected && <Glyph name="check" size={13} weight={1.8} className="tk-menu-check" />}
     </button>
-  );
+  ));
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!open || imeKey(e)) return;
     if (e.key === "Escape") {
@@ -162,10 +185,10 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
               <input ref={field} type="search" value={q} placeholder={search.label} aria-label={search.label} spellCheck={false} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
             </div>
           )}
-          <div role="menu" aria-label={parent?.label ?? label}>
+          <div role="menu" aria-label={parent?.sub?.label ?? parent?.label ?? label}>
             {parent && (
               <button type="button" role="menuitem" className="tk-menu-row tk-menu-back" aria-label={t("talk.back")} onClick={() => setPage("")}>
-                <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.label}</span>
+                <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.sub?.label ?? parent.label}</span>
               </button>
             )}
             {shown.map(row)}

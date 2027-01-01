@@ -28,7 +28,7 @@ import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, forgottenRun, runResponse, watchResponse } from "./runtime.ts";
 import { SentMessages, requestIdIn } from "./sent.ts";
-import { GATEWAY_RUNTIME, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
+import { gatewayModelOf, isGatewayRuntime, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { namedImage, SENT_ID_RE, sentId, sentImage } from "../runtimes/sent-images.ts";
@@ -993,7 +993,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
-        const tier = selectedName !== GATEWAY_RUNTIME && (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
+        const tier = !isGatewayRuntime(selectedName) && (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;

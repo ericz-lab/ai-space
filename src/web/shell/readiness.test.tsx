@@ -17,16 +17,16 @@ const OUT = { installed: true, signedIn: false, configured: true };
 const r = (state: ReadinessState, clis: ReadinessCli[], over: Partial<Readiness> = {}): Readiness => ({ machine: "", state, canSend: false, clis, refused: [], ...over });
 const keys = (x: Readiness, others = false) => setupRows(x, others).map((row) => `${row.key}:${row.act?.kind ?? "none"}`);
 
-test("accounts first, what is installed before what is not, the key always in sight", () => {
-  expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["claude:install", "codex:install", "key:settings"]);
-  expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "claude:install", "key:settings"]);
+test("what is installed first, then the key, for which nothing is installed, then the subscriptions", () => {
+  expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["key:settings", "claude:install", "codex:install"]);
+  expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "key:settings", "claude:install"]);
   expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:use", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
-  expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:install", "codex:install", "dsh:none", "key:settings"]);
+  expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["key:settings", "claude:install", "codex:install", "dsh:none"]);
   // Whether it is signed in cannot be told: it is offered as it is, not sent to sign in.
   expect(keys(r("signed-out", [{ ...CLAUDE, installed: true }, { ...CODEX, ...OUT }]))).toEqual(["claude:use", "codex:command", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
-  expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:install", "codex:install", "key:settings"]);
+  expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "key:settings", "claude:install", "codex:install"]);
 });
 
 test("one that is here while runtimes.yaml names another path is said, and used only when asked", () => {
@@ -39,10 +39,10 @@ test("one that is here while runtimes.yaml names another path is said, and used 
 test("a refused key asks for another; the other ways are one press away", () => {
   const x = r("key-refused", [{ ...CLAUDE, ...OUT }, CODEX], { refused: [{ provider: "deepseek", vendor: "DeepSeek" }] });
   expect(keys(x)).toEqual(["deepseek:settings", "others:others"]);
-  expect(keys(x, true)).toEqual(["deepseek:settings", "claude:command", "codex:install", "key:settings"]);
+  expect(keys(x, true)).toEqual(["deepseek:settings", "claude:command", "key:settings", "codex:install"]);
 });
 
-test("a gateway without Claude Code asks for that first, and for no key: there is one", () => {
+test("an older peer's gateway without Claude Code asks for that first, and for no key: there is one", () => {
   expect(keys(r("needs-claude", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["claude:install", "codex:command"]);
 });
 
@@ -50,7 +50,7 @@ test("for the gateway, Claude Code is a program to install, with no word of an a
   const html = words(card(r("needs-claude", [CLAUDE])));
   expect(html).toBe("还差一步：安装 Claude Code 模型网关的模型由 Claude Code 来运行，不需要登录 Claude。 Claude Code 只需安装，不用登录。用的是模型网关里的模型和密钥。 安装 重新检查 以后再说");
   // Without a gateway it is the account that answers.
-  expect(words(card(r("none", [CLAUDE])))).toContain("Claude 账号 用 Claude 订阅，通过官方的 Claude Code。 安装并登录");
+  expect(words(card(r("none", [CLAUDE])))).toContain("Claude 订阅 要安装官方的 Claude Code，并登录。 安装并登录");
 });
 
 test("installing goes on to the sign-in, except for the gateway's Claude Code; a peer's is done on the peer", () => {
@@ -75,7 +75,7 @@ const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " 
 
 test("the card: its title, one row for each way, then to look again or put it away", () => {
   expect(words(card(r("signed-out", [{ ...CLAUDE, ...OUT }, CODEX])))).toBe(
-    "还差一步：登录 这台电脑上已经装了下面这些，登录一个就能开始。 Claude Code 已安装，未登录 登录 Claude ChatGPT 账号 用 ChatGPT 订阅，通过官方的 Codex。 安装并登录 API 密钥 DeepSeek、Kimi、智谱等，按用量付费。 填写密钥 重新检查 以后再说",
+    "还差一步：登录 这台电脑上已经装了下面这些，登录一个就能开始。 Claude Code 已安装，未登录 登录 Claude API 密钥 不用安装。DeepSeek、Kimi、智谱等，按用量付费。 填写密钥 ChatGPT 订阅 要安装官方的 Codex，并登录。 安装并登录 重新检查 以后再说",
   );
   expect(words(card(r("none", [CLAUDE]), { open: false }))).toBe("想做什么？ 还没有连上 AI，暂时不能对话。 现在连接");
 });

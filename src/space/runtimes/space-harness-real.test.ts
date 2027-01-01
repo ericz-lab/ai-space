@@ -24,7 +24,7 @@ const model = scriptedModel();
 /** What reached the vendor beside the body. */
 const keys: (string | null)[] = [];
 let vendor: ReturnType<typeof Bun.serve>, server: ReturnType<typeof Bun.serve>;
-let rt: RuntimeAdapter, registry: RuntimeRegistry;
+let rt: RuntimeAdapter, registry: RuntimeRegistry, link: ModelGateway["link"];
 const root = realpathSync(mkdtempSync(join(tmpdir(), "space-harness-real-")));
 const cwd = join(root, "project");
 const env = { ...process.env, ANTHROPIC_API_KEY: "sk-not-to-be-used" };
@@ -48,7 +48,7 @@ beforeAll(async () => {
   const gw = new ModelGateway({ config, log: () => {}, prices });
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createGatewayRoutes(gw), fetch: () => new Response("", { status: 404 }) });
   gw.listen(`http://127.0.0.1:${server.port}${GATEWAY_PREFIX}`);
-  registry = new RuntimeRegistry(parseRuntimesYaml("runtimes:\n  space: { kind: space-harness }\n", {}).config, { gateway: gw.link });
+  registry = new RuntimeRegistry(parseRuntimesYaml("runtimes:\n  space: { kind: space-harness }\n", {}).config, { gateway: (link = gw.link) });
   rt = registry.get("space")!;
   // What a project may hold that Bun would load into the harness itself.
   await Bun.write(join(cwd, "bunfig.toml"), 'preload = ["./p.ts"]\n');
@@ -63,12 +63,12 @@ afterAll(async () => {
 });
 
 type Ev = Record<string, unknown>;
-function turn(t: Partial<ChatTurn>, onEvent?: (ev: Ev, h: ChatHandle) => void) {
+function turn(t: Partial<ChatTurn>, onEvent?: (ev: Ev, h: ChatHandle) => void, on: RuntimeAdapter = rt) {
   const events: Ev[] = [];
   let sid: string | undefined;
   let handle!: ChatHandle;
   const done = new Promise<string | null>((resolve) => {
-    handle = rt.chat({ message: "hi", cwd, env, interactive: true, model: registry.resolve("space/basic").model, ...t }, {
+    handle = on.chat({ message: "hi", cwd, env, interactive: true, model: registry.resolve("space/basic").model, ...t }, {
       onEvent: (line) => {
         const ev = JSON.parse(line) as Ev;
         events.push(ev);
@@ -142,5 +142,22 @@ describe("space harness, for real", () => {
     const compacted = turn({ message: "/compact keep the number", command: "compact", sessionId: talk.sid() });
     expect(await compacted.done).toBeNull();
     expect(compacted.events.some((e) => e.subtype === "compact_boundary")).toBe(true);
+  });
+
+  test("with a key and no agent CLI: a picked model of the gateway is answered, its background calls by the same model", async () => {
+    const bare = new RuntimeRegistry({ runtimes: [] }, { gateway: link });
+    const pick = bare.gatewayChoices()!.models[0]!.value;
+    expect(pick).toBe("space_harness/ds/deepseek-flash");
+    const { runtime, model: named } = bare.resolve(pick);
+    script("Here without a CLI.");
+    const asked = model.requests.length;
+    const talk = turn({ message: "hello", model: named }, undefined, runtime);
+    expect(await talk.done).toBeNull();
+    expect(talk.result()).toMatchObject({ result: "Here without a CLI.", turn_cost_usd: expect.any(Number) });
+    expect(new Set(model.requests.slice(asked).map((r) => r.model))).toEqual(new Set(["deepseek-flash"]));
+    expect(await runtime.transcript!(cwd, talk.sid())).toHaveLength(2);
+    // Nothing answers in place of a model that was not named.
+    expect(await turn({ message: "hello", model: undefined }, undefined, runtime).done).toContain("no longer in the model gateway");
+    await bare.closeLive();
   });
 });

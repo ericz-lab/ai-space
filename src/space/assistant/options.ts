@@ -1,6 +1,6 @@
 import { type ChoiceOption, type LocalAgentChoices, supportsChatImages } from "../agents/api.ts";
 import type { PeerSnapshot } from "../peers/client.ts";
-import { GATEWAY_RUNTIME, gatewayModelGone, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
+import { gatewayModelGone, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { DEVELOPER_NAME, ENGINEER_NAME } from "../agents/builtin.ts";
 import type { AssistantChoice } from "./store.ts";
@@ -93,9 +93,16 @@ export function machinesFor(src: OptionSources, app: string, agent: string): Mac
   return out;
 }
 
-/** What a machine offers under a pick's value: a runtime's tier, or a model of its gateway. */
+/** What a machine offers under a pick's value: a runtime's tier, or a model of its gateway on a harness it has. */
 function offered(m: MachineOptions, value: string): { runtime: string; unavailable?: string } | undefined {
-  return m.models?.find((x) => x.value === value) ?? (m.gateway?.models.some((x) => x.value === value) ? { runtime: GATEWAY_RUNTIME } : undefined);
+  const tier = m.models?.find((x) => x.value === value);
+  if (tier) return tier;
+  const id = gatewayModelOf(value);
+  const runtime = value.slice(0, value.indexOf("/"));
+  const at = id ? m.gateway?.models.find((x) => x.model === id) : undefined;
+  // An older peer has the one runtime its values name.
+  if (!at || (at.value !== value && (!m.gateway?.runs?.[runtime] || m.gateway.runs[runtime] === m.gateway.missing))) return undefined;
+  return { runtime };
 }
 
 /** What a new chat runs on, given the machines (non-empty) and the stored pick. */

@@ -19,7 +19,7 @@ import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
-import { modelToStart, refusal } from "./ModelPill.tsx";
+import { modelToStart, onLastHarness, refusal } from "./ModelPill.tsx";
 import { StartSession } from "./start-session.ts";
 import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
@@ -164,7 +164,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const [edits, setEdits] = useState(false);
   const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
   // Nobody picked and the default is signed out: the button shows what stands in, and the message goes to that.
-  const settings = { model: forkOf ? choice.model ?? null : modelToStart(info, choice.model ?? info?.standIn ?? null), permission: permission ?? level, effort: choice.effort ?? null };
+  const settings = { model: forkOf ? choice.model ?? null : modelToStart(info, choice.model ?? onLastHarness(info?.standIn, info?.gateway)), permission: permission ?? level, effort: choice.effort ?? null };
 
   // The Space keeps the model picked for each agent on each machine (docs/assistant.md#choices-and-options), the
   // Developer's too; this browser keeps its last answer, so the box names it at once.

@@ -29,7 +29,7 @@ import { CliLogins, createCliLoginRoutes } from "./space/runtimes/login.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
 import { ClaudeSettingsFiles } from "./space/runtimes/claude-settings.ts";
-import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
+import { GATEWAY_RUNTIMES, gatewayPick, isGatewayRuntime } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
@@ -1095,14 +1095,18 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const run = runTokens.callerOf(token);
     return run === undefined || run === "stale" ? run : delegations.bindingOf(run);
   };
-  // What a conversation may run on, by name: the configured runtimes and the one of the gateway's own models, which no list names.
-  const chatRuntimes = () => [...runtimes.list(), ...[runtimes.get(GATEWAY_RUNTIME)].filter((r) => r !== undefined)];
+  // What a conversation may run on, by name: the configured runtimes and the two of the gateway's own models, which no list names.
+  const chatRuntimes = () => [...runtimes.list(), ...Object.values(GATEWAY_RUNTIMES).map((n) => runtimes.get(n)).filter((r) => r !== undefined)];
   // The models a team member, and an order topic, may take: this Space's chat runtimes and tiers.
   const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
+  const gatewayPicks = () => {
+    const g = runtimes.gatewayChoices();
+    return Object.entries(GATEWAY_RUNTIMES).filter(([kind]) => kind !== g?.missing).flatMap(([, runtime]) => (g?.models ?? []).map(({ model }) => ({ value: gatewayPick(model, runtime), runtime })));
+  };
   const orders = new OrdersService({
     delegations,
     // A topic's own pick may be a model of the gateway too.
-    modelOptions: () => [...chatModelOptions(), ...(runtimes.gatewayChoices()?.models ?? []).map(({ value }) => ({ value, runtime: GATEWAY_RUNTIME }))],
+    modelOptions: () => [...chatModelOptions(), ...gatewayPicks()],
     // A topic's conversation keeps its runtime: the chat route refuses another one on a session.
     sessionRuntime: (sid, agent) => sessions.get(agent, sid)?.runtime ?? undefined,
     // A topic led by a member (docs/orders.md#the-command-desk-as-built): its agent must be here; the runtime its
@@ -1185,7 +1189,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
     },
     price: (runtime, name) => {
-      if (runtime === GATEWAY_RUNTIME) return modelGateway.priceOf(name) ?? undefined;
+      if (isGatewayRuntime(runtime)) return modelGateway.priceOf(name) ?? undefined;
       const vendor = kindTraits(runtimes.get(runtime)?.kind)?.priceVendor;
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },

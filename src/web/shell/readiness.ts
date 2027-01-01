@@ -133,7 +133,7 @@ function cliRow(c: ReadinessCli, r: Readiness): SetupRow[] {
   if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login, ...(SIGN_IN[c.kind] ? { signIn: c.kind } : {}) } }];
   const from = INSTALL[c.kind];
   if (!known.title || !known.uses || !from) return [];
-  // The gateway's models run in a Claude Code nobody signed in to. A peer's is installed on the peer.
+  // An older peer's gateway models run in a Claude Code nobody signed in to. A peer's is installed on the peer.
   const signIn = r.state !== "needs-claude";
   const act: SetupRow["act"] = r.machine ? { kind: "page", label: "talk.setup.install", href: from.page } : { kind: "install", label: signIn ? "talk.setup.installSignIn" : "talk.setup.installOnly", runtime: c.kind };
   // There it is a program to install, not an account to have.
@@ -145,16 +145,18 @@ function cliRow(c: ReadinessCli, r: Readiness): SetupRow[] {
 const rank = (c: ReadinessCli) => (c.installed && c.signedIn !== false ? 0 : !c.installed ? 2 : CLIS[c.cli]?.login ? 1 : 3);
 
 /**
- * What the card offers, the best first. `others`: a refused key's card was asked for the other ways. Accounts
- * come before the key, and the key is always in sight: not everyone can have one of those accounts.
+ * What the card offers, the best first. `others`: a refused key's card was asked for the other ways. What is
+ * there and wants a sign-in comes first, then the key, for which nothing is installed, then what a subscription needs installed.
  */
 export function setupRows(r: Readiness, others: boolean): SetupRow[] {
   const refused = r.refused.map((p): SetupRow => ({ key: p.provider, mark: p.provider, name: p.vendor, says: "talk.setup.refused", act: { kind: "settings", label: "talk.setup.changeKey", section: "gateway" } }));
   if (r.state === "key-refused" && !others) return [...refused, { key: "others", title: "talk.setup.other", says: "talk.setup.otherSays", act: { kind: "others", label: "talk.setup.otherShow" } }];
   const order = Object.keys(CLIS);
-  const clis = [...r.clis].sort((a, b) => rank(a) - rank(b) || order.indexOf(a.cli) - order.indexOf(b.cli)).flatMap((c) => cliRow(c, r));
+  const sorted = [...r.clis].sort((a, b) => rank(a) - rank(b) || order.indexOf(a.cli) - order.indexOf(b.cli));
+  const rowsOf = (of: ReadinessCli[]) => of.flatMap((c) => cliRow(c, r));
+  const clis = rowsOf(sorted);
   if (r.state === "needs-claude") return clis.filter((c) => c.key === "claude" || c.act?.kind !== "install" && c.act?.kind !== "page").sort((a, b) => Number(b.key === "claude") - Number(a.key === "claude"));
-  return [...(r.state === "key-refused" ? refused : []), ...clis, { key: "key", title: "talk.setup.keyRow", says: "talk.setup.keyVendors", act: { kind: "settings", label: "talk.setup.enterKey", section: "gateway" } }];
+  return [...(r.state === "key-refused" ? refused : []), ...rowsOf(sorted.filter((c) => rank(c) < 2)), { key: "key", title: "talk.setup.keyRow", says: "talk.setup.keyVendors", act: { kind: "settings", label: "talk.setup.enterKey", section: "gateway" } }, ...rowsOf(sorted.filter((c) => rank(c) >= 2))];
 }
 
 /** The card's title and the line under it. `there`: the conversation runs on a computer other than the one in front of the person. */

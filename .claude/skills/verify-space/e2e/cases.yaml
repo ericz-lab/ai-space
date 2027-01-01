@@ -383,7 +383,7 @@ cases:
       - api: { path: /api/model/status, has: '"claude"' }
 
   - id: settings-gateway
-    title: Settings › Model gateway adds a vendor with its key alone, and opens its line
+    title: Settings › Model gateway adds a vendor with its key alone; a conversation offers its models and what runs them
     tags: [settings, gateway]
     steps:
       - goto: "/#/settings/gateway"
@@ -395,6 +395,15 @@ cases:
       - type: { into: ".gw-add input[placeholder^='https://api.deepseek.com']", text: "http://127.0.0.1:9" }
       - click: .gw-add .btn2.primary
       - see: role=button[name="Replace key"]
+      # Its models are in a conversation's menu, and what runs them is chosen from the heading there.
+      - goto: /
+      - click: .tk-model > button
+      - see: .tk-menu-head button
+      - click: .tk-menu-head button
+      - text: What runs API models
+      - see: 'role=menuitemradio[name^="Space"]'
+      - goto: "/#/settings/gateway"
+      - click: role=button[name^="DeepSeek"]
       - click: role=button[name="Remove"]
       - gone: ".gw-add"
 
