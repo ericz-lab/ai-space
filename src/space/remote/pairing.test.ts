@@ -62,5 +62,7 @@ test("a phone's name for itself is one short line", () => {
   expect(made[0]!.length).toBe(60);
   expect(deviceFromAgent("Mozilla/5.0 (Linux; Android 16; Pixel) Chrome/140 Mobile Safari/537.36")).toBe("Android · Chrome");
   expect(deviceFromAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140 Safari/537.36 AISpaceDesktop/0.6.4")).toBe("Mac · AI Space");
+  expect(deviceFromAgent("AISpaceMobile/1.4 (iPhone)")).toBe("iPhone · AI Space");
+  expect(deviceFromAgent("AISpaceMobile/1.4 (Android)")).toBe("Android · AI Space");
   expect(deviceFromAgent("curl/8")).toBe("Device");
 });
