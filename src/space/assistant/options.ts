@@ -49,7 +49,7 @@ export type Effective = {
 /** The part of the peer hub (peers/hub.ts) this reads. */
 export type PeerSource = {
   names(): string[];
-  get(name: string): { health(): string; error: string | undefined; snapshot: Pick<PeerSnapshot, "agents" | "inventory"> | undefined } | undefined;
+  get(name: string): { health(): string; error: string | undefined; snapshot: Pick<PeerSnapshot, "agents" | "implicitAgents" | "inventory"> | undefined } | undefined;
 };
 
 export type OptionSources = {
@@ -71,7 +71,8 @@ export function machinesFor(src: OptionSources, app: string, agent: string): Mac
     const client = src.peers?.get(peer);
     const snap = client?.snapshot;
     const listed = app === SPACE_APP && agent === DEVELOPER_NAME ? ENGINEER_NAME : agent;
-    const view = snap?.agents.find((a) => a.app === app && a.name === listed);
+    // An app without an agent is talked to through its assistant, which a snapshot keeps apart.
+    const view = [...(snap?.agents ?? []), ...(snap?.implicitAgents ?? [])].find((a) => a.app === app && a.name === listed);
     if (!client || !snap || !view) continue;
     const online = client.health() === "ok";
     // The peer's runtimes by kind, from its inventory, for the images rule; an older peer without one: no images.
