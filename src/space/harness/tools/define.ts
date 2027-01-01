@@ -26,7 +26,8 @@ export type InputOf<P extends Params> = { [K in keyof P as P[K]["required"] exte
 
 type Definition<P extends Params> = {
   name: string;
-  description: string;
+  /** As a function: for an agent that has the tools it says yes to. */
+  description: string | ((has: (tool: string) => boolean) => string);
   params: P;
   /** What one parameter cannot tell alone: undefined when the input is fine, else what is wrong with it. */
   check?(input: InputOf<P>): string | undefined;
@@ -99,21 +100,33 @@ export function parseInput<const P extends Params>(tool: string, params: P, inpu
   return { ok: true, input: out as InputOf<P> };
 }
 
+/** What was sent under names the tool does not have, as models do that know another harness: left out in silence, a longer timeout or a range of lines would seem to have counted. Nothing, or false, asks for nothing. */
+function unknownIn(params: Params, input: unknown): string {
+  const known = new Set(Object.entries(params).flatMap(([name, p]) => [name, ...(p.also ?? [])]));
+  const names = Object.entries(inputFields(input) ?? {}).flatMap(([name, v]) => (known.has(name) || v === undefined || v === null || v === "" || v === false ? [] : [name.slice(0, 60)]));
+  return names.length ? `no parameter ${names.slice(0, 5).map((n) => `"${n}"`).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}` : "";
+}
+
 export function defineTool<const P extends Params>(def: Definition<P>): Tool {
+  const { description } = def;
   return {
     name: def.name,
-    description: def.description,
+    ...(typeof description === "string" ? { description } : { description: description(() => true), describe: description }),
     schema: schemaOf(def.params),
     parse(input) {
-      const parsed = parseInput(def.name, def.params, input);
-      if (!parsed.ok) return parsed;
+      const parsed = parseInput(def.name, def.params, input), unknown = unknownIn(def.params, input);
+      if (!parsed.ok) return unknown ? { ok: false, error: `${parsed.error} It has ${unknown}.` } : parsed;
       const wrong = def.check?.(parsed.input);
-      return wrong ? { ok: false, error: `${def.name} was not run. ${wrong}` } : parsed;
+      if (wrong) return { ok: false, error: `${def.name} was not run. ${wrong}` };
+      return unknown ? { ...parsed, note: `${def.name} has ${unknown}, so that was ignored. It takes ${Object.keys(def.params).join(", ")}.` } : parsed;
     },
     access: (input, ctx) => def.access(input as InputOf<P>, ctx),
     ...(def.parallel ? { parallel: (input: unknown) => def.parallel === true || !!def.parallel?.(input as InputOf<P>) } : {}),
     run: (input, ctx) => def.run(input as InputOf<P>, ctx),
   };
 }
+
+/** The lines of a description, without those that are false. */
+export const lines = (...all: (string | false)[]): string => all.filter((l) => l !== false).join("\n");
 
 export const failed = (content: string, detail?: unknown): ToolOutcome => ({ content, isError: true, ...(detail === undefined ? {} : { detail }) });

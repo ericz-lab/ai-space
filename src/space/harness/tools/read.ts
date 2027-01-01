@@ -5,7 +5,7 @@ import { sniffImage } from "../../model/images.ts";
 import { cutText } from "../../text.ts";
 import { missingFile, pathIn, roomFor, sawLines, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
-import { defineTool, failed } from "./define.ts";
+import { defineTool, failed, lines } from "./define.ts";
 
 const MAX_LINES = 2000;
 const MAX_LINE = 2000;
@@ -151,12 +151,14 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
 
 export const readTool = defineTool({
   name: "Read",
-  description: `Reads a file: text, or a picture (PNG, JPEG, GIF, WebP).
-- Text comes as numbered lines: the number, a tab, then the line. The number and the tab are not in the file; leave them out of Edit.
-- One call shows up to ${MAX_LINES} lines. When a file is longer, the end of the result says which offset to go on with.
-- Read a file before you Edit it or Write over it.
-- To read several files, call Read for all of them in one answer.
-- It does not list directories: use Glob. To find where something is, use Grep.`,
+  description: (has) => lines(
+    "Reads a file: text, or a picture (PNG, JPEG, GIF, WebP).",
+    `- Text comes as numbered lines: the number, a tab, then the line. The number and the tab are not in the file${has("Edit") ? "; leave them out of Edit" : ""}.`,
+    `- One call shows up to ${MAX_LINES} lines. When a file is longer, the end of the result says which offset to go on with.`,
+    has("Edit") && has("Write") && "- Read a file before you Edit it or Write over it.",
+    "- To read several files, call Read for all of them in one answer.",
+    `- It does not list directories${has("Glob") ? ": use Glob" : ""}.${has("Grep") ? " To find where something is, use Grep." : ""}`,
+  ),
   params: {
     file_path: { type: "string", required: true, about: "The file's path. An absolute path is safest.", also: ["path", "filePath", "file", "filename"] },
     offset: { type: "integer", min: 1, about: "The line to start from, counted from 1. Leave it out to start at the beginning." },

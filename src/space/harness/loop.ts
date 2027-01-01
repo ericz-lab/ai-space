@@ -134,7 +134,10 @@ export function addUsage(to: TokenUsage, more: TokenUsage): void {
 }
 
 export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
-export const specsOf = (tools: Tool[]): ToolSpec[] => tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
+export function specsOf(tools: Tool[]): ToolSpec[] {
+  const names = new Set(tools.map((t) => t.name));
+  return tools.map((t) => ({ name: t.name, description: t.describe?.((name) => names.has(name)) ?? t.description, input_schema: t.schema }));
+}
 const rawText = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n");
 
 export async function runLoop(o: LoopOptions): Promise<LoopResult> {
@@ -456,7 +459,7 @@ class Calls {
     if (unparsed) return failed(unparsed);
     const parsed = tool.parse(use.input);
     if (!parsed.ok) return failed(`${tool.name} was not run, its input cannot be used: ${parsed.error}`);
-    let input = parsed.input;
+    let { input, note } = parsed;
     let access = tool.access(input, ctx);
     let verdict = await o.permissions.decide(tool.name, input, access);
     if (verdict.decision === "deny") return failed(verdict.reason);
@@ -466,7 +469,7 @@ class Calls {
     if (before?.input !== undefined) {
       const again = tool.parse(before.input);
       if (!again.ok) return failed(`${tool.name} was not run: a hook changed its input into one that cannot be used: ${again.error}`);
-      input = again.input;
+      ({ input, note } = again);
       access = tool.access(input, ctx);
       verdict = await o.permissions.decide(tool.name, input, access);
       if (verdict.decision === "deny") return failed(verdict.reason);
@@ -482,7 +485,7 @@ class Calls {
       if (answer.updatedInput !== undefined) {
         const again = tool.parse(answer.updatedInput);
         if (!again.ok) return failed(`${tool.name} was not run, the input given back cannot be used: ${again.error}`);
-        input = again.input;
+        ({ input, note } = again);
         access = tool.access(input, ctx);
         const now = await o.permissions.decide(tool.name, input, access);
         if (now.decision === "deny") return failed(now.reason);
@@ -495,7 +498,7 @@ class Calls {
     // `sed -i … && bun test` has changed something also when it fails.
     if ((WORKERS.has(tool.name) || mayChange(access)) && (!outcome.isError || access.kind === "command")) this.changing.add(use);
     const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
-    const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
+    const notes = [note, before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
     return notes.length ? { ...outcome, content: withNote(outcome.content, notes.join("\n")) } : outcome;
   }
 

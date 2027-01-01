@@ -116,13 +116,19 @@ export function loadAgentKinds(home: string, cwd: string): AgentKind[] {
 
 /** Only the conversation's own agent talks to the person and starts sessions and swarms. */
 const TOP_ONLY = new Set(["AskUserQuestion", "ExitPlanMode", "StartSession", "ListSessions", "Swarm", "Board"]);
-const WRITES = new Set(["Write", "Edit", "NotebookEdit", "Agent", "KillShell"]);
+/** Not for one that only reads: tools that change something, and those for commands in the background, of which it starts none. */
+const WRITES = new Set(["Write", "Edit", "NotebookEdit", "Agent", "BashOutput", "KillShell"]);
 
 /** Bash for an agent that only reads. The check is here and not a permission: no mode and no rule of the parent lifts it. */
 function readingBash(bash: Tool): Tool {
+  // What it could not use is not offered: nothing runs in the background, and there is nothing to commit.
+  const reading = (description: string) => `${description.split("\n").filter((l) => !/run_in_background|^- Do not commit/.test(l)).join("\n")}\n\nYou may only run commands that read (ls, cat, git log, git diff, …). A command that changes something is refused.`;
+  const { run_in_background: _, ...properties } = bash.schema.properties;
   return {
     ...bash,
-    description: `${bash.description}\n\nYou may only run commands that read (ls, cat, git log, git diff, …). A command that changes something is refused.`,
+    description: reading(bash.description),
+    describe: (has) => reading(bash.describe?.(has) ?? bash.description),
+    schema: { ...bash.schema, properties },
     parse(input) {
       const parsed = bash.parse(input);
       if (!parsed.ok) return parsed;

@@ -43,6 +43,17 @@ describe("input", () => {
     expect(parseInput("Write", { content: { type: "string", required: true, about: "Text" } }, { content: { a: 1 } })).toEqual({ ok: true, input: { content: '{\n  "a": 1\n}' } });
   });
 
+  test("what the tool does not know is ignored, but not in silence", () => {
+    const note = (input: unknown) => {
+      const r = readTool.parse(input);
+      return r.ok ? r.note : r.error;
+    };
+    expect(note({ file_path: "a.ts", start_line: 10, end_line: 12 })).toBe('Read has no parameter "start_line", "end_line", so that was ignored. It takes file_path, offset, limit.');
+    expect(note({ path: "a.ts", pages: "", encoding: null, raw: false })).toBeUndefined();
+    const edits = editTool.parse({ file_path: "a", edits: [{ old_string: "x", new_string: "y" }] });
+    expect(edits.ok ? "" : edits.error).toMatch(/old_string is missing.* It has no parameter "edits"\.$/);
+  });
+
   test("what has none is refused in words that help", () => {
     const wrong = (tool: typeof readTool, input: unknown) => {
       const r = tool.parse(input);
@@ -193,6 +204,19 @@ describe("Edit", () => {
     expect(await edit("n = ", "k = ")).toMatchObject({ isError: true, text: expect.stringContaining("2 times (lines 1, 3)") });
     expect((await edit("n = ", "k = ", { replace_all: "true" })).text).toContain("Replaced 2 places");
     expect(await text(path)).toBe("k = 1\nm = 2\nk = 3\n");
+  });
+
+  test("shows every place it replaced as it is now, up to a limit", async () => {
+    const { edit } = await editing(Array.from({ length: 30 }, (_, i) => (i % 10 === 4 ? "old()" : `line ${i + 1}`)).join("\n"));
+    const got = await edit("old()", "a()\nb()", { replace_all: true });
+    expect(got.text).toEndWith("They now read:\n4\tline 4\n5\ta()\n6\tb()\n7\tline 6\n[…]\n15\tline 14\n16\ta()\n17\tb()\n18\tline 16\n[…]\n26\tline 24\n27\ta()\n28\tb()\n29\tline 26");
+    // Places side by side are shown once, and one line with many of them is one row.
+    const near = await editing("x x\nx\nend\n");
+    expect((await near.edit("x", "y", { replace_all: true })).text).toEndWith("Replaced 3 places in " + near.path + ". They now read:\n1\ty y\n2\ty\n3\tend");
+    const many = await editing("x\n-\n-\n-\n".repeat(1000));
+    const all = (await many.edit("x", "y", { replace_all: true })).text;
+    expect(all).toMatch(/\n\[\d+ more places, not shown\]$/);
+    expect(all.split("\n").length).toBeLessThan(50);
   });
 
   test("places that overlap are two places", async () => {

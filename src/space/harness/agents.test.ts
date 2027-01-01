@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { loadAgentKinds, toolsFor } from "./agents.ts";
 import { createJobs } from "./jobs.ts";
+import { specsOf } from "./loop.ts";
 import { takeMail } from "./mail.ts";
 import { forAgent, testTeam } from "./testing-team.ts";
 import { lastWords, type ScriptedStep } from "./testing-model.ts";
 import { bashTool, killShellTool } from "./tools/bash.ts";
 import { defineTool } from "./tools/define.ts";
+import { baseTools } from "./tools/index.ts";
 import { writeTool } from "./tools/write.ts";
 import { ModelError, type PermissionMode, type Tool } from "./types.ts";
 
@@ -111,6 +113,20 @@ describe("what an agent may use", () => {
     expect(names(toolsFor(kind("explore"), all, { depth: 1, board: false }))).toEqual(["Read", "Grep", "Bash", "TodoWrite", "SendMessage"]);
     expect(names(toolsFor({ ...kind("general"), tools: ["Read", "Edit(src/**)", "Swarm"] }, all, { depth: 1, board: false }))).toEqual(["Read", "Edit", "SendMessage"]);
     expect(names(toolsFor({ ...kind("general"), without: ["Bash", "Agent"] }, [plain("Bash"), plain("Read")], { depth: 1, board: false }))).toEqual(["Read"]);
+  });
+
+  test("is told only of tools it has", () => {
+    const own = baseTools();
+    const told = (tools: Tool[]) => specsOf(tools).map((s) => JSON.stringify([s.description, s.input_schema])).join("\n");
+    // With all of them each description is whole.
+    expect(specsOf(own).map((s) => s.description)).toEqual(own.map((t) => t.description));
+    expect(told(own)).toContain("Edit (not sed), Write (not echo or a heredoc), Grep and Glob (not grep, find or ls)");
+    for (const name of ["explore", "plan"]) {
+      const said = told(toolsFor(kind(name), own, { depth: 1, board: false }));
+      expect(said).not.toMatch(/\b(?:Edit|Write|KillShell|BashOutput)\b|run_in_background/);
+      expect(said).toContain("Read (not cat), Grep and Glob (not grep, find or ls).");
+    }
+    expect(told([bashTool])).not.toMatch(/\b(?:Read|Edit|Write|Grep|Glob)\b/);
   });
 
   test("one that only reads cannot change anything with Bash", async () => {

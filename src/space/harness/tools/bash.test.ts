@@ -5,7 +5,7 @@ import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
-import { bashOutputTool, bashTool, commandEnv, endCommands, freshTemp, killShellTool, stopCommands } from "./bash.ts";
+import { bashOutputTool, bashTool, commandEnv, endCommands, freshTemp, killShellTool, startedBeside, stopCommands } from "./bash.ts";
 import { readTool } from "./read.ts";
 
 const made: { root: string; home: string }[] = [];
@@ -114,6 +114,45 @@ describe("Bash", () => {
     expect(alive(Number(got.text.split("\n")[1]))).toBe(false);
   });
 
+  // Windows has no gentle end, so there all of it ends.
+  test.skipIf(WINDOWS)("a timeout leaves the server that was started before, and ends the rest", async () => {
+    // Each its own way to start one, and what is in the foreground then; the last does not listen.
+    const ways: [string, string][] = [
+      ["sleep 30 >/dev/null & echo $!", "sleep 31"],
+      ["(sleep 30 >/dev/null & echo $!)", "sleep 31 | cat"],
+      ["cd /; (sleep 30; true) & echo $!; cd - >/dev/null", "while :; do sleep 0.05; done"],
+      ["sleep 30 & echo $!", "(trap '' TERM; while :; do sleep 0.05; done)"],
+    ];
+    await Promise.all(ways.map(async ([server, then]) => {
+      const ctx = fresh();
+      const got = await call(bashTool, { command: `${server}; sh -c 'echo $$; exec "$@"' - bash -c ${JSON.stringify(then).replaceAll("$", "\\$")}`, timeout: 900 }, ctx);
+      const [kept, ended] = got.text.split("\n").map(Number);
+      expect(got.isError).toBe(true);
+      expect(got.text).toContain("The command was stopped after 0.9 s, its timeout.");
+      expect(got.text).toContain("Something the command started is still running.");
+      expect({ server, kept: alive(kept!), ended: alive(ended!) }).toEqual({ server, kept: true, ended: false });
+      const id = /shell_id "(\d+)"/.exec(got.text)![1]!;
+      expect((await call(killShellTool, { shell_id: id }, ctx)).text).toStartWith("Stopped");
+      expect(await eventually(() => !alive(kept!))).toBe(true);
+    }));
+  });
+
+  test.skipIf(WINDOWS)("a timeout ends all when the shell cannot say what it started", async () => {
+    await Promise.all(["trap 'echo mine' EXIT; sleep 31", "exec sleep 31", "trap '' TERM; while :; do sleep 0.05; done"].map(async (then) => {
+      const got = await call(bashTool, { command: `sleep 30 & echo $!; ${then}`, timeout: 700 }, fresh());
+      expect(got.text).not.toContain("still running");
+      expect(await eventually(() => !alive(Number(got.text.split("\n")[0])))).toBe(true);
+    }));
+  });
+
+  test("what a shell says of its jobs is read", () => {
+    const pipe = "[1]+  6120 Running                 sleep 31\n      6121                       | sleep 33 &\n[2]   6122 Running                 sleep 32\n      6123                       | sleep 34\n";
+    expect(startedBeside(`sleep\n${pipe}`)).toEqual([6120, 6121]);
+    expect(startedBeside(`wait\n${pipe}`)).toEqual([]);
+    expect(startedBeside("curl\n[1]-  61 Running                 bun x.ts &  (wd: ~/a b)\n[2]+  62 Running                 sh -c 'a &'\n")).toEqual([61]);
+    expect(startedBeside("")).toEqual([]);
+  });
+
   // Not on Windows, whose runner now and then stalls for longer than the time there is.
   test.skipIf(WINDOWS)("a command that ended in time is not timed out while its last output is read", async () => {
     // What it leaves behind writes on, so its output is read for up to a second more, past the deadline.
@@ -193,6 +232,7 @@ describe("Bash", () => {
     const got = await call(bashTool, { command: `(while :; do echo tick; sleep 0.05; done) & ${pidOf("$!")}` }, ctx);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(got.text).toContain("is still running");
+    expect(got.text).toContain("It ends when this conversation is closed");
     const pid = Number(/^\d+$/m.exec(got.text)![0]), path = /goes to (\S+)\. KillShell/.exec(got.text)![1]!;
     const size = Bun.file(path).size;
     await Bun.sleep(200);
@@ -295,6 +335,7 @@ describe("background", () => {
     const got = await call(bashTool, { command: "echo one; sleep 0.3; echo two; exit 4 &", description: "Count", run_in_background: true }, ctx);
     const id = /as (bash_\w+)\./.exec(got.text)![1]!;
     expect(jobs.list()).toMatchObject([{ id, kind: "bash", description: "Count", status: "running" }]);
+    expect(got.text).toContain("It ends when this conversation is closed");
     await Bun.sleep(120);
     expect((await call(bashOutputTool, { bash_id: id }, ctx)).text).toMatch(/still running .*\n\none$/s);
     const rest = await call(bashOutputTool, { bash_id: id, wait: 5 }, ctx);
@@ -308,14 +349,15 @@ describe("background", () => {
     const jobs = createJobs({ onReport: (_, r) => void reports.push(r) }), ctx = fresh({ jobs });
     const got = await call(bashTool, { command: `${pidOf("$$")}; sleep 30`, run_in_background: true }, ctx);
     const id = /as (bash_\w+)\./.exec(got.text)![1]!;
-    await Bun.sleep(100);
+    // Not read too early: nothing said yet is the number 0, and that one always runs.
+    expect(await eventually(() => /^\d+\s/.test(jobs.output(id) ?? ""))).toBe(true);
     const pid = Number(jobs.output(id));
+    expect(pid).toBeGreaterThan(0);
     expect(alive(pid)).toBe(true);
     expect((await call(killShellTool, { shell_id: "bash_1" }, ctx)).text).toContain(`${id} (${pidOf("$$")}; sleep 30, running)`);
     expect((await call(killShellTool, { bash_id: id }, ctx)).text).toContain("Stopped");
     await jobs.stopAll();
-    await Bun.sleep(100);
-    expect(alive(pid)).toBe(false);
+    expect(await eventually(() => !alive(pid), 2000)).toBe(true);
     expect(reports).toEqual([]);
     expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: stopped");
   });
