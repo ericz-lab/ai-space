@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
-import { captureProcessor, LiveVoice, voiceLanguage, type VoiceNote, VoiceTranscript, wavOf } from "./voice.ts";
+import { captureProcessor, LiveVoice, partsOf, voiceLanguage, type VoiceNote, VoiceTranscript, wavOf } from "./voice.ts";
 
 test("partials replace drafts, finals commit once, empty finals clear drafts", () => {
   const transcript = new VoiceTranscript("Existing text ");
@@ -370,6 +370,24 @@ test("the 90 seconds: said before they are up and when they are, and the last wo
   r.hear({ type: "final", segment_id: 0, text: "The last words." });
   r.hear({ type: "done" });
   expect([r.states.at(-1), r.texts.at(-1), r.notes.at(-1)]).toEqual(["idle", "Before The last words.", { kind: "limit", max: 90 }]);
+});
+
+test("the Space's own length holds from ready on, counted from what is recorded", async () => {
+  const after = longWaits();
+  const r = await recording();
+  r.say(100);
+  r.hear({ type: "ready", max_seconds: 2700, dictation_seconds: 2400 });
+  after(2_380_000);
+  expect(r.notes.at(-1)).toEqual({ kind: "ending", n: 10, max: 2400 });
+  after(10_000);
+  expect([r.states.at(-1), r.notes.at(-1)]).toEqual(["transcribing", { kind: "limit", max: 2400 }]);
+});
+
+test("a long recording is cut into parts, in order and whole", () => {
+  const frames = Array.from({ length: 7 }, () => new ArrayBuffer(100));
+  expect(partsOf(frames, 300).map((p) => p.length)).toEqual([3, 3, 1]);
+  expect(partsOf(frames, 300).flat()).toEqual(frames);
+  expect(partsOf(frames, 10_000)).toHaveLength(1);
 });
 
 test("stopped in the last ten seconds, nothing is left to say", async () => {
