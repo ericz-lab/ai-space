@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -86,6 +87,12 @@ internal fun VoiceButton(
         if (granted) toggle() else voice.error = microphone
     }
     val listening = voice.recording || voice.starting
+    // A long recording outlives the screen's own timeout.
+    val view = LocalView.current
+    DisposableEffect(voice.recording) {
+        if (voice.recording) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
     when {
         voice.transcribing -> CircularProgressIndicator(modifier.size(size - 4.dp), strokeWidth = 2.dp, color = AiTheme.tokens.secondaryText)
         voice.available || voice.busy -> Icon(

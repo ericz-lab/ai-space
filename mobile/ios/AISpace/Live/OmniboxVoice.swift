@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import os
+import UIKit
 
 /// 50 s of 16 kHz PCM16 captured and not yet sent; the transcriber accepts 60 s pending.
 private let maxVoiceBacklog = 50 * 32000
@@ -40,6 +41,7 @@ final class OmniboxVoice: ObservableObject {
     private var audio: AsyncStream<Data>.Continuation?
     private var captured: AsyncStream<Data>?
     private var ready = false
+    private var began = Date()
     /// Bytes captured and not yet sent, the clip, and whether the live stream takes audio.
     private var held: OSAllocatedUnfairLock<HeldAudio>?
     private var transcript = VoiceTranscript(prefix: "")
@@ -83,6 +85,7 @@ final class OmniboxVoice: ObservableObject {
             do {
                 try capture(generation: generation)
                 starting = false; recording = true
+                began = Date()
                 timeout(90, generation: generation, stopRecording: true)
                 var url = URLComponents(url: api.url("/api/voice/realtime"), resolvingAgainstBaseURL: true)!
                 url.scheme = url.scheme == "https" ? "wss" : "ws"
@@ -116,6 +119,9 @@ final class OmniboxVoice: ObservableObject {
                             ready = true
                             // Live from here: the clip is not needed.
                             held?.withLock { $0.clip = nil }
+                            if let most = event.dictation_seconds, most > 0, recording {
+                                timeout(UInt64(max(1, most - Date().timeIntervalSince(began))), generation: generation, stopRecording: true)
+                            }
                             send(generation: generation)
                         }
                     case "partial", "final":
@@ -228,6 +234,8 @@ final class OmniboxVoice: ObservableObject {
             }
         }
         try engine.start()
+        // A long recording outlives the screen's own timeout.
+        UIApplication.shared.isIdleTimerDisabled = true
     }
 
     /// Once the transcriber is ready: what was held goes first, then live audio, then stop.
@@ -250,6 +258,7 @@ final class OmniboxVoice: ObservableObject {
     }
 
     private func releaseAudio() {
+        if engine != nil { UIApplication.shared.isIdleTimerDisabled = false }
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         engine = nil
@@ -292,4 +301,6 @@ private struct VoiceEvent: Decodable {
     var segment_id: Int?
     var text: String?
     var message: String?
+    /// `ready`: how long this recording may be, as the Space is set (docs/speech.md); an older one does not say.
+    var dictation_seconds: Double?
 }
