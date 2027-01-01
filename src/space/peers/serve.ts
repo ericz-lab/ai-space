@@ -3,7 +3,7 @@ import { array, decodeValue, fieldsOrNull, number, object, string } from "../dec
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
 import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
-import { bearer, tokenEquals } from "../auth/caller.ts";
+import { bearer, requestConnection, tokenEquals } from "../auth/caller.ts";
 import { bridge, wantsWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";
@@ -107,6 +107,11 @@ export type PeerServeOptions = {
   id?: string;
   /** Package grants use a separate channel; legacy credentials must not inherit their access. */
   allowApp?: (app: string) => boolean;
+  /**
+   * Whether the package connection `connection` may talk with the agents of `app`, one `allowApp` keeps out: its owner
+   * shares the app with that Space and lets it run agents here. Asked at each request; the legacy channel never is.
+   */
+  talksWith?: (connection: string, app: string) => boolean;
   /** Whether an app is still here. The conversations a removed one left are the owner's alone: it may have been a package, which `allowApp` can no longer tell. */
   hasApp?: (app: string) => boolean;
   panel: Routes;
@@ -163,6 +168,7 @@ export type PeerServeOptions = {
 };
 
 const PROXY_TIMEOUT_MS = 60_000;
+const NOT_SHARED = "application is not shared through legacy peers";
 
 /** What `sharedFix` reads of the feedback routes' answers. */
 const feedbackRows = object({ items: array(object({ id: number, app: string, status: string })) });
@@ -184,20 +190,30 @@ export function createPeerServeRoutes(opts: PeerServeOptions): Routes {
 /**
  * Every `/api/peer/*` route without the bearer check: whoever calls them has been let in already (the
  * HTTPS token, or a connection's scope). What else applies is applied here, the same for both: the apps
- * `allowApp` keeps out (installed packages, which a connection shares by its own grant), the options
+ * `allowApp` keeps out (installed packages, which a connection shares by its own grant; that grant together with
+ * the `agents` scope opens the conversations with their agents, `talksWith`, and nothing else here), the options
  * left unset (no terminal unless it is enabled, no model routes unless `SPACE_PEER_MODEL` names runtimes).
  */
 export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): Routes {
-  const guard =
+  const guarded =
+    (allowed: (app: string, req: Request) => boolean) =>
     (h: Handler): Handler =>
     async (req, server) => {
-      if (req.params.app && opts.allowApp?.(req.params.app) === false) return json({ ok: false, error: "application is not shared through legacy peers" }, 403);
+      if (req.params.app && !allowed(req.params.app, req)) return json({ ok: false, error: NOT_SHARED }, 403);
       try {
         return await h(req, server);
       } catch (e) {
         return json({ ok: false, error: (e as Error).message ?? String(e) }, 400);
       }
     };
+  const guard = guarded((app) => opts.allowApp?.(app) !== false);
+  /** An app's agents: also those of a package the caller's connection may talk with. */
+  const talks = (app: string, req: Request): boolean => {
+    if (opts.allowApp?.(app) !== false) return true;
+    const connection = requestConnection(req);
+    return connection !== undefined && opts.talksWith?.(connection, app) === true;
+  };
+  const talkGuard = guarded(talks);
 
   /** What grows with the Space goes gzipped to a hub that takes it (Bun's fetch does and unpacks it, and so does a hub over a connection: client.ts). */
   const packed =
@@ -240,7 +256,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     const ids = Array.isArray(body.ids) && body.ids.length ? body.ids : undefined;
     if (!opts.allowApp) return fix(withBody(req, text), server);
     if (!ids && typeof body.app === "string" && body.app) {
-      return opts.allowApp(body.app) ? fix(withBody(req, text), server) : json({ ok: false, error: "application is not shared through legacy peers" }, 403);
+      return opts.allowApp(body.app) ? fix(withBody(req, text), server) : json({ ok: false, error: NOT_SHARED }, 403);
     }
     const list = await mirror(opts.feedback!, "/api/peer/feedback", "GET")(Object.assign(new Request(new URL("/api/peer/feedback?limit=500", req.url)), { params: {} }), server);
     if (!list?.ok) return list;
@@ -265,7 +281,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         const one = await mirror(opts.tasks!, "/api/peer/tasks/:id", "GET")(Object.assign(new Request(req.url), { params: req.params }), server);
         if (!one || !one.ok) return one;
         const { task } = (await one.json()) as { task: { app: string } };
-        if (!opts.allowApp(task.app)) return json({ ok: false, error: "application is not shared through legacy peers" }, 403);
+        if (!opts.allowApp(task.app)) return json({ ok: false, error: NOT_SHARED }, 403);
       }
       return h(req, server);
     };
@@ -299,6 +315,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         // Only what lives here: a peer that is itself a hub does not pass its own peers on
         // (a hub of hubs would list them twice, under the wrong name).
         const own = <T extends { peer?: string; app?: string; name?: string }>(list: T[]) => list.filter((x) => !x.peer && opts.allowApp?.(x.app ?? x.name ?? "") !== false);
+        // An agent is listed to who may talk with it, so a hub offers a conversation with a shared package by this alone.
+        const met = agents.agents.filter((a) => !a.peer && talks(a.app ?? "", req));
         // Every hub reads this every 30 s and it runs to tens of kilobytes, so it goes gzipped to a hub that takes it.
         return gzipped(req, json({
           ok: true,
@@ -309,9 +327,9 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           // The Space's own cards show what the `agents` scope grants, not `panel` (docs/work.md).
           widgets: own(widgets.widgets as { peer?: string; app?: string }[]).filter((w) => w.app !== SPACE_APP),
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
-          agents: own(agents.agents.filter((a) => !a.implicit)),
+          agents: met.filter((a) => !a.implicit),
           // Beside the list, not in it: a hub that does not know them shows the same agents as before.
-          implicitAgents: own(agents.agents.filter((a) => a.implicit)),
+          implicitAgents: met.filter((a) => a.implicit),
           terminal: opts.terminal !== undefined,
           desktop: opts.desktop !== undefined,
           pages: opts.pages !== undefined,
@@ -326,8 +344,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       }),
     },
     "/api/peer/apps/:app": { DELETE: guard(mirror(opts.panel, "/api/apps/:app", "DELETE")) },
-    "/api/peer/apps/:app/icon": { GET: guard(mirror(opts.panel, "/api/apps/:app/icon", "GET")) },
-    "/api/peer/agents/:app/:agent/avatar": { GET: guard(mirror(opts.panel, "/api/agents/:app/:agent/avatar", "GET")) },
+    "/api/peer/apps/:app/icon": { GET: talkGuard(mirror(opts.panel, "/api/apps/:app/icon", "GET")) },
+    "/api/peer/agents/:app/:agent/avatar": { GET: talkGuard(mirror(opts.panel, "/api/agents/:app/:agent/avatar", "GET")) },
     "/api/peer/apps/:app/proxy/*": {
       GET: guard(async (req, server) => {
         const port = opts.servicePort?.(req.params.app ?? "");
@@ -478,39 +496,39 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           "/api/peer/develop/sessions": { POST: guard(mirror(opts.develop, "/api/develop/sessions", "POST")) },
         }
       : {}),
-    "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
-    "/api/peer/agents/:app/:agent/warm": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/warm", "POST")) },
+    "/api/peer/agents/:app/:agent/chat": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
+    "/api/peer/agents/:app/:agent/warm": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/warm", "POST")) },
     // A card's state names its agent in the body; an action's token was only ever sent to a chat the guard let through.
     "/api/peer/agents/cards/state": {
       POST: guard(async (req, server) => {
         const text = await req.text();
         const agent = jsonFields(text)?.agent;
-        if (typeof agent === "string" && opts.allowApp?.(agent.split("/")[0] ?? "") === false) return json({ ok: false, error: "application is not shared through legacy peers" }, 403);
+        if (typeof agent === "string" && !talks(agent.split("/")[0] ?? "", req)) return json({ ok: false, error: NOT_SHARED }, 403);
         return mirror(opts.agents, "/api/agents/cards/state", "POST")(withBody(req, text), server);
       }),
     },
     // Looked up per request: a space whose agent routes have no cards (tests' stubs) still builds its peer routes.
     "/api/peer/agents/cards/action": { POST: guard((req, server) => mirror(opts.agents, "/api/agents/cards/action", "POST")(req, server)) },
-    "/api/peer/agents/:app/:agent/sessions": { GET: guard(packed(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET"))) },
+    "/api/peer/agents/:app/:agent/sessions": { GET: talkGuard(packed(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET"))) },
     "/api/peer/agents/:app/:agent/sessions/:sid": {
-      GET: guard(packed((req, server) =>
+      GET: talkGuard(packed((req, server) =>
         opts.hasApp?.(req.params.app ?? "") === false ? json({ ok: false, error: `unknown agent: ${req.params.app}/${req.params.agent}` }, 404) : mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")(req, server))),
     },
-    "/api/peer/agents/:app/:agent/sessions/:sid/image": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/image", "GET")) },
-    "/api/peer/agents/:app/:agent/sessions/:sid/file": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/file", "GET")) },
+    "/api/peer/agents/:app/:agent/sessions/:sid/image": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/image", "GET")) },
+    "/api/peer/agents/:app/:agent/sessions/:sid/file": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/file", "GET")) },
     "/api/peer/agents/runs": { GET: guard(async (req, server) => {
       const response = await mirror(opts.agents, "/api/agents/runs", "GET")(req, server);
       if (!response || !opts.allowApp || !response.ok) return response;
       const data = await response.json() as { runs: { agent: string }[] };
-      return json({ ...data, runs: data.runs.filter((r) => opts.allowApp!(r.agent.split("/")[0]!)) });
+      return json({ ...data, runs: data.runs.filter((r) => talks(r.agent.split("/")[0]!, req)) });
     }) },
-    "/api/peer/agents/:app/:agent/runs": { GET: guard(packed(mirror(opts.agents, "/api/agents/:app/:agent/runs", "GET"))) },
-    "/api/peer/agents/:app/:agent/runs/:id": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id", "GET")) },
-    "/api/peer/agents/:app/:agent/runs/:id/events": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/events", "GET")) },
-    "/api/peer/agents/:app/:agent/runs/:id/stop": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/stop", "POST")) },
-    "/api/peer/agents/:app/:agent/runs/:id/steer": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/steer", "POST")) },
-    "/api/peer/agents/:app/:agent/runs/:id/approvals/:rid": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/approvals/:rid", "POST")) },
-    "/api/peer/agents/:app/:agent/watch": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/watch", "GET")) },
+    "/api/peer/agents/:app/:agent/runs": { GET: talkGuard(packed(mirror(opts.agents, "/api/agents/:app/:agent/runs", "GET"))) },
+    "/api/peer/agents/:app/:agent/runs/:id": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id", "GET")) },
+    "/api/peer/agents/:app/:agent/runs/:id/events": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/events", "GET")) },
+    "/api/peer/agents/:app/:agent/runs/:id/stop": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/stop", "POST")) },
+    "/api/peer/agents/:app/:agent/runs/:id/steer": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/steer", "POST")) },
+    "/api/peer/agents/:app/:agent/runs/:id/approvals/:rid": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/approvals/:rid", "POST")) },
+    "/api/peer/agents/:app/:agent/watch": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/watch", "GET")) },
     ...(opts.terminal
       ? {
           "/api/peer/terminal": { GET: guard(mirror(opts.terminal, "/api/terminal", "GET")) },

@@ -125,6 +125,15 @@ export class PeerHub {
     return this.collect((c) => mergeImplicitAgents(c.name, c.snapshot!, hidden, c.health() !== "ok"));
   }
 
+  /**
+   * The apps connected Spaces share (catalogue.ts `views`) with the agents each declares, which the catalogue does not carry:
+   * the peer's snapshot names those this Space may talk with. An app of a Space that is no peer keeps none.
+   */
+  withAgents(shared: AppView[], hidden: Set<string>): AppView[] {
+    const agents = shared.length ? this.agents(hidden) : [];
+    return shared.map((v) => (v.peer !== undefined && v.connection !== undefined && this.get(v.peer)?.config.connection === v.connection ? { ...v, agents: agents.filter((a) => a.peer === v.peer && a.app === v.name) } : v));
+  }
+
   widgets(hidden: Set<string>): WidgetView[] {
     return this.collect((c) => mergeWidgets(c.name, c.snapshot!, hidden, c.health() !== "ok"));
   }

@@ -61,12 +61,12 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/widgets/:app/:name/embed": { GET: echo("embed") },
   };
   const agents: Record<string, Record<string, (req: Req) => Response | Promise<Response>>> = {
-    "/api/agents": { GET: () => Response.json({ ok: true, agents: [{ id: "media/helper", app: "media", name: "helper", title: "Helper", avatar: "/api/agents/media/helper/avatar", appIcon: "" }] }) },
+    "/api/agents": { GET: () => Response.json({ ok: true, agents: [{ id: "media/helper", app: "media", name: "helper", title: "Helper", avatar: "/api/agents/media/helper/avatar", appIcon: "" }, { id: "pkg/keeper", app: "pkg", name: "keeper", title: "Keeper", avatar: "/api/agents/pkg/keeper/avatar", appIcon: "" }] }) },
     "/api/agents/:app/:agent/chat": { POST: (req) => ticking("data: hello\n\n", () => { state.chatAborted = true; }, req.signal) },
   };
   for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "sessions/:sid/file", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: (req) => (req.params.sid === "long" ? Response.json(LONG) : req.params.sid === "whole" ? Response.json(WHOLE) : echo(`agents ${p}`)(req)) };
   for (const p of ["warm", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
-  agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [] }) };
+  agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [{ id: "r1", agent: "media/helper" }, { id: "r2", agent: "pkg/keeper" }] }) };
   // The terminal's socket: an echo, and `terminalClosed` once it is closed from either end.
   const terminal = {
     "/api/terminal": { GET: echo("terminal") },
@@ -128,17 +128,19 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
   };
 }
 
-async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: string; legacy?: "other" | "same"; stored?: { name: string; snapshot: PeerSnapshot }; extraRoute?: boolean; grantMedia?: boolean } = {}) {
+async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: string; legacy?: "other" | "same"; stored?: { name: string; snapshot: PeerSnapshot }; extraRoute?: boolean; grantMedia?: boolean; grantPackage?: boolean } = {}) {
   const state = { chatAborted: false, terminalClosed: false, calls: [] as string[], mirrored: [] as string[] };
   seen.length = 0;
   // ---- the peer: dials the hub, answers `peer` operations from its own /api/peer/* handlers
   const peerDb = new Database(":memory:"); cleanups.push(() => peerDb.close());
   const peerConns = new Connections(peerDb, crypto.randomUUID());
-  const handlers = createPeerServeHandlers(peerOptions(state));
+  const talksWith = (id: string, app: string) => peerConns.allows(id, app) && peerConns.allowsScope(id, "agents");
+  const handlers = createPeerServeHandlers({ ...peerOptions(state), talksWith });
   if (opts.extraRoute) handlers["/api/peer/extra"] = { GET: () => Response.json({ ok: true, unmapped: true }) };
   const env: Record<string, string | undefined> = {};
   // `media` is a spec-1 app the snapshot lists; with `grantMedia` the connection also shares it by an app grant (API only).
-  const peerLinks = new PackageLinks(peerConns, { env, name: "box", apps: () => [{ app: "media", title: "Media", version: "", page: false }] });
+  // `pkg` is an installed package: out of the snapshot's apps, shared by its app grant alone.
+  const peerLinks = new PackageLinks(peerConns, { env, name: "box", isPackage: (a) => a === "pkg", apps: () => [{ app: "media", title: "Media", version: "", page: false }, { app: "pkg", title: "Package", version: "1.0.0" }] });
   peerLinks.peer = createConnectionPeerServe({ routes: handlers, allows: (id, scope) => peerConns.allowsScope(id, scope) });
   cleanups.push(() => peerLinks.close());
 
@@ -151,7 +153,7 @@ async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: 
   if (opts.stored) store.set(opts.stored.name, opts.stored.snapshot);
   let legacyServer: ReturnType<typeof Bun.serve> | undefined;
   if (opts.legacy) {
-    legacyServer = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createPeerServeRoutes({ token: "tok", ...peerOptions(state), name: "david", id: opts.legacy === "same" ? peerConns.spaceId : "david-space-id" }) as never, websocket: terminalWebSocket });
+    legacyServer = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createPeerServeRoutes({ token: "tok", ...peerOptions(state), talksWith, name: "david", id: opts.legacy === "same" ? peerConns.spaceId : "david-space-id" }) as never, websocket: terminalWebSocket });
     cleanups.push(() => { legacyServer!.stop(true); });
   }
   const invite = hubConns.create({ remoteSpaceId: peerConns.spaceId, direction: "incoming", ...(opts.alias ? { alias: opts.alias } : {}) });
@@ -174,7 +176,7 @@ async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: 
   cleanups.push(() => { server.stop(true); });
 
   env.HUB_TOKEN = invite.token;
-  const outgoing = peerConns.create({ remoteSpaceId: hubConns.spaceId, direction: "outgoing", url: server.url.origin, tokenEnv: "HUB_TOKEN", scopes: opts.scopes ?? [], fullTrust: opts.fullTrust ?? false, apps: opts.grantMedia ? ["media"] : [] }).connection;
+  const outgoing = peerConns.create({ remoteSpaceId: hubConns.spaceId, direction: "outgoing", url: server.url.origin, tokenEnv: "HUB_TOKEN", scopes: opts.scopes ?? [], fullTrust: opts.fullTrust ?? false, apps: [...(opts.grantMedia ? ["media"] : []), ...(opts.grantPackage ? ["pkg"] : [])] }).connection;
   // The name the hub gave itself, as the peer's catalogue of the hub learns it: a call from the hub runs as `hub/<app>` there.
   peerConns.setRemoteName(outgoing.id, "hub");
   for (let i = 0; i < 200 && !(peerLinks.status()[0]?.connected && hubLinks.status()[0]?.connected); i++) { peerLinks.refresh(); await Bun.sleep(10); }
@@ -183,7 +185,7 @@ async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: 
   const connection = invite.connection.id;
   /** A `peer` operation straight on the channel, as the hub's client sends it. */
   const op = (method: string, path: string, headers: [string, string][] = []) => hubLinks.request(connection, { operation: "peer", method, path, headers });
-  return { state, peers, catalogue, connectionPeers, peerConns, hubConns, hubLinks, outgoing, connection, base: server.url.origin, op, store };
+  return { state, peers, catalogue, connectionPeers, peerConns, hubConns, hubLinks, outgoing, connection, base: server.url.origin, legacyBase: legacyServer?.url.origin, op, store };
 }
 
 /** A JSON answer's text; a stream (a chat turn) is let go unread. */
@@ -393,6 +395,57 @@ test("a chat stream survives an unrelated grant change and is cut when the agent
   // New turns are refused at once.
   const again = await fetch(`${s.base}/api/peers/box/agents/media/helper/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(again.status).toBe(403);
+});
+
+test("a package's agents are reached with its app grant and the agents scope together, and nothing else of it", async () => {
+  const s = await setup({ scopes: ["panel", "agents", "tasks", "manage"], grantPackage: true });
+  const shared = () => s.peers.withAgents(s.catalogue.views(new Set()), new Set()).map((v) => [v.id, v.agents.map((a) => a.name)]);
+  const status = async (method: string, path: string) => { const r = await s.op(method, path); await r.body?.cancel(); return r.status; };
+  const talk = ["/api/peer/agents/pkg/keeper/sessions", "/api/peer/agents/pkg/keeper/runs", "/api/peer/agents/pkg/keeper/avatar"];
+  const runs = async () => ((await (await s.op("GET", "/api/peer/agents/runs")).json()) as { runs: { agent: string }[] }).runs.map((r) => r.agent);
+  await s.peers.refreshAll();
+  expect(s.peers.agents(new Set()).map((a) => a.id)).toEqual(["box/media/helper", "box/pkg/keeper"]);
+  expect(shared()).toEqual([["box/pkg", ["keeper"]]]);
+  expect(await Promise.all(talk.map((p) => status("GET", p)))).toEqual([200, 200, 200]);
+  expect(await runs()).toEqual(["media/helper", "pkg/keeper"]);
+  // The icon is the face of its assistant. The rest of the package stays out: its tile in the peer's list, removing it.
+  expect(s.peers.apps(new Set()).map((a) => a.id)).toEqual(["box/media"]);
+  expect([await status("GET", "/api/peer/apps/pkg/icon"), await status("DELETE", "/api/peer/apps/pkg")]).toEqual([200, 403]);
+
+  // The app grant alone, or the scope alone, is not enough.
+  for (const grant of [{ scopes: ["panel"] as PeerScope[], apps: ["pkg"] }, { scopes: ["panel", "agents"] as PeerScope[], apps: [] }]) {
+    s.peerConns.update(s.outgoing.id, grant);
+    await s.peers.refreshAll();
+    expect(s.peers.agents(new Set()).map((a) => a.id)).toEqual(["box/media/helper"]);
+    expect(shared().flatMap(([, agents]) => agents)).toEqual([]);
+    expect(await Promise.all([...talk.slice(0, 2), "/api/peer/apps/pkg/icon"].map((p) => status("GET", p)))).toEqual([403, 403, 403]);
+  }
+  expect(await runs()).toEqual(["media/helper"]);
+});
+
+test("taking a package off the app list ends the conversations with it, and no other app's", async () => {
+  const s = await setup({ scopes: ["panel", "agents"], grantPackage: true, grantMedia: true });
+  const open = async (agent: string) => {
+    const r = await s.op("POST", `/api/peer/agents/${agent}/chat`);
+    expect(r.status).toBe(200);
+    const reader = r.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("hello");
+    return reader;
+  };
+  const [pkg, media] = [await open("pkg/keeper"), await open("media/helper")];
+  s.peerConns.update(s.outgoing.id, { apps: [] });
+  const ended = async () => { try { for (;;) if ((await pkg.read()).done) return true; } catch { return true; } };
+  expect(await ended()).toBe(true);
+  expect(new TextDecoder().decode((await media.read()).value)).toContain("tick");
+  await media.cancel();
+});
+
+test("the legacy channel never reaches a package's agents", async () => {
+  const s = await setup({ scopes: ["panel", "agents"], grantPackage: true, legacy: "other" });
+  const r = await fetch(`${s.legacyBase}/api/peer/agents/pkg/keeper/sessions`, { headers: { authorization: "Bearer tok" } });
+  expect(r.status).toBe(403);
+  const snap = (await (await fetch(`${s.legacyBase}/api/peer/snapshot`, { headers: { authorization: "Bearer tok" } })).json()) as PeerSnapshot;
+  expect(snap.agents.map((a) => a.id)).toEqual(["media/helper"]);
 });
 
 test("the reason a peer closes a socket for arrives, behind a large message and with more on its way from the viewer", async () => {

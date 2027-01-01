@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, translate } from "../i18n.ts";
-import { EntryIcon, appAgent, entries, isCurrent, pinnedEntries } from "./entries.tsx";
+import { EntryIcon, appAgent, canTalk, entries, isCurrent, pinnedEntries } from "./entries.tsx";
 import { agent, app } from "./test-lists.ts";
 
 const t = (k: Key) => translate("en", k);
@@ -33,6 +33,16 @@ test("an app is talked to through its first agent, else its assistant, on its ow
   expect(appAgent(todo)).toEqual({ at: "start", agent: "todo/keeper" });
   expect(appAgent(notes)).toEqual({ at: "start", agent: "notes/assistant" });
   expect(appAgent(app("david/longreads", { peer: "david" }))).toEqual({ at: "start", agent: "longreads/assistant", machine: "david" });
+});
+
+test("an app another Space shares is talked to only while that Space names an agent of it", () => {
+  const shared = app("box/topics", { name: "topics", peer: "box", connection: "c1" });
+  const its = { ...agents[0]!, id: "box/topics/assistant", app: "topics", name: "assistant", peer: "box", implicit: true };
+  expect(canTalk(shared, agents)).toBe(false);
+  expect(canTalk(shared, [its])).toBe(true);
+  expect(canTalk(shared, [{ ...its, peer: "david" }])).toBe(false);
+  expect(canTalk(todo, [])).toBe(true);
+  expect(appAgent(shared)).toEqual({ at: "start", agent: "topics/assistant", machine: "box" });
 });
 
 test("an app's given assistant is no entry of its own, and an agent on two machines is one", () => {

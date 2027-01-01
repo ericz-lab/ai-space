@@ -20,7 +20,7 @@ import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf, tookPage, useAskedPage } from "./app-front.ts";
 import { hrefAt } from "./app-links.ts";
 import { useShell } from "./context.ts";
-import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
+import { EntryIcon, appAgent, appEntry, canTalk } from "./entries.tsx";
 import { useFraming } from "./client-frames.ts";
 import { isPackage } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
@@ -33,7 +33,7 @@ const LATE_MS = 2500;
 
 export default function AppView({ id, bare, slot, shown: front = true, onTalk }: { id: string; bare?: boolean; /** On screen; one kept behind another page says nothing. */ shown?: boolean; /** Where the app's controls go while the pane shows it. */ slot?: HTMLElement | null; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
   const { lang, t } = useLang();
-  const { apps, loaded, appUrl, reload, openTab, putDraft, conversations } = useShell();
+  const { apps, agents, loaded, appUrl, reload, openTab, putDraft, conversations } = useShell();
   const { scheme } = useAppearance();
   const framing = useFraming();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -43,8 +43,9 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
   // The page shows a conversation its app started (docs/talks.md#on-the-page). Another machine's app names it as that machine does.
   const machine = app?.peer ?? app?.connection;
   const [shows, setShows] = useState<Anchor | null>(null);
-  const latest = useRef({ front, beside: !!onTalk });
-  latest.current = { front, beside: !!onTalk };
+  const beside = !!onTalk && !!app && canTalk(app, agents);
+  const latest = useRef({ front, beside });
+  latest.current = { front, beside };
   useEffect(() => {
     const listen = (e: MessageEvent<unknown>) => {
       if (!e.source || e.source !== frame.current?.contentWindow) return;
@@ -163,7 +164,7 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
         {app.peer && <span className="sh-machine">{app.peer}</span>}
         <BarItems {...bar} />
         <span className="sh-head-actions">
-          {app.url && !app.connection && onTalk && (
+          {app.url && onTalk && beside && (
             <button type="button" className="btn2 sm ghost sh-talk" aria-label={t("shell.app.talkWith", { name: title })} title={t("shell.app.talkWith", { name: title })} onClick={() => onTalk(app)}>
               <Glyph name="topics" size={16} weight={1.3} />
               <span>{t("shell.app.talk")}</span>

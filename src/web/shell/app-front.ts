@@ -55,7 +55,7 @@ export const openItem = (a: Anchor | null): AnchorItem | null => a?.items?.find(
 export const itemKey = (i: AnchorItem): string => `${i.kind}:${i.id}`;
 
 /** The app a conversation with one of its agents is about, among those the shell lists. */
-export const appOfTalk = (apps: AppInfo[], c: Pick<ConversationView, "app" | "machine">): AppInfo | undefined => (c.app ? apps.find((a) => a.name === c.app && (a.peer ?? null) === c.machine && !a.connection) : undefined);
+export const appOfTalk = (apps: AppInfo[], c: Pick<ConversationView, "app" | "machine">): AppInfo | undefined => (c.app ? apps.find((a) => a.name === c.app && (a.peer ?? null) === c.machine && (!a.connection || a.peer !== undefined)) : undefined);
 
 /** Where each conversation of an app stands, so the next look tells which one has answered since. */
 export type Stands = Map<string, { working: boolean; at: string | number }>;

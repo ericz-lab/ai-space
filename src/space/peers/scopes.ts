@@ -10,7 +10,8 @@
  *             with what each one asks and the answer to it,
  *             and what a Developer's chat needs before its first turn: the Develop projects, the folders a new one
  *             is chosen from or made in, a session in one; the level a conversation begins with here; and
- *             looking again whether anything here can answer
+ *             looking again whether anything here can answer. Of an installed package only where the connection
+ *             grants that app as well (serve.ts `talksWith`)
  *   events    the event mirror and bus calls into this Space's apps (`x-space-caller` names the caller)
  *   model     answers and pictures from the runtimes `SPACE_PEER_MODEL` offers, cancelling them, the
  *             model ledger (usage and calls) and the app-model rows

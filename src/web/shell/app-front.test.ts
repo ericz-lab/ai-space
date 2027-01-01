@@ -21,9 +21,10 @@ test("an app hears of an answer once: when a turn ends, or one came and went bet
 });
 
 test("a conversation is of the app on its own machine", () => {
-  const apps = [{ id: "todo", name: "todo" }, { id: "hub/todo", name: "todo", peer: "hub" }, { id: "x/notes", name: "notes", connection: "x" }] as unknown as AppInfo[];
+  const apps = [{ id: "todo", name: "todo" }, { id: "hub/todo", name: "todo", peer: "hub" }, { id: "x/notes", name: "notes", connection: "x" }, { id: "box/topics", name: "topics", peer: "box", connection: "c1" }] as unknown as AppInfo[];
   expect(appOfTalk(apps, { app: "todo", machine: null })?.id).toBe("todo");
   expect(appOfTalk(apps, { app: "todo", machine: "hub" })?.id).toBe("hub/todo");
   expect(appOfTalk(apps, { app: null, machine: null })).toBeUndefined();
   expect(appOfTalk(apps, { app: "notes", machine: null })).toBeUndefined();
+  expect(appOfTalk(apps, { app: "topics", machine: "box" })?.id).toBe("box/topics");
 });

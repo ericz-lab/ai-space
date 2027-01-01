@@ -33,7 +33,7 @@ const fakePeers = (): PeerSource => {
       },
     },
     eric: { health: () => "down", error: "connect ECONNREFUSED", snapshot: { agents: [peerAgent("board", "analyst", "claude", ["claude/basic"])], inventory: undefined } },
-    seoul: { health: () => "ok", error: undefined, snapshot: { agents: [peerAgent("space", "engineer", "codex", ["codex/basic", "codex/advanced"])], inventory: undefined } },
+    seoul: { health: () => "ok", error: undefined, snapshot: { agents: [peerAgent("space", "engineer", "codex", ["codex/basic", "codex/advanced"])], implicitAgents: [peerAgent("topics", "assistant", "codex", ["codex/basic"])], inventory: undefined } },
   };
   return { names: () => Object.keys(clients), get: (name) => clients[name] };
 };
@@ -104,6 +104,11 @@ describe("GET /api/assistant/options", () => {
     expect((await get("other", "helper")).body.machines.map((m) => m.machine)).toEqual(["david"]);
     expect((await get("board", "nobody")).status).toBe(404);
     expect((await get("", "analyst")).status).toBe(400);
+  });
+
+  test("the assistant of a peer's app without an agent is offered there, and its model is kept", async () => {
+    expect((await get("topics", "assistant")).body.machines.map((m) => m.machine)).toEqual(["seoul"]);
+    expect((await put({ app: "topics", agent: "assistant", machine: "seoul", model: "codex/basic" })).body.picked).toEqual({ seoul: "codex/basic" });
   });
 
   test("the Space's own agents are listed too", async () => {

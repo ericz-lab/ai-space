@@ -63,14 +63,14 @@ export function createConversationRoutes(opts: { service: ConversationService; r
   };
 }
 
-/** What a hub reads and changes here; `allowApp` leaves out the apps its channel does not share (installed packages, and apps no longer here, which may have been one). */
-export function createPeerConversationRoutes(service: ConversationService, allowApp: (app: string) => boolean): Routes {
-  const shared = () => service.local().filter((c) => c.app === null || allowApp(c.app));
+/** What a hub reads and changes here; `allowApp` leaves out the apps its channel does not share (installed packages its connection may not talk with, and apps no longer here, which may have been one). */
+export function createPeerConversationRoutes(service: ConversationService, allowApp: (app: string, req: Request) => boolean): Routes {
+  const shared = (req: Request) => service.local().filter((c) => c.app === null || allowApp(c.app, req));
   return {
     "/api/peer/conversations": {
       GET: guarded((req) => {
         service.open.hold(openIn(req), HUB_OPEN_MS);
-        const conversations = [...shared(), ...service.outside()].map((c) => (service.open.has(c.id) ? { ...c, open: true as const } : c)).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+        const conversations = [...shared(req), ...service.outside()].map((c) => (service.open.has(c.id) ? { ...c, open: true as const } : c)).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
         const digest = digestOf(conversations);
         return json(new URL(req.url).searchParams.get("known") === digest ? { ok: true, digest, unchanged: true } : { ok: true, digest, conversations });
       }),
@@ -78,7 +78,7 @@ export function createPeerConversationRoutes(service: ConversationService, allow
     "/api/peer/conversations/:id": {
       PATCH: guarded(async (req) => {
         const id = req.params.id ?? "";
-        if (!shared().some((c) => c.id === id)) return error(404, "no such conversation");
+        if (!shared(req).some((c) => c.id === id)) return error(404, "no such conversation");
         return json({ ok: true, conversation: await service.patchLocal(id, patchOf(await bodyOf(req))) });
       }),
     },
