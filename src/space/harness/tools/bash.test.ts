@@ -355,8 +355,7 @@ describe("background", () => {
     expect((await call(killShellTool, { shell_id: "bash_1" }, ctx)).text).toContain(`${id} (${pidOf("$$")}; sleep 30, running)`);
     expect((await call(killShellTool, { bash_id: id }, ctx)).text).toContain("Stopped");
     await jobs.stopAll();
-    await Bun.sleep(100);
-    expect(alive(pid)).toBe(false);
+    expect(await eventually(() => !alive(pid), 2000)).toBe(true);
     expect(reports).toEqual([]);
     expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: stopped");
   });
