@@ -26,7 +26,7 @@ A call has two independent parts:
 - **Runtime**: the process that talks to the model. A live chat keeps one CLI process per conversation (`claude -p --input-format stream-json`, `codex app-server`, `dsh --profile acp`, `agy acp`) and talks to it over stdio. Approvals, steering and stop go to that process (`src/space/runtimes/live.ts`). A runtime process always runs on one machine.
 - **Peer**: forwarding between machines. For a peer agent, the hub forwards `/api/peers/<peer>/agents/<app>/<agent>/chat` and the run routes (`stop`, `steer`, `approvals`) to the peer and streams the SSE back unchanged. The peer holds no process for the hub; it only carries requests and event streams.
 
-So the long connection of an agent chat belongs to the runtime, on the machine where the app lives. The peer only carries the browser's requests to that machine. This proposal keeps that split and gives `complete` the same shape.
+So the long connection of an agent chat belongs to the runtime, on the machine where the conversation runs: the one the app is on, unless the person chose [this one](#the-app-there-the-conversation-here). The peer only carries the browser's requests to that machine. This proposal keeps that split and gives `complete` the same shape.
 
 ## The rule
 
@@ -36,9 +36,31 @@ Every operation is handed to a machine: this one, or a peer.
 | --- | --- | --- |
 | `complete`, `image` | any machine that offers the runtime, when the call is [portable](#placement) | one prompt in, one answer out; it needs no files of the app |
 | `agent` (scheduler task) | the machine where the app lives | it works in the app directory |
-| `chat` (one-shot and live) | the machine where the app lives | same; a chat with an app on a peer already goes to that peer |
+| `chat` (one-shot and live) | the machine where the app lives, or this one for an app on a peer | it works in the app's directory, or has the app's machine run each command there ([below](#the-app-there-the-conversation-here)) |
 
-Choosing a machine for `agent` and `chat` therefore means choosing the app's machine, which [peers.md](peers.md#agents-on-several-machines) already does (the Machine menu of the chat header). Only `complete` and `image` need a new way to name a machine.
+Choosing a machine for `agent` therefore means choosing the app's machine, and so it does for `chat` by default, which [peers.md](peers.md#agents-on-several-machines) already does (the Machine menu of the chat header). Only `complete` and `image` need a new way to name a machine.
+
+## The app there, the conversation here
+
+An app on a peer may be wanted with a model only this machine has: the app is on a server with Codex, and Claude Code is signed in here. The person then picks "Runs on: This machine" in the model menu of a new conversation with the app. The app stays where it is; the conversation, its model, its approvals and its transcript are here.
+
+**An agent of its own.** Here it is `<app>@<peer>/<agent>` (`topics@hub/assistant`; `src/space/agents/away.ts`), an agent like any other for sessions, runs, model choice and permission. No app can be called so (a manifest's name has no `@`). `GET /api/agents?away=1` lists them for the owner, one for each app agent of each peer that can run its commands (`appCommands: true` in the peer's snapshot); the shell shows none in its lists, since the person sees one agent and a choice of where it runs. An app's token never reaches one, and no peer does: such a conversation is on this machine's list alone.
+
+**What it is told.** Each turn's prompt says that the app is on the other machine and how to run a command there, then gives the app's own words as that machine reads them: the agent's prompt file, `AGENTS.md`, skills and capabilities (`GET /api/peer/agents/:app/:agent/brief`, kept for a minute). Its directory is an empty one of its own, `data/away/<peer>/<app>`.
+
+**How it works in the app.** Every command goes `space app exec <app>@<peer> -- <command>` ([cli.md](cli.md#commands)):
+
+1. the turn's run token takes it to `POST /api/away/exec` here, which serves a running turn of exactly that agent and refuses one that may only plan;
+2. `POST /api/peer/agents/:app/:agent/exec` runs it on the app's machine, in the agent's directory with the installed app's variables, as the app's agent there would. No shell is put around it. It has two minutes, at most ten with `--timeout 10m`, and 200 KB of output on each stream; past its time, or when the turn is stopped, it ends with everything it started.
+
+**What may run.** The peer serves it under the `agents` scope and the app's own grant, the ones a conversation there needs ([app-packages.md](app-packages.md#peer-scopes)), and that conversation can run any command already, so nothing new is opened to a hub. Here the command is one more command of a turn: the permission level decides and the person is asked before it, with the whole command in the card. It is not among the `space` commands a turn runs unasked.
+
+**What it cannot do.**
+
+- Change the app's code. It says that a conversation which runs on the app's machine can.
+- Use the memory an app's agent keeps there.
+- Move. A conversation stays on the machine it began on; the menu says so once it has begun. What was said stays readable while the app's machine is off, and a message then is refused with the reason.
+- Work with a peer from before this: the choice is not in the menu.
 
 ## Placement
 

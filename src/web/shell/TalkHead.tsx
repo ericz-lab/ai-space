@@ -8,6 +8,7 @@ import { JobsBadge } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { localized, useLang } from "../i18n.ts";
 import { imeKey } from "../ime-keys.ts";
+import { appOfTalk } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import { routeHash } from "./route.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -36,7 +37,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
   const title = talkTitle(view) || t("talk.untitled");
   const who = agent ? localized(lang, agent).title : view.agent;
   const link = `${location.origin}${location.pathname}${routeHash({ at: "talk", id: view.id })}`;
-  const app = view.app ? shell.apps.find((a) => a.name === view.app && (a.peer ?? null) === view.machine) : undefined;
+  const app = appOfTalk(shell.apps, view);
   // The app that started it, and what it is about when that is not its title.
   const origin = view.from && shell.apps.find((a) => a.name === view.from?.app && (a.peer ?? null) === view.machine);
   const originName = origin ? localized(lang, origin).title : view.from?.app;

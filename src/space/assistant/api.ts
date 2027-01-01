@@ -1,3 +1,4 @@
+import { awayOf } from "../agents/away.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json, type Handler } from "../http.ts";
 import { effectiveChoice, machinesFor, pickError, type OptionSources } from "./options.ts";
@@ -22,6 +23,8 @@ export type AssistantApiOptions = OptionSources & {
 };
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
+/** An app here, or one of another machine whose agent runs here (agents/away.ts). */
+const appName = (v: string) => NAME_RE.test(v) || awayOf(v) !== undefined;
 
 export function createAssistantRoutes(opts: AssistantApiOptions): Record<string, Partial<Record<"GET" | "PUT", Handler>>> {
   /** The refusal for a caller that may not reach `app`'s agents, or undefined. */
@@ -44,7 +47,7 @@ export function createAssistantRoutes(opts: AssistantApiOptions): Record<string,
         const q = new URL(req.url).searchParams;
         const app = q.get("app") ?? "";
         const agent = q.get("agent") ?? "";
-        if (!NAME_RE.test(app) || !NAME_RE.test(agent)) return error(400, "app and agent are required");
+        if (!appName(app) || !NAME_RE.test(agent)) return error(400, "app and agent are required");
         const no = await refused(req, app);
         if (no) return no;
         const body = answer(app, agent);
@@ -56,7 +59,7 @@ export function createAssistantRoutes(opts: AssistantApiOptions): Record<string,
         const body = await bodyFields(req);
         if (!body) return error(400, "body must be a JSON object");
         const { app, agent, machine = null, model = null } = body;
-        if (typeof app !== "string" || !NAME_RE.test(app) || typeof agent !== "string" || !NAME_RE.test(agent)) return error(400, "app and agent are required");
+        if (typeof app !== "string" || !appName(app) || typeof agent !== "string" || !NAME_RE.test(agent)) return error(400, "app and agent are required");
         if ((machine !== null && typeof machine !== "string") || (model !== null && typeof model !== "string")) return error(400, "machine and model must be strings or null");
         const no = await refused(req, app);
         if (no) return no;

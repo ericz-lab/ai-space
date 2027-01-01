@@ -114,17 +114,22 @@ const effortItems = (picked: string | null, t: T, onPick: (effort: string | null
   ...EFFORTS.map((e) => ({ key: e, label: t(EFFORT_KEY[e]!), selected: picked === e, onPick: () => onPick(e) })),
 ];
 
+/** What of it is open: its first page, or one of the two behind it. */
+export type ModelMenuAt = "model" | "effort" | "where" | null;
+
 /** In the message box: the model that answers, by its name, and how hard it thinks. `/model` and `/effort` open it. */
-export default function ModelPill({ agent, settings, session = null, begun = false, onSettings, at, onAt }: {
+export default function ModelPill({ agent, settings, session = null, begun = false, where, onSettings, at, onAt }: {
   agent: AgentInfo | undefined;
   settings: { model: string | null; effort: string | null };
   /** What the conversation's session runs on, once read. */
   session?: Session;
   /** The conversation has a session, so it stays on its kind of model. */
   begun?: boolean;
+  /** Where it runs, for an app on another machine (runs-on.ts). */
+  where?: TalkMenuItem | undefined;
   onSettings: (patch: { model?: string | null; effort?: string | null }) => void;
-  at: "model" | "effort" | null;
-  onAt: (at: "model" | "effort" | null) => void;
+  at: ModelMenuAt;
+  onAt: (at: ModelMenuAt) => void;
 }) {
   const { t } = useLang();
   const { reload } = useShell();
@@ -153,13 +158,14 @@ export default function ModelPill({ agent, settings, session = null, begun = fal
       items={[
         ...modelItems(models, now, fallback, locked, t, pick, gateway),
         { key: "effort", label: t("talk.effort"), apart: models.length > 0 || !!gateway?.models.length, hint: t((settings.effort && EFFORT_KEY[settings.effort]) || "talk.default"), sub: { items: effortItems(settings.effort, t, (effort) => onSettings({ effort })) } },
+        ...(where ? [where] : []),
       ]}
       foot={foot}
       at={at === "model" ? "" : at}
       onAt={(p) => {
         // The tiers' names may be newer than the page: a Space that just started reads them from the runtime.
         if (p !== null && at === null) reload();
-        onAt(p === null ? null : p === "effort" ? "effort" : "model");
+        onAt(p === null ? null : p === "effort" || p === "where" ? p : "model");
       }}
     />
   );

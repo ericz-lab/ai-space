@@ -42,6 +42,8 @@ export type AgentInfo = {
   gateway?: GatewayChoices;
   /** What each runtime's chat can do on the machine the agent is on, by runtime name; absent from an older peer's. */
   chat?: Record<string, ChatFeatures>;
+  /** An agent of an app on that machine, run on this one: listed only when asked for (agents/away.ts). */
+  away?: { app: string; peer: string };
   /** Set on a peer's agent while that machine does not answer. */
   stale?: boolean;
 };

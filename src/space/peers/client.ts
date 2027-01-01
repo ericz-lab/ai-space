@@ -38,6 +38,8 @@ export type PeerSnapshot = {
   pages?: boolean;
   /** The peer takes a message once by its `requestId` (docs/panel.md#a-message-is-taken-once); absent from an older peer, for which the hub keeps count (`sent.ts`). */
   requestIds?: boolean;
+  /** The peer runs an app's commands for that app's agent elsewhere (agents/away-serve.ts); false from an older peer. */
+  appCommands?: boolean;
   /** What the peer's apps provide, publish and consume (docs/events.md); empty for a peer without the bus. */
   capabilities: AppCapabilities[];
   /** The runtimes the peer answers for other spaces and its status cells (docs/model-machines.md); absent when it offers none. */
@@ -463,6 +465,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
     terminal: o.terminal === true,
     desktop: o.desktop === true,
     requestIds: o.requestIds === true,
+    appCommands: o.appCommands === true,
     pages: o.pages === true,
     capabilities: Array.isArray(o.capabilities) ? (o.capabilities as AppCapabilities[]) : [],
     ...(parseModelInfo(o.model) ? { model: parseModelInfo(o.model)! } : {}),

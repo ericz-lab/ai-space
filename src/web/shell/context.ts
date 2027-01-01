@@ -10,7 +10,7 @@ export type ShellApi = {
   route: Route;
   go: (r: Route) => void;
   apps: AppInfo[];
-  /** Every agent, the apps' own assistants included (`/api/agents?implicit=1`). */
+  /** Every agent, the apps' own assistants included and those run here for an app elsewhere (`/api/agents?implicit=1&away=1`). */
   agents: AgentInfo[];
   conversations: ConversationView[];
   machines: ConversationMachine[];

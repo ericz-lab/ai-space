@@ -46,7 +46,7 @@ import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import { type RunTokens, levelOfMode } from "./run-tokens.ts";
 import { turnOptions, warmChat } from "./turn.ts";
-import { type Fields, bodyFields } from "../decode.ts";
+import { type Fields, bodyFields, isFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { linksTo, replyFile, replyTexts, wholePath } from "./reply-files.ts";
@@ -55,6 +55,8 @@ import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELE
 import { boardsPrompt, spaceAgentPrompt, stepsPrompt } from "./assistant-prompt.ts";
 import { browserPrompt } from "../browser/prompt.ts";
 import { choicesPrompt } from "./choices.ts";
+import { type AwayApp, type AwayBrief, awayName, awayOf, awayPrompt, readBrief } from "./away.ts";
+import { createAwayServeRoutes } from "./away-serve.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
 import { messagesPart } from "./window.ts";
@@ -68,7 +70,8 @@ import { SPACE_ROOT } from "../paths.ts";
  *
  *   GET  /api/agents                              every agent of every visible app, plus the space's own (Space Assistant,
  *                                                 the Director, the Engineer, the Fix Engineer), then the peers' agents;
- *                                                 `?implicit=1` (the owner): also `<app>/assistant` of apps that declare none (implicit.ts)
+ *                                                 `?implicit=1` (the owner): also `<app>/assistant` of apps that declare none (implicit.ts);
+ *                                                 `?away=1` (the owner): also `<app>@<peer>/<agent>`, a peer's app agent run on this machine (away.ts)
  *   POST /api/agents/:app/:agent/chat             { message, sessionId?, fork?, model?, permissionMode?, effort?, interactive?, context?, attach? } → SSE of a new background run (x-run-id);
  *                                                 `conversationId` instead of `sessionId` goes on with a conversation of the list (conversations/service.ts), whose
  *                                                 id a turn's answer names as x-conversation-id;
@@ -268,6 +271,8 @@ type AgentIdentity = {
   app: string;
   /** The assistant of an app that declares no agent (implicit.ts). */
   implicit?: true;
+  /** The app is on that machine, and the agent runs on this one (away.ts). */
+  away?: AwayApp;
 };
 
 /**
@@ -332,6 +337,8 @@ export function createAgentRoutes(opts: AgentsApiOptions): Routes {
  */
 export type Agents = {
   routes: Routes;
+  /** What an agent of an app here needs of this Space while it runs on a connected one (away-serve.ts): peer routes alone. */
+  awayRoutes: Routes;
   /** The runtime a new conversation with `agent` starts on, as `GET /api/agents` lists it; undefined for an agent not listed there. */
   runtimeOf(agent: string): Promise<string | undefined>;
   /**
@@ -434,7 +441,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   const agentDefaultLayer = (app: string, agent: { runtime?: string; model?: string }): { value: string; layer: "override" | "agent" | "app" | "base" } => {
     const base = baseDefault();
     const baseRt = baseRuntime(opts.runtimes, base);
-    const layers = opts.appModel?.(app);
+    const layers = awayOf(app) ? undefined : opts.appModel?.(app);
     const declared = agent.model || agent.runtime ? qualify(agent.model ?? "intermediate", agent.runtime ?? baseRt, agent.runtime) : undefined;
     const tried = [["override", qualify(layers?.override, baseRt)], ["agent", declared], ["app", qualify(layers?.manifest, baseRt)]] as const;
     for (const [layer, value] of tried) if (value && chatRunnable(value)) return { value, layer };
@@ -458,6 +465,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           const target = req.params?.app;
           const granted = !!caller && !!target && target !== SPACE_APP && !!opts.agentCallers?.includes(caller);
           if (caller !== null && (!caller || (caller !== target && !granted))) return error(403, "an app may reach only its own agents");
+          if (caller !== null && awayOf(target ?? "")) return error(403, "an app on another machine answers the owner only, on this one");
           if (caller !== null && isImplicit(registry.get(target ?? "")?.manifest, req.params?.agent ?? "")) return error(403, "this app's assistant answers its owner only");
           if (caller !== null && req.method !== "GET" && opts.isTalk && (req.params.id || req.params.sid)) {
             if (opts.isTalk(`${target}/${req.params.agent}`, { ...(req.params.id ? { run: req.params.id } : {}), ...(req.params.sid ? { sid: req.params.sid } : {}) })) return error(403, TALK_ONLY);
@@ -465,7 +473,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         }
         return await h(req, server);
       } catch (e) {
-        return e instanceof NotFound ? error(404, e.message) : error(400, (e as Error).message ?? String(e));
+        return e instanceof NotFound ? error(404, e.message) : e instanceof NoAnswer ? error(409, e.message) : error(400, (e as Error).message ?? String(e));
       }
     };
 
@@ -528,6 +536,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       if (name === OPERATOR_NAME) return builtin(OPERATOR_AGENT);
       if (name === PLATFORM_ENGINEER_NAME) return builtin(PLATFORM_ENGINEER_AGENT);
     }
+    // Known by its name alone: what was said with it is read while its machine is off, or connected no more.
+    const away = awayOf(app);
+    if (away) return { id: `${app}/${name}`, cwd: await realDir(join(opts.ws.data, "away", away.peer, away.app)), app, away };
     const entry = registry.get(app);
     const a = agentOf(entry?.manifest, name);
     if (!entry || !a) throw new NotFound(`unknown agent: ${app}/${name}`);
@@ -577,6 +588,12 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     }
     if (app === SPACE_APP && name === OPERATOR_NAME) return { ...who, systemPrompt: withCatalogue(operatorSystemPrompt(opts.ws.home), SPACE_APP), tools: [...OPERATOR_TOOLS] };
     if (app === SPACE_APP && name === PLATFORM_ENGINEER_NAME) return { ...who, systemPrompt: withCatalogue(platformEngineerSystemPrompt(opts.ws.home), SPACE_APP), tools: [...OPERATOR_TOOLS] };
+    if (who.away) {
+      const brief = await briefOf(who.away, name);
+      // A directory of its own, empty: there is nothing of the app here to look at.
+      await mkdir(who.cwd, { recursive: true });
+      return { ...who, cwd: await realDir(who.cwd), systemPrompt: awayPrompt(who.away, brief, opts.machine ?? "this machine"), tools: [] };
+    }
     const entry = registry.get(app);
     const a = agentOf(entry?.manifest, name);
     if (!entry || !a) throw new NotFound(`unknown agent: ${app}/${name}`);
@@ -587,6 +604,45 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       systemPrompt: [withCatalogue(await systemPromptFor(opts.ws, entry.manifest, a, source), app), agentSkillsPrompt(await resolveAgentSkills(a.skills, { app, appDir: entry.manifest.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }))].filter(Boolean).join("\n\n"),
       tools: a.tools,
     };
+  };
+
+  const briefs = new Map<string, { at: number; brief: AwayBrief }>();
+  /** What the app's machine says of its agent. Read again after a minute: a message and the process made ready for it ask one after the other. */
+  const briefOf = async (at: AwayApp, name: string): Promise<AwayBrief> => {
+    const key = `${awayName(at)}/${name}`, held = briefs.get(key);
+    if (held && Date.now() - held.at < BRIEF_MS) return held.brief;
+    const peer = opts.peers?.get(at.peer);
+    if (!peer) throw new NotFound(`${at.peer} is not connected to this Space`);
+    let res: Response;
+    try {
+      res = await peer.request(`/api/peer/agents/${encodeURIComponent(at.app)}/${encodeURIComponent(name)}/brief`, { signal: AbortSignal.timeout(BRIEF_WAIT_MS) });
+    } catch (e) {
+      throw new NoAnswer(`${at.peer} does not answer, and ${at.app} is there: ${(e as Error).message}`);
+    }
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) throw new NotFound(`${at.peer}: ${isFields(body) && typeof body.error === "string" ? body.error : `it answered ${res.status}`}`);
+    const brief = readBrief(body);
+    briefs.set(key, { at: Date.now(), brief });
+    return brief;
+  };
+
+  /** What a turn of `agent` has in its environment, its run token apart; `dir`: whose `.env` is read, null for nobody's. */
+  const environment = async (agent: AgentIdentity, dir: string | null): Promise<Record<string, string | undefined>> => {
+    let env: Record<string, string | undefined> = {
+      ...process.env,
+      ...(dir === null ? {} : await loadAppEnv(dir)),
+      ...(opts.envFor && agent.app !== SPACE_APP && !agent.away ? await opts.envFor(agent.app) : {}),
+      // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
+      SPACE_AGENT_ID: agent.id,
+    };
+    // A turn's `space` command is this Server's own and reaches this Space, whatever the workspace's `.env` or the
+    // service manager's PATH say.
+    if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
+    const path = pathOf(env);
+    const bin = join(SPACE_ROOT, "bin");
+    if (path !== undefined && path.split(delimiter)[0] !== bin) env = withPath(env, `${bin}${delimiter}${path}`);
+    delete env.SPACE_RUN_TOKEN;
+    return env;
   };
 
   /** The runtime that ran a session, and so keeps its record. */
@@ -637,8 +693,16 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     }));
   };
 
+  /** The peers' app agents as they run on this machine (away.ts), with its models: of each peer that runs an app's commands for one. */
+  const awayAgents = (hidden: Set<string>): AgentView[] =>
+    [...(opts.peers?.agents(hidden) ?? []), ...(opts.peers?.implicitAgents(hidden) ?? [])].flatMap(({ peer, standIn: _, ...a }) => {
+      if (!peer || a.app === SPACE_APP || !opts.peers?.get(peer)?.snapshot?.appCommands) return [];
+      const app = awayName({ app: a.app, peer }), model = agentDefault(app, {});
+      return [{ ...a, id: `${app}/${a.name}`, app, away: { app: a.app, peer }, runtime: model.slice(0, model.indexOf("/")), defaultModel: model, ...chatChoices(opts.runtimes) }];
+    });
+
   /** Every agent the list shows: the Space's own, the visible apps', the peers'; `develop` keeps the Developer (this Space's own), `icons` applies the icon packs. */
-  const listAgents = async (q: { icons: boolean; develop: boolean; implicit: boolean }): Promise<AgentView[]> => {
+  const listAgents = async (q: { icons: boolean; develop: boolean; implicit: boolean; away?: boolean }): Promise<AgentView[]> => {
     const lay = layout.read();
     const hidden = new Set(lay.hidden);
     // As a turn without a model resolves it: the assistant by the Space's default, a team member by its team model, the others by their app's layers.
@@ -659,7 +723,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), defaultModel: own, ...chatChoices(opts.runtimes) }) : undefined;
       if (view) agents.push(view);
     }
-    agents.push(...(opts.peers?.agents(hidden) ?? []), ...(q.implicit ? opts.peers?.implicitAgents(hidden) ?? [] : []));
+    agents.push(...(opts.peers?.agents(hidden) ?? []), ...(q.implicit ? opts.peers?.implicitAgents(hidden) ?? [] : []), ...(q.away ? awayAgents(hidden) : []));
     const icons = opts.icons && q.icons ? await opts.icons.overrides() : undefined;
     // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
     // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.
@@ -788,7 +852,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents": {
       GET: async (req) => {
         const q = new URL(req.url).searchParams;
-        return json({ ok: true, agents: await listAgents({ icons: q.get("icons") !== "manifest", develop: q.get("develop") === "1", implicit: q.get("implicit") === "1" && ((await opts.callerApp?.(req)) ?? null) === null }) });
+        const owner = ((await opts.callerApp?.(req)) ?? null) === null;
+        return json({ ok: true, agents: await listAgents({ icons: q.get("icons") !== "manifest", develop: q.get("develop") === "1", implicit: q.get("implicit") === "1" && owner, away: q.get("away") === "1" && owner }) });
       },
     },
 
@@ -932,24 +997,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
-        let env: Record<string, string | undefined> = {
-          ...process.env,
-          // A Develop session's directory is the person's project, not an app: its .env is not the agent's.
-          // The implicit assistant's is the installed app's, not the source checkout's own.
-          ...(developer ? {} : await loadAppEnv((agent.implicit || began) && agent.appDir ? agent.appDir : agent.cwd)),
-          ...(opts.envFor && agent.app !== SPACE_APP ? await opts.envFor(agent.app) : {}),
-          // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
-          SPACE_AGENT_ID: agent.id,
-        };
-        // A turn's `space` command is this Server's own and reaches this Space, whatever the workspace's `.env` or the
-        // service manager's PATH say.
-        if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
-        const path = pathOf(env);
-        const bin = join(SPACE_ROOT, "bin");
-        if (path !== undefined && path.split(delimiter)[0] !== bin) env = withPath(env, `${bin}${delimiter}${path}`);
+        // A Develop session's directory is the person's project, not an app: its .env is not the agent's.
+        // The implicit assistant's is the installed app's, not the source checkout's own.
+        const env = await environment(agent, developer ? null : (agent.implicit || began) && agent.appDir ? agent.appDir : agent.cwd);
         // Every conversation has a run token (docs/orders.md#who-may-call), the same for each of its turns; one another
         // Space delegated to (`delegated`) has none: it starts no conversations of its own.
-        delete env.SPACE_RUN_TOKEN;
         // Set in process only (agents/turn.ts): the delegation this turn works for (agents/delegations.ts); a group's
         // turn (orders/groups.ts) asks for no token: in a group a member hands over with @. And the run's trigger
         // (a delegation's result); a request from outside cannot carry any of them.
@@ -1228,8 +1280,40 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     },
   };
 
+  /** An agent of an app here as one on a connected Space is told of it and works in it (away-serve.ts). */
+  const awayRoutes = createAwayServeRoutes({
+    brief: async (app, name) => {
+      const entry = registry.get(app), a = agentOf(entry?.manifest, name);
+      if (!entry || !a) return undefined;
+      const m = entry.manifest;
+      return { title: m.title ?? m.app, ...(m.description !== undefined ? { description: m.description } : {}), dir: resolve(m.dir, a.cwd), words: await awayWords(m, a) };
+    },
+    workplace: async (app, name) => {
+      const entry = registry.get(app), a = agentOf(entry?.manifest, name);
+      if (!entry || !a) return undefined;
+      const release = await opts.holdApp?.(app);
+      try {
+        // The installed app's directory, the implicit assistant's too: its source is changed by a conversation here.
+        const dir = await realDir(resolve(entry.manifest.dir, a.cwd));
+        return { dir, env: await environment(await identify(app, name), dir), ...(release ? { release } : {}) };
+      } catch (e) {
+        release?.();
+        throw e;
+      }
+    },
+    log: (line) => console.log(line),
+  });
+  /** What an app tells its agent wherever that runs: its prompt file, its AGENTS.md, its skills and its own capabilities. */
+  const awayWords = async (m: Manifest, a: ManifestAgent): Promise<string> => {
+    const prompt = a.prompt ? Bun.file(join(m.dir, a.prompt)) : undefined;
+    const skills = agentSkillsPrompt(await resolveAgentSkills(a.skills, { app: m.app, appDir: m.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }));
+    const own = capabilitiesPrompt((opts.capabilities?.() ?? []).filter((c) => c.app === m.app), { self: m.app });
+    return [prompt && (await prompt.exists()) ? (await prompt.text()).trim() : "", await readGuide(m.dir), skills, own].filter(Boolean).join("\n\n");
+  };
+
   return {
     routes,
+    awayRoutes,
     localChoices: (app, name) => {
       // The same values `GET /api/agents` lists for the agent, whether or not the panel hides its app.
       const withKinds = (options: NonNullable<AgentView["modelOptions"]>) => options.map((o) => ({ ...o, images: supportsChatImages(opts.runtimes.get(o.runtime)?.kind, true) }));
@@ -1238,8 +1322,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         return view ? { runtime: view.runtime ?? "", models: withKinds(view.modelOptions ?? []), ...(view.gateway ? { gateway: view.gateway } : {}), default: { runtime: view.runtime ?? "", source: "default" } } : undefined;
       }
       const entry = registry.get(app);
-      const a = agentOf(entry?.manifest, name);
-      if (!entry || !a || entry.manifest.status === "archived") return undefined;
+      const a = awayOf(app) ? awayAgents(new Set()).find((v) => v.app === app && v.name === name) && {} : entry?.manifest.status === "archived" ? undefined : agentOf(entry?.manifest, name);
+      if (!a) return undefined;
       const { value, layer } = agentDefaultLayer(app, a);
       const runtime = value.slice(0, value.indexOf("/"));
       const gateway = opts.runtimes.gatewayChoices();
@@ -1298,6 +1382,11 @@ async function realDir(path: string): Promise<string> {
 }
 
 class NotFound extends Error {}
+/** The other machine a request needs does not answer now. */
+class NoAnswer extends Error {}
+/** How long what an app's machine said of its agent is used again, and how long it may take to say it. */
+const BRIEF_MS = 60_000;
+const BRIEF_WAIT_MS = 15_000;
 
 /** A question's answers from the client: absent → undefined, malformed → false. */
 export function parseAnswers(raw: unknown): QuestionAnswers | undefined | false {

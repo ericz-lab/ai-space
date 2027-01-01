@@ -166,7 +166,7 @@ export function useShellData() {
       readApps().then((got) => {
         if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
       }),
-      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1", LIST_MS).then((d) => setAgents(d.agents)),
+      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1&away=1", LIST_MS).then((d) => setAgents(d.agents)),
       readDashboards(),
     ]);
     const { again } = reading.current;

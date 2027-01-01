@@ -6,6 +6,7 @@ import { parseArgs, need, noMore } from "./args.ts";
 import { confirm, progress } from "./common.ts";
 import { type TaskView, listTasks, scheduleText, taskRef } from "./task-view.ts";
 import { deployVerb } from "./app-deploy.ts";
+import { execVerb } from "./app-exec.ts";
 import { newApp } from "./app-new.ts";
 import { buildVerb, createVerb } from "./app-studio.ts";
 import { catalogVerb, installOrCatalog } from "./app-catalog.ts";
@@ -337,6 +338,7 @@ export const appNoun: Noun = {
     hide: { usage: "APP", summary: "hide the app on the panel", run: hidden(true) },
     unhide: { usage: "APP", summary: "show the app on the panel again", run: hidden(false) },
     uninstall: { usage: "APP [--yes] [--force]", summary: "stop, take out of the workspace, forget (data kept; --force: even with a task running)", run: uninstall },
+    exec: { usage: "APP@MACHINE [--stdin] [--timeout 10m] -- COMMAND…", summary: "in a turn of that app's agent running here: one command of the app, run on the machine the app is on", run: execVerb },
     env: { usage: "APP [--dev [--data DIR]]", summary: "the variables storage provisioned, as export lines (eval \"$(space app env APP)\"); --dev points data, databases and blobs at a scratch DIR for a dev server", run: env },
     new: { usage: "NAME [--dir DIR] [--title T] [--port N] [--no-github]", summary: "a new app from the template: git init, first commit, private GitHub repository when GitHub is set up", run: (ctx, argv) => newApp(ctx, argv) },
   },

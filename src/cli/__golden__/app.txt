@@ -746,6 +746,7 @@ stdout:
     hide APP                                                  hide the app on the panel
     unhide APP                                                show the app on the panel again
     uninstall APP [--yes] [--force]                           stop, take out of the workspace, forget (data kept; --force: even with a task running)
+    exec APP@MACHINE [--stdin] [--timeout 10m] -- COMMAND…    in a turn of that app's agent running here: one command of the app, run on the machine the app is on
     env APP [--dev [--data DIR]]                              the variables storage provisioned, as export lines (eval "$(space app env APP)"); --dev points data, databases and blobs at a scratch DIR for a dev server
     new NAME [--dir DIR] [--title T] [--port N] [--no-github]
                                                               a new app from the template: git init, first commit, private GitHub repository when GitHub is set up

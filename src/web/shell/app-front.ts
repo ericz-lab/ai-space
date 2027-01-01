@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Anchor, type AnchorItem, parseAnchor } from "../../space/agents/anchor.ts";
+import { awayOf } from "../../space/agents/away.ts";
 import type { AppInfo } from "../api.ts";
 
 const fronts = new Map<string, Anchor>();
@@ -55,7 +56,12 @@ export const openItem = (a: Anchor | null): AnchorItem | null => a?.items?.find(
 export const itemKey = (i: AnchorItem): string => `${i.kind}:${i.id}`;
 
 /** The app a conversation with one of its agents is about, among those the shell lists. */
-export const appOfTalk = (apps: AppInfo[], c: Pick<ConversationView, "app" | "machine">): AppInfo | undefined => (c.app ? apps.find((a) => a.name === c.app && (a.peer ?? null) === c.machine && (!a.connection || a.peer !== undefined)) : undefined);
+export function appOfTalk(apps: AppInfo[], c: Pick<ConversationView, "app" | "machine">): AppInfo | undefined {
+  if (!c.app) return undefined;
+  // One that runs here for an app elsewhere is about that app.
+  const away = c.machine === null ? awayOf(c.app) : undefined, name = away?.app ?? c.app, machine = away?.peer ?? c.machine;
+  return apps.find((a) => a.name === name && (a.peer ?? null) === machine && (!a.connection || a.peer !== undefined));
+}
 
 /** Where each conversation of an app stands, so the next look tells which one has answered since. */
 export type Stands = Map<string, { working: boolean; at: string | number }>;
