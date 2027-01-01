@@ -25,6 +25,12 @@ class RemoteDesktopTouchTests {
             changes++
         }
 
+        /** What the phone was felt for: d a drag, r a right click. */
+        var felt = ""
+        override fun held(drag: Boolean) {
+            felt += if (drag) "d" else "r"
+        }
+
         private fun fmt(d: Double) = String.format(java.util.Locale.ROOT, "%.2f", d)
     }
 
@@ -66,9 +72,10 @@ class RemoteDesktopTouchTests {
         val (t, r) = touch()
         t.down(1, 500f, 500f, 0)
         t.longPress(200)
-        assertTrue(r.sent.isEmpty())
+        assertTrue(r.sent.isEmpty() && r.felt.isEmpty())
         t.longPress(600)
         t.up(1, 700)
+        assertEquals("r", r.felt)
         assertEquals(listOf("p 0.50 0.50 0", "p 0.50 0.50 2", "p 0.50 0.50 0"), r.sent)
     }
 
@@ -184,6 +191,7 @@ class RemoteDesktopTouchTests {
         t.move(1, 600f, 500f)
         t.up(1, 900)
         assertEquals(listOf("p 0.50 0.50 1", "p 0.65 0.50 1", "p 0.65 0.50 0"), r.sent)
+        assertEquals("d", r.felt)
     }
 
     @Test fun trackpadTwoFingersScroll() {

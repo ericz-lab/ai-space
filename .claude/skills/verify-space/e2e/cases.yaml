@@ -522,6 +522,129 @@ cases:
       - see: .setbody
       - js: '(() => { const e = document.querySelector(".setbody"); return innerHeight - e.getBoundingClientRect().bottom === 34 && getComputedStyle(e).paddingBottom === "32px"; })()'
 
+  - id: shell-phone-bars
+    title: The bars around a phone's page have its colour, and the start's setup card begins under the menu button
+    tags: [shell, phone, theme]
+    steps:
+      - viewport: 375
+      - goto: /
+      - see: .tk-start
+      - js: '(() => { const d = document.createElement("i"); d.style.color = document.querySelector("meta[name=theme-color]").content; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c === getComputedStyle(document.querySelector(".sh-sheet")).backgroundColor; })()'
+      - js: '(() => { const ask = document.querySelector(".tk-start-ask"), tall = document.createElement("div"); tall.style.cssText = "flex: none; height: 900px"; ask.prepend(tall); const ok = tall.getBoundingClientRect().top >= document.querySelector(".sh-bar button").getBoundingClientRect().bottom; tall.remove(); return ok; })()'
+
+  - id: shell-client-insets
+    title: What a client says the system's bars take is kept clear of once, and the page's ground and the drawer's scrim reach the edges
+    tags: [shell, phone]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "edge to edge" }
+      - press: Enter
+      - text: "echo: edge to edge"
+      - js: document.documentElement.hasAttribute("data-takes-insets")
+      - js: "(() => { const s = document.documentElement.style; s.setProperty('--client-top', '32px'); s.setProperty('--client-bottom', '16px'); window.box = (q) => document.querySelector(q).getBoundingClientRect(); window.whole = (q) => box(q).top === 0 && box(q).left === 0 && box(q).bottom === innerHeight && box(q).right === innerWidth; return true; })()"
+      - js: "box('.sh-bar button').top >= 32 && box('.sh-main').top === 32 && innerHeight - box('.tk-foot .orders-composer').bottom === 16"
+      - js: "whole('.sh') && whole('.sh-sheet') && getComputedStyle(document.querySelector('.sh-sheet')).backgroundColor === getComputedStyle(document.querySelector('.sh')).backgroundColor"
+      - click: .sh-bar button
+      - see: .sh-drawer .sh-rail-foot
+      - js: "whole('.sh-drawer') && box('.sh-drawer .sh-rail').top === 32 && innerHeight - box('.sh-rail-foot').bottom === 16"
+      # Another conversation, and the first one over it in the pane.
+      - js: "(location.hash = '#/', true)"
+      - gone: .sh-drawer
+      - see: .tk-start textarea
+      - type: { into: main textarea, text: "the page under it" }
+      - press: Enter
+      - text: "echo: the page under it"
+      - click: .sh-bar button
+      - js: "(() => { const row = [...document.querySelectorAll('.sh-drawer .sh-row')].find((r) => r.textContent.includes('edge to edge')); if (!row) return false; const r = row.getBoundingClientRect(); row.querySelector('.sh-row-main').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); return true; })()"
+      - click: role=menuitem[name="Open beside"]
+      - see: .sh-pane .tk-foot .orders-composer
+      - js: "whole('.sh-pane') && box('.sh-pane-head').top === 32 && innerHeight - box('.sh-pane .tk-foot .orders-composer').bottom === 16"
+
+  - id: shell-android-old-view
+    title: In the Android client with an old web view the message box grows with its text and shrinks back, and its bars are no browser's
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - device: android-phone
+      # Between the system's bars.
+      - viewport: 412x827
+      - goto: /next
+      - see: main textarea
+      - js: "URL.canParse === undefined && !CSS.supports('field-sizing', 'content') && matchMedia('(pointer: coarse)').matches"
+      # 43% of the view is kept for the keyboard, not a browser page's 53%.
+      - js: "Math.abs(document.querySelector('.tk-start-ask').getBoundingClientRect().bottom - 827 * 0.57) < 4"
+      - js: "(() => { window.high = () => document.querySelector('main textarea').offsetHeight; window.empty = high(); return empty === 72; })()"
+      - type: { into: main textarea, text: "one\ntwo\nthree\nfour\nfive\nsix" }
+      - js: "high() > empty + 40 && document.querySelector('main textarea').scrollHeight <= document.querySelector('main textarea').clientHeight"
+      - type: { into: main textarea, text: "\nseven\neight\nnine\nten\neleven" }
+      - js: "(() => { const el = document.querySelector('main textarea'); return Math.abs(high() - parseFloat(getComputedStyle(el).maxHeight)) < 1 && el.scrollHeight > el.clientHeight && el.scrollTop + el.clientHeight >= el.scrollHeight - 4; })()"
+      - press: Enter
+      - text: "echo: one"
+      - js: "high() < 40"
+      - type: { into: .tk-foot textarea, text: "one\ntwo\nthree" }
+      - js: "high() > 60"
+      - press: Enter
+      - js: "high() < 40"
+
+  - id: work-android-old-view
+    title: The one sentence for a question grows too in an old web view
+    tags: [shell, phone, work]
+    timeout: 20000
+    steps:
+      - device: android-phone
+      - goto: /next
+      - js: "fetch('/api/agents/space/director/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'ask:Which color do you want?', interactive: true }) }).then((r) => { window.__talk = r.headers.get('x-conversation-id'); void r.body.cancel(); return !!window.__talk; })"
+      - js: "(location.hash = '#/work/' + encodeURIComponent(window.__talk), true)"
+      - text: Which color do you want?
+      - js: "(window.low = document.querySelector('.wk-say textarea').offsetHeight) === 60"
+      - type: { into: .wk-say textarea, text: "one\ntwo\nthree\nfour\nfive" }
+      - js: "(() => { const el = document.querySelector('.wk-say textarea'); return el.offsetHeight > low + 60 && el.scrollHeight <= el.clientHeight; })()"
+      - click: .wk-say .btn2
+      - gone: .wk-card
+
+  - id: shell-android-sideways
+    title: A large phone in its client keeps the phone's page on its side, and its Settings offer nothing that needs a pointer
+    tags: [shell, phone, settings]
+    steps:
+      - device: android-phone
+      - viewport: 915x412
+      - goto: "/next#/settings/general"
+      - see: .sh.phone .setbody
+      - text: Widgets
+      - noText: Hover details
+      - noText: Desk pet
+      - js: document.documentElement.scrollWidth <= innerWidth
+
+  - id: shell-android-microphone
+    title: A microphone the phone refused is said with the phone's own settings, and with a button once the client takes it
+    tags: [shell, phone, microphone]
+    speech: true
+    steps:
+      - device: android-phone
+      - goto: /next
+      - js: "(navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError')), true)"
+      - click: .develop-mic
+      - text: In the system's settings, find AI Space and allow the microphone
+      - gone: role=button[name="Open System Settings"]
+      - js: "document.documentElement.setAttribute('data-client-mic', 'denied') === undefined"
+      - text: Your system is keeping the microphone from AI Space
+      - see: role=button[name="Open System Settings"]
+      - shot: denied
+      - js: "document.documentElement.setAttribute('data-client-mic', 'ok') === undefined"
+      - text: The microphone is on. Try again
+
+  - id: shell-android-app
+    title: An app opens in an old web view
+    tags: [shell, phone, apps]
+    apps: [listener]
+    timeout: 20000
+    steps:
+      - device: android-phone
+      - goto: "/next#/app/listener"
+      - see: .sh.phone .sh-app iframe
+      - text: Record
+
   - id: shell-phone-follow-up
     title: What was said stays above the message it was said before, on a phone
     tags: [shell, phone, chat]
@@ -707,9 +830,9 @@ cases:
       # The 80 and the 10 seconds pass in two each.
       - js: "(window.setTimeout = ((real) => (f, ms, ...a) => real(f, ms === 80000 || ms === 10000 ? 2000 : ms, ...a))(window.setTimeout.bind(window)), true)"
       - click: .develop-mic
-      - text: "10 seconds left. Dictation runs 90 seconds at a time"
+      - text: "10 seconds left, then dictation stops"
       - see: .develop-mic.recording
-      - text: "Dictation stopped at 90 seconds. What you said is kept: press the microphone to go on"
+      - text: "Dictation reached its longest time and stopped. What you said is kept: press the microphone to go on"
       - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。"'
       - noText: "10 seconds left"
       - js: document.documentElement.scrollWidth <= window.innerWidth && document.querySelectorAll(".develop-person").length === 0

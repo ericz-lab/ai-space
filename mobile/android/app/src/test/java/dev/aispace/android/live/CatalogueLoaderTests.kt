@@ -131,6 +131,19 @@ class CatalogueLoaderTests {
     }
 
     @Test
+    fun aSessionThatEndedIsFoundOutByOneRequest() = runBlocking {
+        val l = loader()
+        space.answer = FakeSpace.Answer.signIn
+        l.refresh(askingFirst = true)
+        assertEquals(1, space.requests)
+        assertEquals(LoaderStatus.SignInNeeded, l.status.value)
+        space.answer = FakeSpace.Answer.catalogue
+        l.refresh(askingFirst = true)
+        assertEquals(7, space.requests)
+        assertEquals(LoaderStatus.Ok, l.status.value)
+    }
+
+    @Test
     fun theCatalogueIsLastKnownWheneverTheSpaceStopsAnswering() = runBlocking {
         val l = loader()
         l.refresh()

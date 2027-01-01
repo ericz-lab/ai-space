@@ -14,8 +14,8 @@
   background: var(--bg); box-shadow: 0 0 0 1px var(--hairline);
 }
 /* The sheet, the pane and the drawer keep clear of the home indicator (`--sh-safe-bottom`); for the pages in them there is none left. */
-.sh { --sh-top: 44px; --sh-safe-bottom: env(safe-area-inset-bottom, 0px); --safe-bottom: 0px; }
-.sh:not(.phone)::after { content: ""; position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + var(--sh-top) - 1px); left: 0; right: 0; height: 1px; background: var(--hairline); pointer-events: none; }
+.sh { --sh-top: 44px; --sh-safe-bottom: var(--inset-bottom); --safe-bottom: 0px; }
+.sh:not(.phone)::after { content: ""; position: absolute; z-index: 1; top: calc(var(--inset-top) + var(--sh-top) - 1px); left: 0; right: 0; height: 1px; background: var(--hairline); pointer-events: none; }
 .sh-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sh-main > * { flex: 1; min-height: 0; }
 .sh-kept, .sh-tool { display: flex; flex-direction: column; min-height: 0; }
@@ -29,13 +29,15 @@
 .sh-rail-body { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
 .sh-rows { list-style: none; padding: 0; margin: 0; }
 /* A part of many: whole rows, also after a scroll, and at most a third of the window. No scrollbar: an edge with more past it fades. At its end the rail scrolls on. */
-.sh-rows.folded { --third: round(down, 100vh / 3 / var(--sh-zoom), var(--ctl-m)); position: relative; max-height: min(var(--ctl-m) * var(--rows), var(--third)); overflow: hidden auto; scrollbar-width: none; scroll-snap-type: y proximity; }
+.sh-rows.folded { --third: calc(100vh / 3 / var(--sh-zoom)); position: relative; max-height: min(var(--ctl-m) * var(--rows), var(--third)); overflow: hidden auto; scrollbar-width: none; scroll-snap-type: y proximity; }
+/* Chromium 125. Before it the last row can be cut. */
+@supports (height: round(down, 1px, 1px)) { .sh-rows.folded { --third: round(down, 100vh / 3 / var(--sh-zoom), var(--ctl-m)); } }
 .sh-rail.narrow .sh-rows.folded { max-height: var(--third); }
 @property --fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes sh-rows-fade { 0% { --fade-top: 0px; --fade-end: 16px; } 10%, 90% { --fade-top: 16px; --fade-end: 16px; } 100% { --fade-top: 16px; --fade-end: 0px; } }
 @supports (animation-timeline: scroll()) {
-  .sh-rows.folded { mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); animation: sh-rows-fade linear both; animation-timeline: scroll(self); }
+  .sh-rows.folded { -webkit-mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); animation: sh-rows-fade linear both; animation-timeline: scroll(self); }
 }
 .sh-rows.folded > .sh-row { scroll-snap-align: start; }
 .sh-row { position: relative; display: flex; align-items: center; -webkit-touch-callout: none; }
@@ -136,7 +138,7 @@
 /* The main action stays in sight when the row scrolls. */
 .sh-bar-items .btn2.primary { position: sticky; right: 0; z-index: 1; }
 .sh-bar-items :is(.btn2.ghost, .icon-btn)[aria-pressed="true"] { background: var(--fill-on); color: var(--text); }
-.sh-bar-icon { flex: none; width: 16px; height: 16px; background: currentColor; mask: center / contain no-repeat; }
+.sh-bar-icon { flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
 .sh-bar-search { display: flex; align-items: center; gap: 6px; width: 200px; height: var(--ctl-s); padding: 0 8px; box-sizing: border-box; border-radius: var(--radius-xs); background: var(--fill-hover); color: var(--muted); }
 .sh-bar-search:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sh-bar-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 13px; }
@@ -287,19 +289,19 @@
 /* A phone, or a narrow window: one page at a time, the rail a drawer, the pane over the page. */
 .sh-bar, .sh-drawer { display: none; }
 .sh.phone { --sh-top: 52px; --sh-lead: 36px; }
-.phone .sh-sheet { flex-direction: column; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
+.phone .sh-sheet { flex-direction: column; box-shadow: none; padding: var(--inset-top) var(--inset-right) var(--sh-safe-bottom) var(--inset-left); }
 /* A shadow at the page's foot (the message box's) fades out over the home indicator's strip instead of ending at its edge. */
 .phone .sh-main { overflow: clip visible; }
 /* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
-.sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
+.sh:not(.phone) { padding: var(--inset-top) var(--inset-right) var(--sh-safe-bottom) var(--inset-left); }
 /* The menu button lies over the start of the page's own head, which leaves room for it (`--sh-lead`). */
-.phone .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); display: flex; padding: 8px 12px; }
+.phone .sh-bar { position: absolute; z-index: 3; top: calc(4px + var(--inset-top)); left: var(--inset-left); display: flex; padding: 8px 12px; }
 .phone .sh-all .sh-head { padding: 0 16px 0 calc(16px + var(--sh-lead)); }
 .phone .sh-all-search { background: var(--fill-hover); }
 .phone .sh-all-body { padding: 12px 12px 48px; }
 .phone .sh-group { padding: 12px 8px; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); animation: fadeIn var(--dur-1) ease; }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: var(--inset-top) var(--inset-right) var(--sh-safe-bottom) var(--inset-left); background: var(--bg); animation: fadeIn var(--dur-1) ease; }
 .phone .sh-pane-edge, .phone .sh-pane::before { display: none; }
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
@@ -316,8 +318,8 @@
 .phone .sh-talk span { display: none; }
 .phone .sh-head .sh-talk { width: 28px; padding: 0; border: 0; }
 .phone .sh-drawer { position: fixed; z-index: 30; inset: 0; display: flex; background: var(--scrim); animation: fadeIn var(--dur-1) ease; }
-.sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); }
-.rail-right .sh-drawer > div { padding-right: env(safe-area-inset-right); padding-left: 0; }
+.sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: var(--inset-top) 0 var(--sh-safe-bottom) var(--inset-left); background: var(--bg); }
+.rail-right .sh-drawer > div { padding-right: var(--inset-right); padding-left: 0; }
 .sh-drawer .sh-rail { flex: 1; width: auto; padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
 .phone :is(.sh-row-main, .sh-new, .sh-update-pill, .sh-foot-item) { height: 44px; }
 /* The phone clients' foot has a fourth item: each name goes under its icon, since beside it none would fit. */
@@ -358,7 +360,7 @@
 
 /* The connection's line lies over the page under its top line: nothing moves as it comes and goes, and it takes no press. */
 .sh:not(.phone) .sh-sheet { position: relative; }
-.sh-net { position: absolute; z-index: 5; top: calc(env(safe-area-inset-top) + var(--sh-top) + 8px); left: 0; right: 0; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.sh-net { position: absolute; z-index: 5; top: calc(var(--inset-top) + var(--sh-top) + 8px); left: 0; right: 0; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
 .sh-net > span { display: flex; align-items: center; gap: 8px; box-sizing: border-box; max-width: 100%; min-height: 32px; padding: 6px 14px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--solid); box-shadow: var(--shadow); color: var(--text); font-size: 13px; line-height: 18px; animation: fadeIn var(--dur-1) ease; }
 .sh-net button { position: relative; flex: none; margin: -2px -8px -2px 0; padding: 2px 10px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; pointer-events: auto; cursor: pointer; }
 .sh-net button::after { content: ""; position: absolute; inset: -11px -8px; }

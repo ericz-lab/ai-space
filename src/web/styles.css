@@ -57,9 +57,14 @@
      the fills again. */
   --radius-xs: min(10px, calc(var(--radius) * 5 / 9));
   --ctl-s: 28px; --ctl-m: 34px;
+  /* What the screen's edges take of the page. The Android client tells it, since its web view does not (docs/unified-shell.md#edge-to-edge). */
+  --inset-top: var(--client-top, env(safe-area-inset-top, 0px));
+  --inset-right: var(--client-right, env(safe-area-inset-right, 0px));
+  --inset-bottom: var(--client-bottom, env(safe-area-inset-bottom, 0px));
+  --inset-left: var(--client-left, env(safe-area-inset-left, 0px));
   /* The home indicator, for what stands at the bottom of the screen. A frame that keeps clear of it (the shell's) sets
-     this to 0 for what is in it, so it is counted once however deep a page is; only frames read env() themselves. */
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+     this to 0 for what is in it, so it is counted once however deep a page is; only frames read --inset-bottom themselves. */
+  --safe-bottom: var(--inset-bottom);
   --disabled: 0.5;
   --on-danger: #fff;
   --fill-hover: color-mix(in srgb, var(--text) 6%, transparent);
@@ -1677,7 +1682,7 @@ md-math[display] > .katex-display { margin: 4px 0; }
    window's surface, centred. */
 .overlay {
   position: fixed; inset: 0; z-index: 40;
-  --safe-bottom: env(safe-area-inset-bottom, 0px); /* it covers the whole screen, wherever it was opened from */
+  --safe-bottom: var(--inset-bottom); /* it covers the whole screen, wherever it was opened from */
   display: flex; align-items: center; justify-content: center; padding: 20px;
   animation: fadeIn var(--dur-1) ease;
 }

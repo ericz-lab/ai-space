@@ -74,7 +74,16 @@ function bridge(first: unknown, rev: number, look: { lang: string; scheme: strin
     setTimeout(() => {
       if (e.defaultPrevented) return;
       if (to.startsWith("#")) location.hash = to;
-      else if (URL.canParse(to, document.baseURI)) tell({ type: "open", url: new URL(to, document.baseURI).href });
+      else {
+        // No `URL.canParse`: an older web view has none (parse-url.ts).
+        let url: string;
+        try {
+          url = new URL(to, document.baseURI).href;
+        } catch {
+          return;
+        }
+        tell({ type: "open", url });
+      }
     });
   };
   addEventListener("click", follow, true);

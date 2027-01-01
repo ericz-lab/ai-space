@@ -3,6 +3,7 @@
  * and which page of it. An app is known by every address it has: its own, its direct origin, and for an installed
  * package this panel's entry, whose `path` names the page.
  */
+import { parseUrl } from "../../space/parse-url.ts";
 import type { AppInfo } from "../api.ts";
 import { isPackage } from "./shell-rules.ts";
 
@@ -26,9 +27,8 @@ function split(href: string): { site: string; page: string } | null {
     const u = new URL(href, HERE), page = u.searchParams.get("path") ?? "/";
     return { site: u.pathname, page: page.startsWith("/") ? page : `/${page}` };
   }
-  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return null;
-  const u = new URL(href);
-  return { site: u.origin, page: u.pathname + u.search + u.hash };
+  const u = /^https?:\/\//i.test(href) ? parseUrl(href) : null;
+  return u && { site: u.origin, page: u.pathname + u.search + u.hash };
 }
 
 /**

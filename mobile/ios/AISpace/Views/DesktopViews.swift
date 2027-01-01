@@ -368,8 +368,8 @@ private struct DesktopSessionView: View {
         }
         .sheet(isPresented: $store.showingWindows) { DesktopWindowsSheet(store: store, status: view?.status) }
         // Kept awake for a live screen, not for one that may never come back.
-        .onChange(of: store.info?.state == .open, initial: true) { _, open in UIApplication.shared.isIdleTimerDisabled = open }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: store.info?.state == .open, initial: true) { _, open in ScreenAwake.set(open, for: .desktop) }
+        .onDisappear { ScreenAwake.set(false, for: .desktop) }
     }
 
     private func chip(_ text: Text, symbol: String) -> some View {

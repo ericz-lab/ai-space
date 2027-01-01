@@ -6,6 +6,7 @@ import { applyJobs, ChatSteps, historySteps, ReplyActivity, statusVars, stepGrou
 import { submitsChat } from "./ime-keys.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
+import { refit } from "./grow.ts";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { agentPath, followRun, historyBeforeRun, postAnswer, steerRun, stopRunAt } from "./run-follow.ts";
@@ -228,17 +229,10 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input || !open) return;
-    const resize = () => {
+    return refit(input, () => {
       input.style.height = "auto";
       input.style.height = `${Math.min(160, input.scrollHeight + 2)}px`;
-    };
-    resize();
-    let width = input.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (input.clientWidth !== width) { width = input.clientWidth; resize(); }
     });
-    observer.observe(input);
-    return () => observer.disconnect();
   }, [input, open]);
   const runnersRef = useRef<Record<string, Runner>>({});
   const runner = (k: string): Runner => (runnersRef.current[k] ||= { queue: [], attach: [], running: false, active: null });

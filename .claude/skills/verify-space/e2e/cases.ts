@@ -12,10 +12,25 @@ export type Target = string;
  * Devices the `viewport` step cannot name, for the rest of the case: what they say of themselves to the page.
  * `linux-phone` is the desktop client on a phone with Phosh, as measured there: its main pointer is a mouse's, it can be
  * touched, and its user agent is the client's.
+ * `android-phone` is the Android client on a large phone whose web view is an old one: this Chrome without what the page
+ * uses and Chromium 117 lacks (`OLD_VIEW`). It is still this Chrome, so the rest of that version is not tested by it.
  */
 export const DEVICES = {
   "linux-phone": { width: 419, height: 936, scale: 2.5, touchPoints: 10, agent: "AISpaceDesktop/0.6.7 AISpaceLinux/0.6.7" },
+  "android-phone": { width: 412, height: 915, scale: 2.625, touchPoints: 5, agent: "AISpaceMobile/0.6.8", finger: true, old: true },
 } as const;
+
+/** Runs before the page does: takes away `URL.canParse` and `field-sizing`, which came in Chromium 120 and 123. */
+export const OLD_VIEW = `(() => {
+  delete URL.canParse;
+  const supports = CSS.supports.bind(CSS);
+  CSS.supports = (...a) => !a.join(":").includes("field-sizing") && supports(...a);
+  addEventListener("DOMContentLoaded", () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = "* { field-sizing: fixed !important }";
+    document.head.append(sheet);
+  });
+})();`;
 
 export type Step =
   | { goto: string }

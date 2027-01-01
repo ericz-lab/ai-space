@@ -47,4 +47,21 @@ class InlineMarkdownTests {
         assertEquals("Docs app", shown.text)
         assertEquals(listOf("https://e.com/a"), shown.getLinkAnnotations(0, shown.length).map { (it.item as LinkAnnotation.Url).url })
     }
+
+    @Test fun aBareAddressIsALink() {
+        fun links(s: String) = draw(s).let { d -> d.getLinkAnnotations(0, d.length).map { d.text.substring(it.start, it.end) to (it.item as LinkAnnotation.Url).url } }
+        for ((s, url) in listOf(
+            "“https://e.com/a”和" to "https://e.com/a", "→https://e.com/a" to "https://e.com/a", "https://e.com/b——然后" to "https://e.com/b",
+            "见 https://e.com/c。好" to "https://e.com/c", "at https://e.com/__x__/a_b_c." to "https://e.com/__x__/a_b_c",
+        )) {
+            assertEquals(s, draw(s).text)
+            assertEquals(s, listOf(url to url), links(s))
+        }
+        // Bold around it, and a link whose label is an address: one link, to where it says it goes.
+        assertEquals(listOf("https://e.com/a"), draw("see **https://e.com/a**").bold())
+        assertEquals(listOf("https://e.com/a" to "https://e.com/a"), links("**https://e.com/a**"))
+        assertEquals(listOf("https://e.com" to "https://e.com/x"), links("[https://e.com](https://e.com/x)"))
+        // In code it is code.
+        assertEquals(emptyList<Pair<String, String>>(), links("`curl https://e.com/a`"))
+    }
 }

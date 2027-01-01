@@ -88,9 +88,26 @@ struct ShellScreenTests {
     }
 
     @Test func theBarsFollowThePagesColour() {
-        #expect(UIColor(red: 0.09, green: 0.09, blue: 0.09, alpha: 1).isDark)
-        #expect(UIColor.black.isDark && !UIColor.white.isDark)
-        #expect(!UIColor(red: 0.96, green: 0.95, blue: 0.9, alpha: 1).isDark)
+        #expect(ShellGround(rgb: 0x171717).isDark)
+        #expect(ShellGround(rgb: 0).isDark && !ShellGround(rgb: 0xFFFFFF).isDark)
+        #expect(!ShellGround(rgb: 0xF5F2E6).isDark)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTabThatWouldLoseSomethingObjects() async throws {
+        let (model, space) = await model(.shell)
+        defer { model.remove(space.id) }
+        model.open(URL(string: "https://space.invalid/_space/apps/clock")!, title: "Clock", in: space)
+        let session = try #require(model.page?.session)
+        func loaded(_ html: String) async throws {
+            session.webView.loadHTMLString("<p id='here'></p>" + html, baseURL: URL(string: "https://space.invalid/_space/apps/clock"))
+            for _ in 0..<100 where (try? await session.webView.evaluateJavaScript("!!document.getElementById('here')")) as? Bool != true || session.isLoading {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        try await loaded("")
+        #expect(await session.objectsToLeaving() == false)
+        try await loaded("<script>onbeforeunload = () => 'unsaved'</script>")
+        #expect(await session.objectsToLeaving())
     }
 }
 #endif

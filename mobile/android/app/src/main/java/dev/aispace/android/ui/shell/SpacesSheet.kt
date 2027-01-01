@@ -1,6 +1,9 @@
 package dev.aispace.android.ui.shell
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -10,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -21,8 +24,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +43,7 @@ import dev.aispace.android.ui.settings.signOutRow
 import dev.aispace.android.ui.settings.spaceRows
 import dev.aispace.android.ui.settings.phoneRows
 import dev.aispace.android.ui.theme.AiTheme
+import dev.aispace.android.web.openAppSettings
 
 /**
  * What this app keeps beside the shell, from the rail's Spaces row (`aispace://spaces`): the saved Spaces, the
@@ -68,10 +74,11 @@ fun SpacesSheet(model: AppModel, connection: Connection) {
                         model.showTab(tab.id)
                     }, content = {
                         val t = AiTheme.tokens
-                        Icon(Icons.Outlined.Public, contentDescription = null, tint = t.secondaryText, modifier = Modifier.size(22.dp))
-                        Text(tab.title, style = HomeType.body, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        val title = tab.shownTitle
+                        TabIcon(model, tab)
+                        Text(title, style = HomeType.body, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         IconButton(onClick = { model.closeTab(tab.id) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.shell_close_tab_named, tab.title), tint = t.secondaryText, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.shell_close_tab_named, title), tint = t.secondaryText, modifier = Modifier.size(18.dp))
                         }
                     })
                 })
@@ -82,11 +89,26 @@ fun SpacesSheet(model: AppModel, connection: Connection) {
                 rows = listOf(
                     native(model, "terminal", R.string.settings_terminal, Icons.Outlined.Terminal, HubPage.Terminal),
                     native(model, "desktop", R.string.desk_title, Icons.Outlined.DesktopWindows, HubPage.Desktop),
-                ) + phoneRows() + aboutRows() + signOutRow(model),
+                ) + phoneRows() + systemSettings() + aboutRows() + signOutRow(model),
             )
         }
     }
 }
+
+/** This app's page in the system's settings, as the iPhone's sheet has it. */
+private fun systemSettings() = SettingsRow("system-settings", content = {
+    val t = AiTheme.tokens
+    val context = LocalContext.current
+    Row(
+        Modifier.weight(1f).clickable { openAppSettings(context) },
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Settings, contentDescription = null, tint = t.accent, modifier = Modifier.size(22.dp))
+        Text(stringResource(R.string.shell_system_settings), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = t.secondaryText.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
+    }
+})
 
 private fun native(model: AppModel, key: String, title: Int, icon: ImageVector, page: HubPage) =
     SettingsRow(key, onClick = { model.openNative(page) }, content = {

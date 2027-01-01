@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
+import dev.aispace.android.core.BareAddress
 import dev.aispace.android.core.ChatSessionInfo
 import dev.aispace.android.core.delegation
 import dev.aispace.android.core.Times
@@ -792,11 +793,22 @@ internal fun inlineMarkdown(
      * app's viewer; null leaves a path link as plain text and a web one to the browser.
      */
     openImage: ((src: String) -> Unit)? = null,
+    /** A bare https:// address is a link; not inside a link's own label. */
+    addresses: Boolean = true,
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
     val n = text.length
     while (i < n) {
         val c = text[i]
+        if (addresses && (c == 'h' || c == 'H')) {
+            val end = BareAddress.end(text, i)
+            if (end > i) {
+                val url = text.substring(i, end)
+                withLink(LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(color = link, textDecoration = TextDecoration.Underline)))) { append(url) }
+                i = end
+                continue
+            }
+        }
         // The backslashes of a path on Windows are no escapes.
         val path = InlineMarks.pathEnd(text, i)
         if (path > i) {
@@ -833,7 +845,7 @@ internal fun inlineMarkdown(
             val marker = "$c$c"
             val end = InlineMarks.end(text, i, marker)
             if (end > i + 2) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage)) }
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage, addresses)) }
                 i = end + 2
             } else {
                 append(marker)
@@ -844,7 +856,7 @@ internal fun inlineMarkdown(
         if (c == '~' && i + 1 < n && text[i + 1] == '~') {
             val end = text.indexOf("~~", i + 2)
             if (end > i + 2) {
-                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage)) }
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage, addresses)) }
                 i = end + 2
                 continue
             }
@@ -852,7 +864,7 @@ internal fun inlineMarkdown(
         if (c == '*' || c == '_') {
             val end = InlineMarks.end(text, i, c.toString())
             if (end > i + 1 && text.indexOf('\n', i).let { it < 0 || it > end }) {
-                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inlineMarkdown(text.substring(i + 1, end), link, code, openImage)) }
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inlineMarkdown(text.substring(i + 1, end), link, code, openImage, addresses)) }
                 i = end + 1
                 continue
             }
@@ -876,7 +888,7 @@ internal fun inlineMarkdown(
                         else -> null
                     }
                     if (annotation != null) {
-                        withLink(annotation) { append(inlineMarkdown(label, link, code, openImage)) }
+                        withLink(annotation) { append(inlineMarkdown(label, link, code, openImage, addresses = false)) }
                     } else {
                         append(inlineMarkdown(label, link, code, openImage))
                     }

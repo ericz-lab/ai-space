@@ -9,6 +9,9 @@ private final class ScriptedTerminalSocket: TerminalSocket {
     var texts: [String] = []
     var keys: [String] = []
     var closed = false
+    /// A slow line: how many of the frames sent have not gone out yet.
+    var holds = false
+    var waitingToGoOut: [@MainActor () -> Void] = []
     var farewell: (normal: Bool, reason: String)?
     private var queue: [Result<URLSessionWebSocketTask.Message, Error>] = []
     private var waiting: CheckedContinuation<URLSessionWebSocketTask.Message, Error>?
@@ -20,7 +23,7 @@ private final class ScriptedTerminalSocket: TerminalSocket {
         case .data(let d): keys.append(String(decoding: d, as: UTF8.self))
         @unknown default: break
         }
-        sent()
+        if holds { waitingToGoOut.append(sent) } else { sent() }
     }
     func receive() async throws -> URLSessionWebSocketTask.Message {
         if !queue.isEmpty { return try queue.removeFirst().get() }
@@ -242,6 +245,37 @@ struct TerminalSessionTests {
         two.says(#"{"type":"closed","reason":"replaced"}"#)
         await u.pass(30)
         #expect(r.state == .closed && u.asked.count == 1)
+    }
+
+    @Test func aLongPasteGoesOutInPartsAndOneTooLongNotAtAll() async throws {
+        let w = TerminalWorld()
+        let (s, socket) = try await running(w)
+        let before = socket.keys.count
+        let paste = String(repeating: "粘贴 paste\n", count: 80_000)
+        s.send(ArraySlice(paste.utf8))
+        let parts = Array(socket.keys[before...])
+        #expect(parts.count > 10 && parts.allSatisfy { $0.utf8.count <= TerminalInput.frameBytes })
+        #expect(parts.joined() == paste && !s.pasteTooLong)
+        s.send(ArraySlice(repeating: 97, count: TerminalInput.maxBytes + 1))
+        #expect(s.pasteTooLong && socket.keys.count == before + parts.count)
+        await w.finish(s)
+    }
+
+    @Test func aPasteThatStillGoesOutIsNotADeadConnection() async throws {
+        let w = TerminalWorld()
+        let (s, socket) = try await running(w)
+        socket.holds = true
+        s.send(ArraySlice(repeating: 97, count: 10 * TerminalInput.frameBytes))
+        #expect(socket.waitingToGoOut.count == 10)
+        for _ in 0..<10 {
+            await w.pass(4)
+            socket.waitingToGoOut.removeFirst()()
+        }
+        #expect(s.state == .open)
+        // Nothing goes out any more, and nobody answers.
+        await w.pass(TerminalSession.answerTime + 3)
+        #expect(s.state == .lost)
+        await w.finish(s)
     }
 
     @Test func anOlderSpacesShellEndsWithItsConnection() async throws {

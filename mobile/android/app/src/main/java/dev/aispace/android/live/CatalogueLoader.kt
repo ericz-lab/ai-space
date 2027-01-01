@@ -88,7 +88,8 @@ class CatalogueLoader(
         }
     }
 
-    suspend fun refresh() {
+    /** [askingFirst]: one request goes ahead, so a session that ended meanwhile is found out by it and not by all of them. */
+    suspend fun refresh(askingFirst: Boolean = false) {
         if (isRefreshing) {
             refreshAgain = true
             return
@@ -99,6 +100,7 @@ class CatalogueLoader(
         val outcome: LoaderStatus = try {
             val payload = coroutineScope {
                 val apps = async { fetch("/api/apps") }
+                if (askingFirst) apps.await()
                 val agents = async { fetch("/api/agents") }
                 val widgets = async { fetch("/api/widgets") }
                 // A Space without peers, screens or a router still has a catalogue.

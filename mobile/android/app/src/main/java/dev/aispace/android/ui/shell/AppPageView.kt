@@ -48,7 +48,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.HighlightOff
@@ -57,9 +56,9 @@ import androidx.compose.material.icons.filled.LibraryAddCheck
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,14 +105,15 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.DebugLaunch
 import dev.aispace.android.OpenPage
 import dev.aispace.android.R
+import dev.aispace.android.core.EntryKind
 import dev.aispace.android.core.PageControlPlacement
 import dev.aispace.android.core.PagePoint
 import dev.aispace.android.core.PageSize
 import dev.aispace.android.core.Screens
 import dev.aispace.android.core.Urls
+import dev.aispace.android.ui.common.EntryIcon
 import dev.aispace.android.ui.home.screenTitle
 import dev.aispace.android.ui.theme.AiTheme
-import dev.aispace.android.ui.theme.ConnectingMark
 import kotlin.math.roundToInt
 
 /** The app page on show over everything, kept by its id so a tab switch makes a new view for the next page. */
@@ -171,7 +171,7 @@ fun AppPageView(model: AppModel, page: OpenPage) {
                     .imePadding(),
             ) {
                 WebContainer(session, Modifier.fillMaxSize().alpha(if (state.isFailure) 0f else 1f))
-                WebFailure(session, Modifier.background(t.ground))
+                WebFailure(model, session, Modifier.background(t.ground))
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !hasContent && !state.isFailure,
                     enter = fadeIn(tween(if (reduceMotion) 0 else 250)),
@@ -179,15 +179,7 @@ fun AppPageView(model: AppModel, page: OpenPage) {
                 ) {
                     // Reaching the app, through its access layer when it has one, draws nothing in the
                     // web view; the mark stands in until a page does (6ee42f8).
-                    Column(
-                        Modifier.fillMaxSize().background(t.ground).semantics(mergeDescendants = true) {},
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        ConnectingMark()
-                        Spacer(Modifier.height(14.dp))
-                        Text(stringResource(R.string.shell_connecting), fontSize = 15.sp, color = t.secondaryText)
-                    }
+                    PageWaiting(session, Modifier.background(t.ground))
                 }
             }
         }
@@ -400,7 +392,7 @@ private fun PageMenu(model: AppModel, page: OpenPage, close: () -> Unit, modifie
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(page.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = t.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(page.shownTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = t.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     (currentUrl ?: session.home).let { Urls.host(it) } ?: "",
                     fontSize = 12.sp, color = t.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -487,10 +479,20 @@ private fun PageMenu(model: AppModel, page: OpenPage, close: () -> Unit, modifie
     }
 }
 
+/** The app's own logo, by the catalogue and the icons of the tab's Space; a globe for a page that is no app's. */
+@Composable
+internal fun TabIcon(model: AppModel, tab: OpenPage) {
+    val connection = model.store.connection(tab.connection) ?: return
+    val catalogue by model.loader(connection).catalogue.collectAsState()
+    val entry = tab.key?.let { catalogue?.entry(it) }
+    EntryIcon(entry?.icon, Icons.Outlined.Public, model.icons(connection), size = 24.dp, isRound = entry?.kind == EntryKind.agent)
+}
+
 @Composable
 private fun TabChip(model: AppModel, tab: OpenPage, current: Boolean, close: () -> Unit) {
     val t = AiTheme.tokens
-    val closeLabel = stringResource(R.string.shell_close_tab_named, tab.title)
+    val title = tab.shownTitle
+    val closeLabel = stringResource(R.string.shell_close_tab_named, title)
     Row(
         Modifier
             .widthIn(max = 260.dp)
@@ -510,14 +512,9 @@ private fun TabChip(model: AppModel, tab: OpenPage, current: Boolean, close: () 
                 .padding(start = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                if (current) Icons.Filled.CheckCircle else Icons.Filled.Public,
-                contentDescription = null,
-                tint = if (current) t.accent else t.text,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.size(6.dp))
-            Text(tab.title, color = t.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TabIcon(model, tab)
+            Spacer(Modifier.size(8.dp))
+            Text(title, color = t.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = { model.closeTab(tab.id) }, modifier = Modifier.size(44.dp).semantics { contentDescription = closeLabel }) {
             Icon(Icons.Filled.Close, contentDescription = null, tint = t.text, modifier = Modifier.size(16.dp))

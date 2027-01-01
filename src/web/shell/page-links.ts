@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { array, decodeValue, object, oneOf, optional, string } from "../../space/decode.ts";
+import { parseUrl } from "../../space/parse-url.ts";
 import { getJson } from "../api.ts";
 
 /** Where pages are opened: `example` is the address of a page called `name`. */
@@ -17,9 +18,8 @@ const hostOf = (u: URL) => u.host.replace(/^localhost(?=:|$)/, "127.0.0.1");
 
 /** The page a link opens; null for anything else, a file or a place inside a page included. */
 export function pageOfLink(href: string, at: PageAddress | null): string | null {
-  if (!at || !URL.canParse(href) || !URL.canParse(at.example)) return null;
-  const u = new URL(href), base = new URL(at.example);
-  if (u.protocol !== base.protocol || u.search || u.hash) return null;
+  const u = parseUrl(href), base = at && parseUrl(at.example);
+  if (!u || !base || u.protocol !== base.protocol || u.search || u.hash) return null;
   let name: string;
   if (at.mode === "subdomain") {
     if (u.port !== base.port || u.pathname !== "/" || !u.hostname.endsWith(`.${at.domain}`)) return null;

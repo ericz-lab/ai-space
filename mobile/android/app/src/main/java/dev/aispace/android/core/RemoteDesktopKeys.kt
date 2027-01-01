@@ -107,6 +107,29 @@ object DeskKeys {
     fun press(code: String, key: String, mods: List<String> = emptyList()): List<Stroke> =
         mods.map { Stroke(it, "", true) } + Stroke(code, key, true) + Stroke(code, key, false) + mods.reversed().map { Stroke(it, "", false) }
 
+    /**
+     * [strokes] as the messages of a host that takes `keys`: one for all of them as a rule. The host takes
+     * at most 256 at once, so a longer run is cut, where nothing is held if it can be.
+     */
+    fun groups(strokes: List<Stroke>): List<List<Stroke>> {
+        val out = ArrayList<List<Stroke>>()
+        var run = ArrayList<Stroke>()
+        val down = HashSet<String>()
+        for (k in strokes) {
+            run.add(k)
+            if (k.down) down.add(k.code) else down.remove(k.code)
+            if (run.size >= GROUP_MAX || (run.size >= GROUP_MAX / 2 && down.isEmpty())) {
+                out.add(run)
+                run = ArrayList()
+            }
+        }
+        if (run.isNotEmpty()) out.add(run)
+        return out
+    }
+
+    /** The most key events of one `keys` message (src/space/desktop/protocol.ts). */
+    const val GROUP_MAX = 256
+
     /** Keys pressed together and let go in reverse, as the panel's toolbar sends Ctrl+Alt+Del. */
     fun combo(codes: List<String>): List<Stroke> = codes.map { Stroke(it, "", true) } + codes.reversed().map { Stroke(it, "", false) }
 

@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
  * PgDn, Home, End, ~ | / - and F1–F10 in the part that scrolls; the arrows and a key that hides
  * the keyboard fixed at the right.
  *
- * - A tap gives the view the keyboard; a long press selects text, with Copy and Paste in the
+ * - A tap gives the view the keyboard, on an http or https address it opens that; a long press selects text, with Copy and Paste in the
  *   floating toolbar; a drag scrolls the scrollback; a pinch changes the font size, kept per session.
  * - Ctrl and Alt are sticky: a tap arms them for the next key, from the row or the keyboard.
  * - The row's keys write the table's bytes to the session, the arrows, Home and End in the
@@ -188,7 +188,14 @@ private class Client(private val host: TerminalHost, private val modifiers: Stic
         return scale
     }
 
-    override fun onSingleTapUp(e: MotionEvent) = host.session.focus()
+    /** A tap on an address opens it; anywhere else it brings the keyboard. A program that takes the taps itself keeps them. */
+    override fun onSingleTapUp(e: MotionEvent) {
+        if (!host.session.emulator.isMouseTrackingActive) {
+            val (column, row) = host.terminal.getColumnAndRow(e, true)
+            if (host.session.openLink(column, row)) return
+        }
+        host.session.focus()
+    }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = false
     override fun shouldUseCtrlSpaceWorkaround() = false

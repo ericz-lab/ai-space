@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import UIKit
 import WebKit
@@ -26,6 +27,8 @@ final class WebSession: NSObject, ObservableObject {
     var onStateChange: ((SpaceState) -> Void)?
     /// Takes a navigation that belongs somewhere else in the app (ShellLinks); false leaves it to this view.
     var redirect: (NavigationRequest) -> Bool = { _ in false }
+    /// The shell's page has another ground than before.
+    var onGround: (ShellGround) -> Void = { _ in }
     /// Whether the phone has a network at all; without one there is nothing to try again right away.
     var network: () -> Bool = { true }
     /// Asks the Space over a connection of the app's own, made for it: whether the way there is open at all.
@@ -39,8 +42,11 @@ final class WebSession: NSObject, ObservableObject {
     private var lastPlace: URL?
     /// A place in the shell asked for while its page was not there to go to it.
     private(set) var pendingPlace: String?
-    /// A shell under the light or dark its page is in; nil until one has said.
-    @Published private(set) var pageIsDark: Bool?
+    /// The ground the shell's page is in, as it was last time until it says; nil before the first one has.
+    @Published private(set) var ground: ShellGround?
+    /// The apps the shell's page on show has opened in a frame.
+    private var lent = LentOrigins()
+    private let awake = AwakeRule.Holder.shellMicrophone(UUID())
     private var signInWatch: Task<Void, Never>?
     /// The page is on show and the Space did not answer lately whether it is its own; it is asked again.
     @Published private(set) var unanswered = false
@@ -124,12 +130,13 @@ final class WebSession: NSObject, ObservableObject {
     private var watchers: Set<AnyCancellable> = []
     private var started = false
 
-    init(space: URL, home: URL? = nil, isShell: Bool = false, isRemote: Bool = false, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
+    init(space: URL, home: URL? = nil, isShell: Bool = false, isRemote: Bool = false, ground: ShellGround? = nil, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
         self.space = space
         self.home = isShell ? ShellAddress.url(space) : home ?? space
         self.hosts = hosts
         self.isShell = isShell
         self.isRemote = isRemote
+        self.ground = ground
         let isPanel = home == nil && !isShell
         verifiesSpace = isShell || isPanel
         let config = WKWebViewConfiguration()
@@ -189,8 +196,14 @@ final class WebSession: NSObject, ObservableObject {
                 self.webView.scrollView.contentOffset = .zero
             }.store(in: &watchers)
             webView.publisher(for: \.themeColor).sink { [weak self] color in
-                guard let self, let color, self.showsShell else { return }
-                self.pageIsDark = color.isDark
+                // The document's first word on it is a default, which its script puts right before anything is drawn.
+                guard let self, self.hasContent || self.ground == nil else { return }
+                self.takeGround(color)
+            }.store(in: &watchers)
+            // A page's own wake lock (src/web/voice.ts) is refused when a question came between it and the tap.
+            webView.publisher(for: \.microphoneCaptureState).removeDuplicates().sink { [weak self] capture in
+                guard let self else { return }
+                ScreenAwake.set(capture == .active, for: self.awake)
             }.store(in: &watchers)
         }
         webView.publisher(for: \.underPageBackgroundColor).sink { [weak self] color in
@@ -213,6 +226,19 @@ final class WebSession: NSObject, ObservableObject {
             // It moves with each piece that comes.
             self?.tries?.hear(at: Self.now)
         }.store(in: &watchers)
+    }
+
+    private func takeGround(_ color: UIColor?) {
+        guard showsShell, let now = color?.ground, now != ground else { return }
+        ground = now
+        onGround(now)
+    }
+
+    /// Tells the shell's page whether iOS keeps the microphone from this app; asked again whenever that may have changed.
+    func sayMicrophone() {
+        guard holdsShell, showsShell else { return }
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        webView.evaluateJavaScript(ShellPage.microphoneScript(denied: status == .denied || status == .restricted), in: nil, in: .defaultClient)
     }
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -338,6 +364,7 @@ final class WebSession: NSObject, ObservableObject {
         forgetCheck()
         webView.stopLoading()
         isLoading = false
+        ScreenAwake.set(false, for: awake)
     }
 
     func recoverIfFailed() {
@@ -568,8 +595,8 @@ final class WebSession: NSObject, ObservableObject {
         retryLater()
     }
 
-    private func presenter() -> UIViewController? {
-        var top = webView.window?.rootViewController
+    private func presenter(in window: UIWindow?) -> UIViewController? {
+        var top = window?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top
     }
@@ -581,12 +608,20 @@ extension WebSession: WKNavigationDelegate {
         guard let url = action.request.url else { return decisionHandler(.cancel, preferences) }
         let list = hosts()
         let request = asked(for: url, by: action)
+        // In a frame: what the shell's page opens there itself, and what the app in it then asks for.
+        let asker = Self.source(of: action)
+        let fromShell = showsShell && asker?.isMainFrame == true && asker.flatMap { Self.url(of: $0.securityOrigin) }.map { ConnectionRules.sameOrigin($0, space) } == true
+        if let frame = action.targetFrame, !frame.isMainFrame { lent.hear(url, byShell: fromShell, space: space, at: Self.now) }
         // Its remote entry sends a device it does not know to the pairing page, which is the app's to draw.
         if request.isMainFrame, !request.opensNewWindow, SpaceCheck.isPairingPage(url, of: space) {
             decisionHandler(.cancel, preferences)
             return becameUnpaired()
         }
         if redirect(request) { return decisionHandler(.cancel, preferences) }
+        // Safari has no session with the app, so its file is had here.
+        if request.shouldDownload, showsShell, lent.contains(url), asker.flatMap({ Self.url(of: $0.securityOrigin) }).map({ ConnectionRules.sameOrigin($0, url) }) == true {
+            return decisionHandler(.download, preferences)
+        }
         switch MobileNavigation.decide(request, hosts: list, space: space) {
         case .allow: decisionHandler(.allow, preferences)
         case .download: decisionHandler(.download, preferences)
@@ -596,6 +631,9 @@ extension WebSession: WKNavigationDelegate {
             route(url, hosts: list)
         }
     }
+
+    /// The frame a navigation was begun in. WebKit can leave it out, which Swift's `sourceFrame` does not say.
+    private static func source(of action: WKNavigationAction) -> WKFrameInfo? { action.value(forKey: "sourceFrame") as? WKFrameInfo }
 
     private func asked(for url: URL, by action: WKNavigationAction) -> NavigationRequest {
         NavigationRequest(
@@ -641,6 +679,9 @@ extension WebSession: WKNavigationDelegate {
         if !showsShell { landed() }
         holdsShell = showsShell
         drewEarly = false
+        // Its frames went with the last page.
+        lent = LentOrigins()
+        sayMicrophone()
         // A page came where the failure was.
         if state.isFailure {
             state = .connecting
@@ -654,6 +695,8 @@ extension WebSession: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         landed()
+        takeGround(webView.themeColor)
+        sayMicrophone()
         // Over a phone's network what the shell reads to fill its page may be a while behind the page.
         if drewEarly || isRemote && holdsShell { return }
         hasContent = true
@@ -668,6 +711,8 @@ extension WebSession: WKNavigationDelegate {
             self.landed()
             self.drewEarly = true
             self.hasContent = true
+            self.takeGround(self.webView.themeColor)
+            self.sayMicrophone()
             self.check()
         }
     }
@@ -697,6 +742,8 @@ extension WebSession: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // iOS ends the page's process under memory pressure; the page restores itself from the server.
         holdsShell = false
+        lent = LentOrigins()
+        ScreenAwake.set(false, for: awake)
         state = .connecting
         if webView.url == nil || isShell { load() } else { webView.reload() }
     }
@@ -749,14 +796,15 @@ extension WebSession: WKUIDelegate {
         return nil
     }
 
-    /// Camera and microphone for the Space's own pages only; iOS still asks the operator.
+    /// Camera and microphone for the Space's own pages only, and the microphone for an app the shell's page
+    /// shows in a frame, which it has asked the person about (src/web/shell/AppMic.tsx); iOS still asks the operator.
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         // Both the page and the frame that asks: a foreign frame inside a Space page gets neither.
         let own = hosts()
-        let page = Self.url(of: origin).map(own.contains) == true
-        let asking = Self.url(of: frame.securityOrigin).map(own.contains) == true
-        decisionHandler(page && asking ? .prompt : .deny)
+        let page = Self.url(of: origin), asking = Self.url(of: frame.securityOrigin)
+        let isLent = type == .microphone && showsShell && page.map { ConnectionRules.sameOrigin($0, space) } == true && asking.map(lent.contains) == true
+        decisionHandler(page.map(own.contains) == true && (asking.map(own.contains) == true || isLent) ? .prompt : .deny)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
@@ -790,9 +838,31 @@ extension WebSession: WKUIDelegate {
         UIAlertController(title: Self.url(of: frame.securityOrigin)?.absoluteString, message: message, preferredStyle: .alert)
     }
 
+    /// There is a page that can be asked.
+    var mayObject: Bool { hasContent && !state.isFailure }
+
+    /// Whether the page would lose something by being closed, by its own word.
+    func objectsToLeaving() async -> Bool {
+        guard mayObject else { return false }
+        return await Leaving.objects { answer in
+            webView.evaluateJavaScript(Leaving.script, in: nil, in: .defaultClient) { said in answer((try? said.get()) as? Bool == true) }
+        }
+    }
+
+    /// Asks whether to leave such a page; false when there is nobody to ask. The view need not be on the screen.
+    func askToLeave(_ title: String, leave: @escaping () -> Void) -> Bool {
+        let scene = webView.window?.windowScene ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        guard let presenter = presenter(in: webView.window ?? scene?.keyWindow) else { return false }
+        let alert = UIAlertController(title: String(localized: "Leave “\(title)”?"), message: String(localized: "Changes you made there may not be saved."), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Stay"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Leave"), style: .destructive) { _ in leave() })
+        presenter.present(alert, animated: true)
+        return true
+    }
+
     /// WebKit must always get its answer, also when nothing can present the dialog.
     private func present(_ alert: UIAlertController, otherwise: () -> Void) {
-        if let presenter = presenter() { presenter.present(alert, animated: true) } else { otherwise() }
+        if let presenter = presenter(in: webView.window) { presenter.present(alert, animated: true) } else { otherwise() }
     }
 
     private static func url(of origin: WKSecurityOrigin) -> URL? {
@@ -827,13 +897,12 @@ extension WebSession: UIGestureRecognizerDelegate {
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 }
 
-extension UIColor {
-    /// Whether text on this colour is light (relative luminance under that of a middle grey).
-    var isDark: Bool {
+private extension UIColor {
+    var ground: ShellGround? {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
-        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) < 0.2
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        func byte(_ v: CGFloat) -> UInt32 { UInt32((min(max(v, 0), 1) * 255).rounded()) }
+        return ShellGround(rgb: byte(r) << 16 | byte(g) << 8 | byte(b))
     }
 }
 

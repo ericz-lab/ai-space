@@ -113,6 +113,7 @@ Steps (one key each):
 | `api: { path, method?, body?, status?, has? }` | a request from the page (its origin and sign-in); a GET is asked again until its status (2xx by default) and `has` hold, any other method is sent once |
 | `viewport: 375` | a phone (375x812, touch, 2x; `419x936` too; `375xH` is one whose view gave way to its keyboard); `1440` or `WxH` for a desktop |
 | `device: linux-phone` | the desktop client on a phone with Phosh (`DEVICES` in `cases.ts`): 419x936, a mouse as its main pointer (as the client said until 0.6.7), touch points, the client's user agent; before the first `goto`. A `viewport: 419x726` after it is its view above its keyboard, the screen stays |
+| `device: android-phone` | the Android client on a large phone (412x915) whose web view is an old one: `URL.canParse` and `field-sizing`, newer than Chromium 117, are taken away before the page runs. An emulation: the browser is still this Chrome. The shell is at `/next` there |
 | `safeArea: { top?, bottom? }` | what the page reads as `env(safe-area-inset-*)`, in pixels: an iPhone's status bar and home indicator are 59 and 34 |
 | `reload: true` | reloads and waits for the panel |
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |

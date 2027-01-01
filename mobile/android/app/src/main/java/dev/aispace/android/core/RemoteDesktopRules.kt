@@ -114,6 +114,15 @@ object DeskRules {
     }
 
     /**
+     * The host says something every second (`stats`), also while its picture stands still: after this long
+     * without a word the picture on screen is no longer called live.
+     */
+    const val STALE_MS = 4_000L
+
+    /** Whether a session not heard of for [silentMs] shows a picture that may no longer be true. */
+    fun stale(i: DeskInfo, silentMs: Long): Boolean = i.state == DeskInfo.State.open && i.drawn && silentMs >= STALE_MS
+
+    /**
      * A path that cannot carry even the lowest video (the host at its lowest bitrate and still held for more
      * than half the time), five stats in a row, switches to pictures once (docs/desktop.md#two-modes). A long
      * delay alone does not: video over a far path arrives late but moves, pictures arrive as late and move less.

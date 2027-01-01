@@ -241,3 +241,28 @@ enum TerminalTabRules {
         return list
     }
 }
+
+/// What is typed or pasted, as it goes to the Space: one frame of more than a megabyte would make it close the
+/// socket (src/space/terminal/api.ts), and the shell's helper lets no more than 8 MB wait (src/web/terminal-link.ts).
+enum TerminalInput {
+    static let frameBytes = 64 * 1024
+    static let maxBytes = 8 * 1024 * 1024
+
+    /// The frames in order, none of them ending inside a character; nil for more than a terminal can take.
+    static func frames(_ bytes: ArraySlice<UInt8>) -> [ArraySlice<UInt8>]? {
+        guard bytes.count <= maxBytes else { return nil }
+        var frames: [ArraySlice<UInt8>] = []
+        var at = bytes.startIndex
+        while at < bytes.endIndex {
+            var end = min(at + frameBytes, bytes.endIndex)
+            if end < bytes.endIndex {
+                // A UTF-8 character has at most three bytes after its first; anything longer is not text.
+                let first = (end - 3...end).last { bytes[$0] & 0xC0 != 0x80 }
+                end = first ?? end
+            }
+            frames.append(bytes[at..<end])
+            at = end
+        }
+        return frames
+    }
+}

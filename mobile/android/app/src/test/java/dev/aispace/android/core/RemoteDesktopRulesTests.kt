@@ -151,4 +151,13 @@ class RemoteDesktopRulesTests {
         assertEquals(DeskPrefs(), DeskPrefs.load("""{"mac":{"quality":"ultra","scale":"huge","pointer":"pen"}}""", "mac"))
         assertEquals(p, DeskPrefs.load(DeskPrefs.save("broken", "mac", p), "mac"))
     }
+
+    @Test fun aSilentHostsPictureIsNotCalledLive() {
+        val open = DeskInfo(state = DeskInfo.State.open, drawn = true)
+        assertFalse(DeskRules.stale(open, 3_999))
+        assertTrue(DeskRules.stale(open, 4_000))
+        // Nothing is on show yet, or the session is said to be closed already.
+        assertFalse(DeskRules.stale(open.copy(drawn = false), 9_000))
+        assertFalse(DeskRules.stale(open.copy(state = DeskInfo.State.closed), 9_000))
+    }
 }

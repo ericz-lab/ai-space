@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
@@ -222,6 +223,7 @@ internal fun DesktopSessionView(store: DesktopStore, session: DeskSession) {
                 if (prefs.stats && info?.state == DeskInfo.State.open && info.mode != null) StatsLine(store, info)
             }
             if (session.reconnecting) Badge(stringResource(R.string.desk_reconnecting))
+            else if (info?.stale == true) Badge(stringResource(R.string.desk_stale, session.machine), busy = false)
         }
         session.overlay?.let { Card(store, session, it, Modifier.align(Alignment.Center)) }
         Column(
@@ -265,12 +267,17 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
     val view = remember { DeskView() }
     val slop = with(density) { 10.dp.toPx() }
     val snapWithin = with(density) { DeskTapSnap.WITHIN_DP.dp.toPx() }
+    val host = LocalView.current
     val touch = remember {
         DeskTouch(view, slop, snapWithin, object : DeskTouch.Out {
             override fun pointer(x: Double, y: Double, buttons: Int) = store.pointer(x, y, buttons)
             override fun wheel(dx: Double, dy: Double) = store.wheel(dx, dy)
             override fun changed() {
                 redraw++
+            }
+
+            override fun held(drag: Boolean) {
+                host.performHapticFeedback(if (drag) HapticFeedbackConstants.CONTEXT_CLICK else HapticFeedbackConstants.LONG_PRESS)
             }
         })
     }
@@ -283,6 +290,8 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
     view.layout(stage.first.toFloat(), stage.second.toFloat(), baseW, baseH)
     LaunchedEffect(scale, picW, picH) { view.reset(); redraw++ }
     val showPicture = info?.drawn == true || session.reconnecting || info?.state == DeskInfo.State.closed
+    // An old picture is not to pass for the screen as it is.
+    val old = session.reconnecting || info?.stale == true
     @Suppress("UNUSED_EXPRESSION") redraw
     val bw = with(density) { baseW.toDp() }
     val bh = with(density) { baseH.toDp() }
@@ -292,7 +301,7 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
         scaleY = view.zoom
         translationX = view.left
         translationY = view.top
-        alpha = if (showPicture) 1f else 0f
+        alpha = if (!showPicture) 0f else if (old) 0.45f else 1f
     }
     val touchState by rememberUpdatedState(touch)
     Box(
@@ -408,7 +417,7 @@ private fun Toolbar(
     val name = session.machine
     val open = info?.state == DeskInfo.State.open
     val tone = when (info?.state) {
-        DeskInfo.State.open -> if (info.drawn) ThemeTokens.success else ThemeTokens.warning
+        DeskInfo.State.open -> if (info.drawn && !info.stale) ThemeTokens.success else ThemeTokens.warning
         DeskInfo.State.connecting -> ThemeTokens.warning
         else -> Color(0xFF9CA3AF)
     }
@@ -670,7 +679,7 @@ private fun StatsLine(store: DesktopStore, info: DeskInfo) {
     val sh = info.sourceHeight
     val scaledFrom = if (sw != null && sh != null && (sw != frameW || sh != frameH)) "$sw×$sh → " else ""
     val fps = info.drawnFps ?: Nums.int(info.fps)
-    val where = machine?.let { DeskRules.where(it) } ?: if (info.path == "channel") dev.aispace.android.core.DeskWhere.hub else null
+    val where = if (info.direct) dev.aispace.android.core.DeskWhere.direct else machine?.let { DeskRules.where(it) } ?: if (info.path == "channel") dev.aispace.android.core.DeskWhere.hub else null
     val parts = listOfNotNull(
         if (frameW > 0) "$scaledFrom$frameW×$frameH" else null,
         info.quality?.let { qualityName(it) },
@@ -693,13 +702,13 @@ private fun StatsLine(store: DesktopStore, info: DeskInfo) {
 }
 
 @Composable
-private fun Badge(text: String) {
+private fun Badge(text: String, busy: Boolean = true) {
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(BarGround).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = BarText)
+        if (busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = BarText) else Dot(ThemeTokens.warning, size = 8.dp)
         Text(text, color = BarText, style = MaterialTheme.typography.labelMedium)
     }
 }

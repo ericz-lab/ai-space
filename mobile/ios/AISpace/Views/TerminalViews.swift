@@ -16,7 +16,12 @@ struct TerminalPage: View {
                         .id(tab.id)
                         .background(Color(TerminalPalette.ground).ignoresSafeArea(edges: .bottom))
                         .overlay(alignment: .bottom) { TerminalReopen(store: store, tab: tab, session: tab.session) }
-                        .overlay(alignment: .top) { TerminalLost(session: tab.session) }
+                        .overlay(alignment: .top) {
+                            VStack(spacing: 0) {
+                                TerminalLost(session: tab.session)
+                                TerminalPasteTooLong(session: tab.session)
+                            }
+                        }
                         .onAppear { tab.focus() }
                 }
             } else {
@@ -110,6 +115,27 @@ private struct TerminalLost: View {
                 Button("Retry") { session.wake() }.font(.footnote.weight(.semibold))
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(10)
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
+/// Over a tab that was given more than it can take.
+private struct TerminalPasteTooLong: View {
+    @ObservedObject var session: TerminalSession
+
+    var body: some View {
+        if session.pasteTooLong {
+            HStack(spacing: 10) {
+                Text("Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead.")
+                    .font(.footnote).foregroundStyle(Theme.text)
+                Spacer(minLength: 0)
+                Button { session.pasteTooLong = false } label: { Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel(Text("Close"))
+            }
+            .padding(.leading, 14).padding(.vertical, 2)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             .padding(10)
             .accessibilityElement(children: .contain)

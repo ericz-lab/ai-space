@@ -20,7 +20,8 @@ struct SpacesSheet: View {
                     Section("Open Tabs") {
                         ForEach(tabs) { tab in
                             row(tab.shownTitle, "square.on.square") { model.fromSpaces { model.showTab(tab.id) } }
-                                .swipeActions { Button("Close Tab", role: .destructive) { model.closeTab(tab.id) } }
+                                // Not of the destructive role, as below: its page may have to be asked first.
+                                .swipeActions { Button("Close Tab") { model.closeTab(tab.id) }.tint(Theme.danger) }
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kindOf, servesOf } from "../space/gateway/kinds.ts";
+import { parseUrl } from "../space/parse-url.ts";
 import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
 import { refusedWords } from "./CliSignIn.tsx";
 import Fold from "./Fold.tsx";
@@ -461,7 +462,7 @@ export function knownMessages(openai: string | undefined, presets: GatewayPreset
 }
 
 function hostOf(url: string | undefined): string | undefined {
-  return url && URL.canParse(url.trim()) ? new URL(url.trim()).host : undefined;
+  return url ? parseUrl(url.trim())?.host : undefined;
 }
 
 /** A provider without a Messages base cannot hold a conversation (docs/model-gateway.md#passthrough-and-what-that-means): what it is for, and the base it lacks when that is known. */

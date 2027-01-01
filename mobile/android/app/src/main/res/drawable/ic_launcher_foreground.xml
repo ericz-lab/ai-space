@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The mark inside the adaptive icon's safe zone (66 of 108). -->
+<!-- As large on its tile as on the Mac icon (736 of 824, desktop/electron/scripts/render-icon.cjs): the launcher shows the middle 72 of 108, and 736/824 of that leaves 20.2% on each side. Its farthest corner is 33 from the centre, the edge of the safe zone. -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@drawable/ic_logo"
-    android:inset="27%" />
+    android:inset="20.2%" />

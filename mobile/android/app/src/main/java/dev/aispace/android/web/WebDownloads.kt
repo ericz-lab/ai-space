@@ -6,6 +6,8 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
 import dev.aispace.android.core.SpaceApi
+import dev.aispace.android.core.TicketHosts
+import dev.aispace.android.core.Urls
 import dev.aispace.android.live.AppPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -62,12 +64,16 @@ internal object WebDownloads {
             // Each hop of a redirect carries the cookies the profile has for it, as the web view's own would.
             // A paired Space's old connections may be dead, and nothing tells: its file comes over a new one.
             val ways = client.newBuilder().apply { if (isRemote) connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)) }
+            // An app in the shell's frame gets its files only as its own page asks (src/space/packages/frame.ts). The web view
+            // was just served this one, and hands it on here; the second request says what its first did.
+            val ownPage = Urls.parse(url)?.let { TicketHosts.mayBeApp(it) } == true
+            val host = Urls.parse(url)?.let { Urls.host(it) }
             val withCookies = ways.addNetworkInterceptor { chain ->
                 val request = chain.request()
-                val cookie = profile.cookieHeaderNow(request.url.toString())
-                chain.proceed(
-                    if (cookie != null) request.newBuilder().header("Cookie", cookie).build() else request,
-                )
+                val b = request.newBuilder()
+                profile.cookieHeaderNow(request.url.toString())?.let { b.header("Cookie", it) }
+                if (ownPage && request.url.host == host) b.header("Sec-Fetch-Site", "same-origin")
+                chain.proceed(b.build())
             }.build()
             val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
             withCookies.newCall(request).execute().use { response ->

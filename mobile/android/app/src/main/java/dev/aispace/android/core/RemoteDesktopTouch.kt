@@ -152,6 +152,9 @@ class DeskTouch(
 
         /** The phone's view moved or zoomed, or the trackpad's cursor moved: draw again. */
         fun changed()
+
+        /** A long press took: the phone is felt, for a [drag] that begins (trackpad) or a right click (touch). */
+        fun held(drag: Boolean)
     }
 
     var mode: DeskPointer = DeskPointer.touch
@@ -312,10 +315,12 @@ class DeskTouch(
     fun longPress(t: Long) {
         if (!input || phase != Phase.pending || fingers.size != 1 || t - downAt < LONG_PRESS_MS) return
         if (mode == DeskPointer.touch) {
+            out.held(drag = false)
             val (fx, fy) = view.fraction(startX, startY)
             click(fx, fy, 2)
             phase = Phase.done
         } else {
+            out.held(drag = true)
             phase = Phase.pressed
             out.pointer(cursorX, cursorY, 1)
         }

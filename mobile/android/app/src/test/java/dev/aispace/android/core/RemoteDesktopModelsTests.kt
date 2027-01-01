@@ -153,4 +153,19 @@ class RemoteDesktopModelsTests {
         assertTrue(info.answered)
         assertEquals("idle", info.note)
     }
+
+    @Test fun theHostSaysWhetherItTakesKeysTogether() {
+        fun keys(more: String) = (DeskHostMessage.read("""{"type":"ready","mode":"video","input":true$more}""") as DeskHostMessage.Ready).keys
+        assertTrue(keys(""","keys":true"""))
+        // An older host says nothing of it.
+        assertFalse(keys(""))
+        assertFalse(keys(""","keys":1"""))
+        val o = JSONObject(DeskSend.keys(DeskKeys.press("KeyH", "H", listOf("ShiftLeft"))))
+        assertEquals("keys", o.getString("type"))
+        val a = o.getJSONArray("keys")
+        assertEquals(
+            listOf("ShiftLeft::true", "KeyH:H:true", "KeyH:H:false", "ShiftLeft::false"),
+            (0 until a.length()).map { a.getJSONObject(it) }.map { "${it.getString("code")}:${it.getString("key")}:${it.getBoolean("down")}" },
+        )
+    }
 }

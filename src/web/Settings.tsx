@@ -151,6 +151,8 @@ export default function Settings(props: {
   /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value. */
   onLang: (lang: Lang) => void;
   prefs: Prefs;
+  /** The shell on a phone: nothing hovers there, and the desk pet has no room (shell/ShellPet.tsx). */
+  phone?: boolean;
   onTogglePref: (k: "noPop" | "noPet" | "noWidget") => void;
   pet: string;
   onPet: (name: string) => void;
@@ -181,7 +183,7 @@ export default function Settings(props: {
 }) {
   const { state: s, open, onClose, prefs, onTogglePref, ...p } = props;
   const { lang, t } = useLang();
-  const onPhone = useClientWindow()?.phone;
+  const onPhone = useClientWindow()?.phone || p.phone;
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
   const section = p.client?.awaited ? "" : shownSection(s.picked, s.sections, s.hostSets);
   const hostShown = hostItem(s.hostSets, section);
@@ -209,18 +211,19 @@ export default function Settings(props: {
           {hostShown && <HostSection key={section} section={section} asked={s.picked} />}
           {section === "general" && (
             <div className="setcard">
-              {/* Nothing hovers over a phone. */}
               {!onPhone && (
                 <label className="setrow">
                   {t("settings.hover")}
                   <input type="checkbox" role="switch" checked={!prefs.noPop} onChange={() => onTogglePref("noPop")} />
                 </label>
               )}
-              <label className="setrow">
-                {t("settings.pet")}
-                <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => onTogglePref("noPet")} />
-              </label>
-              {!prefs.noPet && <PetField pet={p.pet} onPet={p.onPet} />}
+              {!p.phone && (
+                <label className="setrow">
+                  {t("settings.pet")}
+                  <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => onTogglePref("noPet")} />
+                </label>
+              )}
+              {!p.phone && !prefs.noPet && <PetField pet={p.pet} onPet={p.onPet} />}
               <HostRows slot="general/pet" slots={s.hostRows} />
               <label className="setrow">
                 {t("settings.widgets")}

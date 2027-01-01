@@ -35,6 +35,8 @@ final class PairingSession: ObservableObject {
     private let sleep: (TimeInterval) async throws -> Void
     private var work: Task<Void, Never>?
     private var number: String?
+    /// Let in, and the credential is being kept: asked anew, the Space would say that the code is used up.
+    private var keeping = false
 
     init(link: PairingLink, claim: String, ask: Ask? = nil, sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         space = link.space
@@ -55,7 +57,7 @@ final class PairingSession: ObservableObject {
     func stop() { work?.cancel() }
 
     /// The app is back in front, or the network is: what hung on the old connection does not come any more.
-    func wake() { if !state.isOver || state == .unreachable { start() } }
+    func wake() { if !keeping, !state.isOver || state == .unreachable { start() } }
 
     private func run() async {
         if number == nil {
@@ -119,8 +121,11 @@ final class PairingSession: ObservableObject {
                 lost = 0
                 isRetrying = false
             case .approved:
-                guard let credential, await onCredential(credential) else { return end(.notKept) }
-                return end(.done)
+                guard let credential else { return end(.notKept) }
+                keeping = true
+                let kept = await onCredential(credential)
+                keeping = false
+                return end(kept ? .done : .notKept)
             case .refused: return end(.refused)
             case .over: return end(.expired)
             case .away, .number, .other:

@@ -11,6 +11,14 @@ class ReconnectTests {
         assertEquals(1L, b.next())
     }
 
+    @Test fun aPageIsTriedAgainSlower() {
+        val b = Backoff.page()
+        assertEquals(listOf(3L, 5L, 10L, 20L, 30L, 30L), List(6) { b.next() / 1000 })
+        assertEquals(6, b.tries)
+        b.reset()
+        assertEquals(0, b.tries)
+    }
+
     @Test fun aDesktopIsTriedForAsLongAsItIsOnShow() {
         val b = Backoff.desktop()
         assertEquals(listOf(1L, 2L, 4L, 8L, 15L, 15L, 15L), List(7) { b.next() / 1000 })

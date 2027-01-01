@@ -12,6 +12,7 @@ import dev.aispace.android.core.Silence
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.TerminalControl
+import dev.aispace.android.core.TerminalInput
 import dev.aispace.android.core.TerminalKept
 import dev.aispace.android.core.TerminalMachine
 import dev.aispace.android.core.TerminalNotice
@@ -37,6 +38,9 @@ import java.util.UUID
 interface TerminalSocket {
     fun send(text: String)
     fun send(bytes: ByteArray)
+
+    /** How many bytes of what was sent have not gone out yet. */
+    val waiting: Long
 
     /** Closes it once what was sent has gone out. */
     fun close()
@@ -74,6 +78,7 @@ class SpaceTerminalTransport(private val api: SpaceApi) : TerminalTransport {
         return object : TerminalSocket {
             override fun send(text: String) { socket.send(text) }
             override fun send(bytes: ByteArray) { socket.send(bytes.toByteString()) }
+            override val waiting: Long get() = socket.queueSize()
             override fun close() { socket.close(1000, null) }
             override fun drop() = socket.cancel()
         }
@@ -119,8 +124,8 @@ class SpaceTerminalTransport(private val api: SpaceApi) : TerminalTransport {
  * A phone loses its connection all the time. A Space that keeps the shell for its client meanwhile gives a
  * key for it ([TerminalKept]): the session notices a dead connection, says so ([State.lost]) and takes the
  * same shell up again with what it missed. With an older Space, which gives none, a lost connection is the
- * session's end. The key is held here and nowhere else, so a shell is found again only while the app's
- * process lives.
+ * session's end. The key is held here and, for a shell found again after the system ended the app, where
+ * [onKept] puts it: a session made with a key in hand goes back for that shell instead of opening one.
  *
  * Main thread only.
  */
@@ -129,6 +134,7 @@ class TerminalSession(
     val machine: TerminalMachine,
     private val transport: TerminalTransport,
     private val scope: CoroutineScope,
+    kept: TerminalKept? = null,
 ) {
     enum class State { connecting, open, lost, closed }
 
@@ -156,7 +162,15 @@ class TerminalSession(
     var started = false
         private set
 
-    private var kept: TerminalKept? = null
+    /** What takes the shell up again; null before there is one, with an older Space, and once it ended. */
+    var kept: TerminalKept? = kept
+        private set(value) {
+            if (field === value) return
+            field = value
+            onKept()
+        }
+    var onKept: () -> Unit = {}
+
     private var socket: TerminalSocket? = null
     private var size: Pair<Int, Int> = 80 to 24
 
@@ -165,6 +179,9 @@ class TerminalSession(
     private var acked = 0L
     private val waits = Backoff.live()
     private var silence = Silence(ASK, ANSWER, 0)
+
+    /** What was still to go out at the last look. */
+    private var waiting = 0L
 
     /** The app is out of sight: nothing is asked and nothing is tried until [wake]. */
     private var resting = false
@@ -183,12 +200,18 @@ class TerminalSession(
         if (started || state == State.closed) return
         started = true
         size = cols to rows
-        begin { open(it) }
+        if (kept != null) comeBack() else begin { open(it) }
     }
 
-    /** Keys pressed while the connection is lost go nowhere: a command that runs minutes after it was typed is worse. */
-    fun send(bytes: ByteArray) {
-        if (state == State.open) socket?.send(bytes)
+    /**
+     * Keys pressed while the connection is lost go nowhere: a command that runs minutes after it was typed is
+     * worse. False when this is more than a terminal takes: nothing of it was sent.
+     */
+    fun send(bytes: ByteArray): Boolean {
+        val s = socket.takeIf { state == State.open }
+        if (!TerminalInput.fits(bytes.size, s?.waiting ?: 0)) return false
+        if (s != null) for (part in TerminalInput.parts(bytes)) s.send(part)
+        return true
     }
 
     fun resize(cols: Int, rows: Int) {
@@ -308,6 +331,8 @@ class TerminalSession(
             }
             is TerminalResume.Passphrase -> {
                 askedAt = null
+                // Also for a shell of before the app was ended: it waits, there is no new one to open.
+                state = State.lost
                 needs = answer.message
                 onPassphrase(answer.message)
             }
@@ -325,6 +350,7 @@ class TerminalSession(
         val s = transport.socket(url, Frames(again, turn))
         if (turn != this.turn) return s.drop()
         socket = s
+        waiting = 0
         look(again, turn)
     }
 
@@ -424,6 +450,10 @@ class TerminalSession(
             while (true) {
                 delay(1_000)
                 if (turn != this@TerminalSession.turn || (state == State.open && (kept == null || resting))) return@launch
+                // A question stands behind a paste that is still going out: as long as it moves, somebody takes it.
+                val left = socket?.waiting ?: 0
+                if (left < waiting) silence.hear(transport.now())
+                waiting = left
                 when (silence.look(transport.now())) {
                     Silence.Verdict.Fine -> {}
                     Silence.Verdict.Ask -> if (state == State.open) socket?.send(TerminalRoute.ping)
@@ -529,17 +559,20 @@ class TerminalSession(
 class TerminalTab(
     val title: String,
     val session: TerminalSession,
-    /** Where an address the terminal asks to open goes (the system browser). */
+    /** Where an address tapped on the screen goes (the system browser). */
     val openLink: (URI) -> Unit,
 ) {
     val id: UUID = UUID.randomUUID()
+
+    /** A paste was more than the terminal takes: said over it until it is closed. */
+    var pasteTooLong by mutableStateOf(false)
 
     /**
      * The shell opens at the size the view really has: the emulator reports it after its first
      * layout, and every later change goes to the Space as a resize.
      */
     val screen = RemoteTerminalSession(
-        onInput = { bytes -> session.send(bytes) },
+        onInput = { bytes -> if (!session.send(bytes)) pasteTooLong = true },
         onResize = { cols, rows ->
             if (!session.started) session.start(cols, rows) else session.resize(cols, rows)
         },
@@ -547,10 +580,13 @@ class TerminalTab(
 
     init {
         session.onOutput = { bytes -> screen.feed(bytes) }
+        screen.onLink = openLink
     }
 
     fun focus() = screen.focus()
 
     /** Types a line into the shell, as the keyboard would. */
-    fun type(line: String) = session.send((line + "\r").toByteArray(Charsets.UTF_8))
+    fun type(line: String) {
+        session.send((line + "\r").toByteArray(Charsets.UTF_8))
+    }
 }
