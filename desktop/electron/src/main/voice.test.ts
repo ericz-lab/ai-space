@@ -184,6 +184,7 @@ describe("overlay", () => {
     expect(elapsedLabel(85)).toBe("1:25");
     expect(timerWarns(79)).toBe(false);
     expect(timerWarns(80)).toBe(true);
+    expect([timerWarns(80, 2400), timerWarns(2390, 2400)]).toEqual([false, true]);
     expect(meterLevel(0)).toBe(0);
     expect(meterLevel(1)).toBe(1);
     expect(meterLevel(0.01)).toBeCloseTo(0.25, 2);

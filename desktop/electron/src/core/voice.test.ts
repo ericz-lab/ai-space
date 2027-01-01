@@ -112,7 +112,7 @@ describe("audio", () => {
 function session() {
   const log: string[] = [];
   const frames: Uint8Array[] = [];
-  const out: { delivered?: string; failed?: VoiceFailure; clip?: Uint8Array; armed: number[] } = { armed: [] };
+  const out: { delivered?: string; failed?: VoiceFailure; heard?: string; clip?: Uint8Array; armed: number[] } = { armed: [] };
   const io: VoiceIO = {
     sendText: (t) => log.push(`text ${t}`),
     sendFrame: (f) => {
@@ -128,7 +128,7 @@ function session() {
     arm: (s) => out.armed.push(s),
     changed: () => {},
     deliver: (t) => (out.delivered = t),
-    failed: (w) => (out.failed = w),
+    failed: (w, heard) => ((out.failed = w), (out.heard = heard)),
   };
   const s = new LiveSession(io);
   return { s, log, frames, out };
@@ -244,6 +244,25 @@ describe("one recording", () => {
     s.timeout();
     expect(s.state).toBe("finishing");
     expect(log).toContain('text {"type":"stop"}');
+  });
+
+  test("the length the Space is set to holds from ready on, counted from what is recorded", () => {
+    const { s, out } = session();
+    s.micOpen();
+    for (let i = 0; i < 5; i++) s.audio(pcm(BYTES_PER_SECOND));
+    s.message('{"type":"ready","max_seconds":2700,"dictation_seconds":2400}');
+    expect(s.maxSeconds).toBe(2400);
+    expect(out.armed).toEqual([MAX_SECONDS, 2395]);
+  });
+
+  test("broken off after words were heard: they come with the failure", () => {
+    const { s, out } = session();
+    s.micOpen();
+    s.message('{"type":"ready"}');
+    s.message('{"type":"final","segment_id":0,"text":"The first half hour."}');
+    s.socketFailed("gone");
+    expect(out.failed).toEqual({ kind: "failed", detail: "gone" });
+    expect(out.heard).toBe("The first half hour.");
   });
 
   test("a transcriber that takes more than 50 s to get ready: recording stops, what was held is kept", () => {

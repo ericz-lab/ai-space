@@ -70,14 +70,14 @@ const Warn = () => (
   </svg>
 );
 
-function Elapsed({ since }: { since: number }) {
+function Elapsed({ since, max }: { since: number; max: number | undefined }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
   }, []);
   const s = Math.max(0, Math.floor((now - since) / 1000));
-  return <span className={`vo-time${timerWarns(s) ? " warn" : ""}`}>{elapsedLabel(s)}</span>;
+  return <span className={`vo-time${timerWarns(s, max) ? " warn" : ""}`}>{elapsedLabel(s)}</span>;
 }
 
 function Meter({ levels, progress, live }: { levels: number[]; progress: boolean; live: boolean }) {
@@ -126,7 +126,7 @@ function Card({ v }: { v: OverlayView }) {
         )}
         <span className="vo-grow" />
         {v.space && <span className="vo-space">{v.space}</span>}
-        {v.startedAt !== undefined && <Elapsed since={v.startedAt} />}
+        {v.startedAt !== undefined && <Elapsed since={v.startedAt} max={v.maxSeconds} />}
       </header>
       {result ? (
         <div className="vo-result">

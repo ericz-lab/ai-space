@@ -4,7 +4,7 @@
  * note goes and with what, and the screenshot's size. The recording itself is core's
  * `LiveSession` (src/core/voice.ts). Pure; the tests check them.
  */
-import { type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";
+import { MAX_SECONDS, type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";
 import { type HoldKeyId, holdKeyOf } from "./hold-key.ts";
 import type { Platform } from "./platform.ts";
 
@@ -117,6 +117,8 @@ export type OverlayState = {
   text: string;
   /** When the microphone opened (ms since the epoch). */
   startedAt?: number;
+  /** How long the recording may be. */
+  maxSeconds?: number;
   /** The meter's history, 0…1, newest last. */
   levels: number[];
   /** What the app called what it kept ("Order #12"). */
@@ -141,6 +143,7 @@ export type OverlayView = {
   mark?: string;
   space?: string;
   startedAt?: number;
+  maxSeconds?: number;
   levels: number[];
   /** The words, or the placeholder when `placeholder`. */
   words: string;
@@ -172,9 +175,8 @@ export type OverlayWords = {
   kept: (app: string, label: string | undefined, shot: boolean) => string;
 };
 
-/** The longest recording (core's `MAX_SECONDS`), and when the timer warns of it. */
-export const MAX_RECORDING_SECONDS = 90;
-export const timerWarns = (elapsed: number) => elapsed >= MAX_RECORDING_SECONDS - 10;
+/** The timer warns of the recording's end in its last ten seconds. */
+export const timerWarns = (elapsed: number, max = MAX_SECONDS) => elapsed >= max - 10;
 export function elapsedLabel(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${s % 60 < 10 ? "0" : ""}${s % 60}`;
@@ -217,7 +219,7 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
     ...(detail ? { detail } : {}),
     ...(note && s.shot && (live || s.phase === "transcribing" || s.phase === "sending") ? { mark: w.shotMark } : {}),
     ...(s.space ? { space: s.space } : {}),
-    ...(s.startedAt !== undefined && s.phase !== "kept" && s.phase !== "note" ? { startedAt: s.startedAt } : {}),
+    ...(s.startedAt !== undefined && s.phase !== "kept" && s.phase !== "note" ? { startedAt: s.startedAt, ...(s.maxSeconds !== undefined ? { maxSeconds: s.maxSeconds } : {}) } : {}),
     levels: s.levels,
   };
   if (s.phase === "note") return { ...base, tone: "warn", words: s.message ?? "", placeholder: false, dim: false, progress: false };
