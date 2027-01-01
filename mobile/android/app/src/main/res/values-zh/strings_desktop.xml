@@ -58,6 +58,9 @@
     <string name="desk_reconnect">重新连接</string>
     <string name="desk_back">返回</string>
     <string name="desk_reconnecting">重新连接中…</string>
+    <string name="desk_stale">%1$s 没有应答，这不是实时画面。</string>
+    <string name="desk_last">重新连接 %1$s</string>
+    <string name="desk_last_note">离开 App 时，会话已结束。</string>
     <string name="desk_display">显示</string>
     <string name="desk_keyboard">键盘</string>
     <string name="desk_keys">按键</string>

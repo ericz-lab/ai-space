@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -126,6 +127,14 @@ private fun DesktopHome(store: DesktopStore) {
     val none = store.loaded && machines.none { DeskRules.connectable(store.state(it)) }
     HubScaffold(stringResource(R.string.desk_title)) { padding ->
         HubList(padding, onRefresh = { store.refresh() }) {
+            store.last?.let { last ->
+                group(key = "last", footer = { Text(stringResource(R.string.desk_last_note)) }) {
+                    Cell(onClick = { store.connect(last) }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = AiTheme.tokens.accent, modifier = Modifier.size(20.dp))
+                        Text(stringResource(R.string.desk_last, last), color = AiTheme.tokens.text, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             group(key = "notice") { HubNotice(store) }
             if (none && store.error == null) {
                 group(key = "empty") {

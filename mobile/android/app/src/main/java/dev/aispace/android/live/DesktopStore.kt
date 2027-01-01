@@ -1,12 +1,17 @@
 package dev.aispace.android.live
 
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.aispace.android.core.Backoff
+import dev.aispace.android.core.DeskChunks
+import dev.aispace.android.core.DeskDirectOffer
 import dev.aispace.android.core.DeskFrame
+import dev.aispace.android.core.DeskFrameOrder
 import dev.aispace.android.core.DeskHostMessage
 import dev.aispace.android.core.DeskInfo
+import dev.aispace.android.core.DeskInputRoute
 import dev.aispace.android.core.DeskKeys
 import dev.aispace.android.core.DeskMachine
 import dev.aispace.android.core.DeskPrefs
@@ -16,6 +21,7 @@ import dev.aispace.android.core.DeskState
 import dev.aispace.android.core.DeskStatus
 import dev.aispace.android.core.DeskTicket
 import dev.aispace.android.core.DesktopRoute
+import dev.aispace.android.core.Silence
 import dev.aispace.android.core.SourceRef
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
@@ -140,6 +146,10 @@ data class DeskNote(val kind: Kind, val detail: String? = null, val n: Int = 0) 
  * is on show, and at once when the network changed ([wake]); an answer of the host's is never tried again.
  * The old one still has its place there until the host notices: it is ended once the new one has its
  * ticket, which is when the host no longer locks the screen for it. Passphrases stay in memory.
+ *
+ * The host says something every second and answers `ping`, so silence means something: after 4 s the
+ * picture is no longer called live, after 8 s the connection is given up and the session opened again.
+ * The machine the app was on when it went to the background is offered again ([last]).
  */
 class DesktopStore(
     api: SpaceApi,
@@ -147,6 +157,10 @@ class DesktopStore(
     private val prefsText: DeskPrefsText = DeskPrefsText.memory(),
     /** The wait before a dropped session is tried again; a test holds it. */
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    /** Milliseconds that go on while the phone sleeps. */
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
+    /** Makes the direct path of a session whose host offers one; null leaves every session on its socket. */
+    private val direct: (() -> DeskDirectPath)? = null,
 ) : HubStore(api, scope) {
     var status by mutableStateOf<DeskStatus?>(null)
         private set
@@ -156,6 +170,10 @@ class DesktopStore(
         private set
 
     var session by mutableStateOf<DeskSession?>(null)
+        private set
+
+    /** The machine whose session ended because the app went to the background. */
+    var last by mutableStateOf<String?>(null)
         private set
 
     /** Prefs changed: the views that read them draw again. */
@@ -255,6 +273,7 @@ class DesktopStore(
         val g = gen
         val s = session?.takeIf { it.machine == name } ?: DeskSession(name)
         session = s
+        last = null
         confirmingLeave = false
         s.needPass = null
         s.slowConnect = false
@@ -295,6 +314,7 @@ class DesktopStore(
                         val url = DesktopRoute.socket(m, t.ticket, api.base) ?: throw SpaceApiError.InvalidResponse
                         val l = DeskLink(g, m, t.id)
                         link = l
+                        l.watch()
                         // What an earlier session left queued in the decoder is not drawn on this one.
                         sink?.clear()
                         l.attach(api.socket(url, l))
@@ -374,9 +394,12 @@ class DesktopStore(
 
     /**
      * Leaves the session on purpose: `bye` before the socket closes (the host locks a screen it unlocked
-     * at once), and the host's sessions this phone opened are ended with DELETE as well. Back to the machines.
+     * at once), and the host's sessions this phone opened are ended with DELETE as well. Back to the machines,
+     * where the machine is offered again when the app went [away] to the background.
      */
-    fun leave() {
+    fun leave(away: Boolean = false) {
+        // The page leaves once more when it goes: nothing is open then and [last] stays.
+        session?.let { last = if (away) it.machine else null }
         retries = null
         endLink(keepOld = false)
         session = null
@@ -414,6 +437,7 @@ class DesktopStore(
     /** The Space was signed out of or removed: everything ends and the passphrases are forgotten. */
     fun closeAll() {
         leave()
+        last = null
         passes.clear()
         status = null
         peers = emptyMap()
@@ -425,7 +449,7 @@ class DesktopStore(
         get() {
             val s = session ?: return false
             val i = s.info ?: return false
-            return i.input && !prefs(s.machine).viewOnly && i.state == DeskInfo.State.open && link != null
+            return i.input && !prefs(s.machine).viewOnly && i.state == DeskInfo.State.open && !i.stale && link != null
         }
 
     /** Input reaches the host now: the host takes it and the viewer has not turned it off. */
@@ -437,20 +461,27 @@ class DesktopStore(
 
     fun pointer(x: Double, y: Double, buttons: Int) {
         this.buttons = buttons
-        if (usable) link?.send(DeskSend.pointer(x, y, buttons))
+        val l = link ?: return
+        // A release of what the host holds goes even when input has just stopped, as a key-up does.
+        if (!usable && (buttons != 0 || !l.pressed)) return
+        if (l.input(DeskSend.pointer(x, y, buttons), l.holding, idle = buttons == 0)) l.pressed = buttons != 0
     }
 
     fun wheel(dx: Double, dy: Double) {
-        if (usable) link?.send(DeskSend.wheel(dx, dy))
+        if (usable) link?.input(DeskSend.wheel(dx, dy))
     }
 
     /**
      * Keys to the host. A key-up of a key the host holds goes even when input has just stopped
-     * (view only, the session no longer open), so nothing stays pressed on the machine.
+     * (view only, the session no longer open), so nothing stays pressed on the machine. They belong
+     * together (one typed character, one combination) and go as one message where the host takes that,
+     * so a release cannot come a second after its press on a path that lost a packet.
      */
     fun strokes(strokes: List<DeskKeys.Stroke>) {
         val l = link ?: return
         val on = usable
+        val holding = l.holding
+        val out = ArrayList<DeskKeys.Stroke>()
         for (k in strokes) {
             if (k.down) {
                 if (!on) continue
@@ -458,8 +489,10 @@ class DesktopStore(
             } else if (l.held.remove(k.code) == null && !on) {
                 continue
             }
-            l.send(DeskSend.key(k.code, k.key, k.down))
+            out.add(k)
         }
+        if (!l.groups || out.size == 1) return out.forEach { l.input(DeskSend.key(it.code, it.key, it.down), holding) }
+        for (run in DeskKeys.groups(out)) l.input(DeskSend.keys(run), holding)
     }
 
     /** Lets go of every key the host holds (the keyboard put away, the view losing focus). */
@@ -473,7 +506,7 @@ class DesktopStore(
         for (o in DeskKeys.type(text, held)) {
             when (o) {
                 is DeskKeys.Out.Keys -> strokes(o.strokes)
-                is DeskKeys.Out.Text -> for (part in o.text.chunked(DeskRules.MAX_TEXT)) link?.send(DeskSend.text(part))
+                is DeskKeys.Out.Text -> for (part in o.text.chunked(DeskRules.MAX_TEXT)) link?.input(DeskSend.text(part))
             }
         }
     }
@@ -481,7 +514,7 @@ class DesktopStore(
     /** A word an input method composed (你好), sent whole as `{type:"text"}`, never as the keys typed for it. */
     fun typeText(text: String) {
         if (!usable || text.isEmpty()) return
-        for (part in text.chunked(DeskRules.MAX_TEXT)) link?.send(DeskSend.text(part))
+        for (part in text.chunked(DeskRules.MAX_TEXT)) link?.input(DeskSend.text(part))
     }
 
     /** The clipboard's text, typed by the host; cut at its limit. */
@@ -489,7 +522,7 @@ class DesktopStore(
         if (text.isNullOrEmpty()) return note(DeskNote.Kind.pasteEmpty)
         if (!usable) return
         val c = DeskRules.clipText(text)
-        link?.send(DeskSend.text(c.text))
+        link?.input(DeskSend.text(c.text))
         note(if (c.cut) DeskNote.Kind.pasteCut else DeskNote.Kind.pasted, c.text.codePointCount(0, c.text.length).toString())
     }
 
@@ -617,6 +650,27 @@ class DesktopStore(
         /** Keys sent down and not yet up, by DOM code: let go before `bye` (main thread). */
         val held = LinkedHashMap<String, String>()
 
+        /** A mouse button is down at the host, as last sent (main thread). */
+        var pressed = false
+
+        val holding: Boolean get() = held.isNotEmpty() || pressed
+
+        /** The direct path, from the host's offer until either side leaves it (main thread, save [ack]). */
+        @Volatile
+        private var direct: DeskDirectPath? = null
+
+        /** The frames come on it. */
+        @Volatile
+        private var viaDirect = false
+        private val chunks = DeskChunks()
+        private var directBegan = false
+        private val order = DeskFrameOrder()
+        private val route = DeskInputRoute()
+
+        /** The host takes key events that belong together in one message. */
+        val groups: Boolean get() = ready?.keys == true
+        private var ready: DeskHostMessage.Ready? = null
+
         private val ackLock = Any()
         private var lastAck = 0L
         private val drawnCount = AtomicInteger(0)
@@ -628,29 +682,121 @@ class DesktopStore(
         @Volatile
         private var closed = false
 
-        /** How many messages came, for [suspect]. */
-        private val heard = AtomicInteger(0)
+        /** When a message last came, set on the socket's thread: a main thread that is late is no silence. */
+        @Volatile
+        private var heardAt = now()
+        private val silence = Silence(ASK_MS, DEAD_MS, heardAt)
 
-        /**
-         * The network changed: a host that lives answers a ping, so without a word in a few seconds the
-         * connection is given up, which reopens the session as any drop does.
-         */
-        fun suspect() {
-            val before = heard.get()
-            send(DeskSend.ping())
+        /** The picture is not called live now: the next message says otherwise at once. */
+        @Volatile
+        private var stale = false
+
+        private fun hear() {
+            heardAt = now()
+            if (stale) scope.launch { look() }
+        }
+
+        private fun listen() {
+            if (heardAt != silence.heard) silence.hear(heardAt)
+        }
+
+        /** Whether anybody is still there, once a second for as long as the session is open or being opened. */
+        fun watch() {
             scope.launch {
-                delay(PROBE_MS)
-                if (!closed && heard.get() == before) socket?.cancel()
+                while (true) {
+                    delay(1_000)
+                    if (closed) return@launch
+                    look()
+                }
             }
+        }
+
+        private fun look() {
+            if (closed) return
+            listen()
+            val at = now()
+            when (silence.look(at)) {
+                Silence.Verdict.Fine -> {}
+                Silence.Verdict.Ask -> send(DeskSend.ping())
+                Silence.Verdict.Dead -> return drop()
+            }
+            val s = DeskRules.stale(info, at - silence.heard)
+            stale = s
+            if (s == info.stale) return
+            info = info.copy(stale = s)
+            changed(this, info)
+        }
+
+        /** The network changed: a host that lives answers a ping, so the connection has a few seconds to show that it does. */
+        fun suspect() {
+            listen()
+            silence.suspect(now())
+            send(DeskSend.ping())
+        }
+
+        /** Nobody answers: the connection is given up, which reopens the session as any drop does. */
+        private fun drop() {
+            closed = true
+            dropDirect()
+            info = info.copy(state = DeskInfo.State.closed, stale = false, note = info.note ?: "dropped")
+            changed(this, info)
+            socket?.cancel()
         }
 
         /** Whether [text] was queued on the socket. */
         fun send(text: String): Boolean = !closed && socket?.send(text) == true
 
+        /** Input on the path that is its own now; [holding] before this message, [idle] for a pointer that only moves. */
+        fun input(text: String, holding: Boolean = this.holding, idle: Boolean = false): Boolean {
+            if (closed) return false
+            val d = direct
+            if (d != null && route.goesDirect(viaDirect, holding, now()) && d.input(text)) return true
+            route.wentOnSocket(idle, now())
+            return send(text)
+        }
+
         fun releaseKeys() {
             val keys = held.toList()
             held.clear()
-            for ((code, key) in keys) send(DeskSend.key(code, key, false))
+            for ((code, key) in keys) input(DeskSend.key(code, key, false), holding = true)
+        }
+
+        private fun openDirect(offer: DeskDirectOffer) {
+            if (direct != null || closed) return
+            val d = this@DesktopStore.direct?.invoke() ?: return
+            direct = d
+            d.onOffer = { sdp -> send(DeskSend.rtc(sdp)) }
+            d.onChunk = { c -> chunk(c) }
+            d.start(offer)
+        }
+
+        private fun dropDirect() {
+            viaDirect = false
+            direct?.close()
+            direct = null
+        }
+
+        private fun chunk(bytes: ByteArray) {
+            if (closed) return
+            hear()
+            val r = chunks.push(bytes)
+            val f = r.frame?.let { DeskFrame.decode(it) }
+            // The host begins on this path with a keyframe: one that begins otherwise lost it.
+            val beheaded = f != null && !directBegan && !f.key
+            if (f != null) directBegan = true
+            if ((r.lost > 0 || beheaded) && info.mode == "video" && order.lost(now())) {
+                sink?.restart()
+                send(DeskSend.keyframe())
+            }
+            if (f != null) frame(f)
+        }
+
+        private fun frame(f: DeskFrame) {
+            // One that was still on its way on the path just left is older than what is shown.
+            if (!order.fresh(f.num)) return
+            if (f.kind == DeskFrame.VIDEO && order.asksAgain(f.key, now())) send(DeskSend.keyframe())
+            val s = sink
+            if (s == null || closed) ack(f.num, f.data.size) else s.frame(f, this)
         }
 
         /**
@@ -660,6 +806,7 @@ class DesktopStore(
          */
         fun close() {
             if (closed) return
+            dropDirect()
             releaseKeys()
             socket?.send(DeskSend.bye())
             closed = true
@@ -672,11 +819,15 @@ class DesktopStore(
         override fun ack(num: Long, bytes: Int) {
             synchronized(ackLock) {
                 if (num <= lastAck) return
-                if (send(DeskSend.ack(num, bytes))) lastAck = num
+                val text = DeskSend.ack(num, bytes)
+                // On the path the frames come on, so the delay the host measures is that path's.
+                if ((viaDirect && direct?.acknowledge(text) == true) || send(text)) lastAck = num
             }
         }
 
         override fun keyframe() {
+            // On the direct path the one asked for may be lost as well.
+            if (viaDirect) order.asked(now())
             send(DeskSend.keyframe())
         }
 
@@ -701,12 +852,21 @@ class DesktopStore(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            heard.incrementAndGet()
+            hear()
             val m = DeskHostMessage.read(text) ?: return
             // A new source or mode: what is still in flight is dropped before the frames that follow.
             if (m is DeskHostMessage.Source || m is DeskHostMessage.Mode) sink?.restart()
             scope.launch {
                 if (socket !== webSocket) return@launch
+                when (m) {
+                    is DeskHostMessage.Ready -> {
+                        ready = m
+                        m.direct?.let { openDirect(it) }
+                    }
+                    is DeskHostMessage.Rtc -> direct?.accept(m.sdp)
+                    is DeskHostMessage.Via -> if (m.direct) viaDirect = direct != null else dropDirect()
+                    else -> {}
+                }
                 var next = info.apply(m, notices)
                 if (info.isNotice(m)) notices++
                 if (m is DeskHostMessage.Stats) {
@@ -721,14 +881,9 @@ class DesktopStore(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            heard.incrementAndGet()
+            hear()
             val f = DeskFrame.decode(bytes.toByteArray()) ?: return
-            val s = sink
-            if (s == null || closed) {
-                ack(f.num, f.data.size)
-                return
-            }
-            s.frame(f, this)
+            frame(f)
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -745,7 +900,8 @@ class DesktopStore(
             scope.launch {
                 if (socket !== webSocket || info.state == DeskInfo.State.closed) return@launch
                 closed = true
-                info = info.copy(state = DeskInfo.State.closed, note = info.note ?: reason.ifEmpty { null })
+                dropDirect()
+                info = info.copy(state = DeskInfo.State.closed, stale = false, note = info.note ?: reason.ifEmpty { null })
                 changed(this@DeskLink, info)
             }
         }
@@ -759,8 +915,9 @@ class DesktopStore(
         /** How long DELETE waits behind `bye` and the socket's close on leaving. */
         const val DELETE_AFTER_MS = 1000L
 
-        /** How long a host has to show that it is still there after the network changed. */
-        const val PROBE_MS = 3000L
+        /** Silent this long, the host is asked; silent this long, the connection is dead. */
+        private const val ASK_MS = 2_000L
+        private const val DEAD_MS = 8_000L
     }
 }
 

@@ -182,10 +182,26 @@ class DesktopRulesTests {
         assertNull(DeepLink.parse("aispace://open"))
         assertEquals(DeepLink.Inbox, DeepLink.parse("aispace://inbox"))
         assertNull(DeepLink.parse("aispace://run?cmd=rm"))
+        // The client's own words to its page are no links for others.
+        assertNull(DeepLink.parse("aispace://microphone"))
+        assertNull(DeepLink.parse("aispace://restart"))
         assertNull(DeepLink.parse("https://chat"))
         assertEquals(DeepLink.Show, DeepLink.parse("aispace://show"))
         assertEquals(DeepLink.Show, DeepLink.parse("aispace://"))
         assertEquals(20_000, (DeepLink.parse("aispace://chat?text=" + "x".repeat(30_000)) as DeepLink.Chat).text?.length)
+    }
+
+    @Test fun deepLinksOpenPlacesOfTheShell() {
+        assertEquals(DeepLink.Settings, DeepLink.parse("aispace://settings"))
+        assertEquals(DeepLink.Talk("a-1_b"), DeepLink.parse("aispace://talk?id=a-1_b"))
+        for (id in listOf("", "a/b", "a%20b", "x".repeat(129))) assertNull(DeepLink.parse("aispace://talk?id=$id"))
+        for (place in listOf("/#/talk/c1", "/#/dashboard/home", "/#/work", "/#/work/t-1")) {
+            assertEquals(DeepLink.Place(place), DeepLink.parse("aispace://open?place=${Urls.encodeComponent(place)}"))
+        }
+        for (place in listOf("/#/settings", "/#/talk/", "/#/talk/a/b", "/#/work/a?b", "https://x.example/#/work", "/classic", "/#/talk/a b")) {
+            assertNull(place, DeepLink.parse("aispace://open?place=${Urls.encodeComponent(place)}"))
+        }
+        assertEquals(DeepLink.Open("todo"), DeepLink.parse("aispace://open?place=%2F%23%2Fwork&app=todo"))
     }
 
     @Test fun cookiesFollowDomainPathAndSecurity() {
