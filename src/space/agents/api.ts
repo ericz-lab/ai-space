@@ -473,7 +473,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         }
         return await h(req, server);
       } catch (e) {
-        return e instanceof NotFound ? error(404, e.message) : e instanceof NoAnswer ? error(503, e.message) : error(400, (e as Error).message ?? String(e));
+        return e instanceof NotFound ? error(404, e.message) : e instanceof NoAnswer ? error(409, e.message) : error(400, (e as Error).message ?? String(e));
       }
     };
 

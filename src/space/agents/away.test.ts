@@ -197,7 +197,8 @@ test("with the app's machine off a turn is refused, and what was said stays", as
   await s.say("gems@box/assistant");
   s.server.stop(true);
   const refused = await json(await s.say("board@box/analyst"));
-  expect(refused.status).toBe(503);
+  // A refusal for certain: a 502 to 504 would have the page ask whether the message arrived.
+  expect(refused.status).toBe(409);
   expect(refused.body.error).toContain("box does not answer");
   expect((await json(await s.call("/api/agents/gems%40box/assistant/sessions"))).body.sessions).toHaveLength(1);
   expect((await json(await s.say("gems@gone/assistant"))).status).toBe(404);
