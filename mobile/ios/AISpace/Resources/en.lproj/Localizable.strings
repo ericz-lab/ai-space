@@ -179,3 +179,13 @@
 "Edit files" = "Edit files";
 "All permissions" = "All permissions";
 "direct" = "direct";
+
+/* Over the web shell, and its tabs */
+"Sign in to %@" = "Sign in to %@";
+"Leave “%@”?" = "Leave “%@”?";
+"Changes you made there may not be saved." = "Changes you made there may not be saved.";
+"Leave" = "Leave";
+"Stay" = "Stay";
+
+/* Terminal */
+"Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead." = "Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead.";

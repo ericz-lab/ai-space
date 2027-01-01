@@ -19,10 +19,20 @@ struct ShellView: View {
         // An older Space has no page here; what it is asked for the first time is not shown before it answered,
         // or has had time to.
         let waiting = !failed && !unpaired && (!session.hasContent || (fronts.asking.contains(connection.id) && !away && !session.isSlow))
+        // The Space's own sign-in card has no way to the other Spaces.
+        let signIn = session.state == .authenticationRequired && !away && !waiting
         VStack(spacing: 0) {
             if away {
                 HStack(spacing: 0) {
                     SignInBar(host: session.currentURL?.host ?? "")
+                    spacesButton.font(.footnote).padding(.trailing, 16)
+                }
+                .background(.bar)
+            } else if signIn {
+                HStack(spacing: 0) {
+                    Label { Text("Sign in to \(connection.name)").lineLimit(1) } icon: { Image(systemName: "person.badge.key.fill") }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
                     spacesButton.font(.footnote).padding(.trailing, 16)
                 }
                 .background(.bar)
@@ -42,14 +52,15 @@ struct ShellView: View {
             ZStack {
                 Color(uiColor: session.pageBackground).ignoresSafeArea()
                 ShellContainer(session: session)
-                    .ignoresSafeArea(edges: away ? .bottom : .all)
+                    .ignoresSafeArea(edges: away || signIn ? .bottom : .all)
                     .opacity(failed || unpaired ? 0 : 1)
                 if let look {
                     LastLook(picture: look).ignoresSafeArea()
                 } else if waiting {
                     PageWaiting(session: session)
                         .safeAreaInset(edge: .bottom) { if session.isSlow { spacesButton.padding(.bottom, 24) } }
-                        .background(Theme.ground.ignoresSafeArea())
+                        // As the shell was last time, so that its page arrives in the colour that is there.
+                        .background((session.ground.map { Color(hex: $0.rgb) } ?? Theme.ground).ignoresSafeArea())
                         .transition(.opacity)
                 }
                 if failed {
@@ -75,7 +86,7 @@ struct ShellView: View {
         .preferredColorScheme(scheme)
     }
 
-    private var scheme: ColorScheme? { session.pageIsDark.map { $0 ? .dark : .light } }
+    private var scheme: ColorScheme? { session.ground.map { $0.isDark ? .dark : .light } }
 
     private var spacesButton: some View {
         Button("Spaces") { model.showingSpaces = true }

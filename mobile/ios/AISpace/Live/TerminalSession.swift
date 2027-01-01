@@ -67,6 +67,8 @@ final class TerminalSession: ObservableObject {
     @Published private(set) var state = State.connecting
     /// While `lost`: what the person has to do before the shell can be had again.
     @Published private(set) var needs: String?
+    /// The last paste was more than a terminal can take, and nothing of it was sent.
+    @Published var pasteTooLong = false
     /// Bytes from the shell, and the lines this side writes about the session.
     var onOutput: (ArraySlice<UInt8>) -> Void = { _ in }
     /// The machine asked for its passphrase, or refused the one given. With a shell to come back to
@@ -116,8 +118,18 @@ final class TerminalSession: ObservableObject {
 
     /// Keys pressed while the connection is lost go nowhere: a command that runs minutes after it was typed is worse.
     func send(_ bytes: ArraySlice<UInt8>) {
-        guard state == .open else { return }
-        socket?.send(.data(Data(bytes))) {}
+        guard let frames = TerminalInput.frames(bytes) else {
+            pasteTooLong = true
+            return
+        }
+        guard state == .open, let socket else { return }
+        let turn = self.turn, long = frames.count > 1
+        for frame in frames {
+            socket.send(.data(Data(frame))) { [weak self] in
+                // The question whether anybody is there stands behind a long paste: that it still goes out is an answer.
+                if long, let self, turn == self.turn { self.silence.hear(at: self.transport.now()) }
+            }
+        }
     }
 
     func resize(cols: Int, rows: Int) {

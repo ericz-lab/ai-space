@@ -161,6 +161,8 @@ final class AppModel: ObservableObject {
     @Published var page: OpenPage? { didSet { deviceUsage.refresh() } }
     /// Retained web pages, isolated by Space; returning home does not close a tab.
     @Published private(set) var appTabs: [OpenPage] = []
+    /// Tabs whose pages are being asked whether they may go.
+    private var closing = Set<UUID>()
     @Published var showingAdd = false
     /// Settings over the pages, opened from its tile as the panel opens it (App.tsx openSettings).
     @Published var showingSettings = false {
@@ -566,14 +568,18 @@ final class AppModel: ObservableObject {
 
     /// The Space's web shell (docs/unified-shell.md): the app's main screen, and where its sign-in happens.
     func shell(for connection: Connection) -> WebSession {
-        if let s = shells[connection.id], s.space == connection.url { return s }
-        let s = WebSession(space: connection.url, isShell: true, isRemote: connection.isPaired, dataStore: dataStore(connection.id)) { [weak self] in
+        if let s = shells[connection.id] {
+            if s.space == connection.url { return s }
+            s.stop()
+        }
+        let s = WebSession(space: connection.url, isShell: true, isRemote: connection.isPaired, ground: ShellGround.kept(connection.id), dataStore: dataStore(connection.id)) { [weak self] in
             self?.hosts(for: connection) ?? SpaceHosts(connection, catalogue: nil)
         }
         s.network = { [weak self] in self?.network.isOffline != true }
         s.openExternally = { [weak self] in self?.openInBrowser($0) }
         s.probe = probe(connection)
         s.redirect = { [weak self] in self?.redirect($0, inShell: true, in: connection) ?? false }
+        s.onGround = { $0.keep(connection.id) }
         s.onStateChange = { [weak self, weak s] state in
             guard let self, let s, self.shells[connection.id] === s else { return }
             if state == .unpaired { self.closeCovers(of: connection.id) }
@@ -615,6 +621,7 @@ final class AppModel: ObservableObject {
         switch ShellLinks.route(request, inShell: inShell, hosts: hosts(for: connection), space: connection.url) {
         case .page: return false
         case .native(let link): handle(link)
+        case .microphone: if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         case .shell(let place): showShell(place, in: connection)
         case .tab: openTab(request.url, in: connection)
         }
@@ -760,6 +767,7 @@ final class AppModel: ObservableObject {
         if let connection = store.connection(id) { try? ShareAccess.clear(connection) }
         let cookies = cookieSession(id)
         discard(id)
+        ShellGround.forget(id)
         screens.forget(id)
         store.remove(id)
         try? ShareAccess.store().publish(store.connections)
@@ -911,6 +919,8 @@ final class AppModel: ObservableObject {
     func becameActive() {
         Task { await prepareSharing() }
         screenshots.recheck()
+        // The switch may have been turned in Settings, or the question about it just answered.
+        for shell in shells.values { shell.sayMicrophone() }
         for store in terminals.values { store.wake() }
         guard let c = selected else { return }
         panels[c.id]?.recoverIfFailed()
@@ -1005,7 +1015,20 @@ final class AppModel: ObservableObject {
         page = next
     }
 
+    /// Closes a tab; a page that would lose something by it is asked about first.
     func closeTab(_ id: UUID) {
+        guard let tab = appTabs.first(where: { $0.id == id }) else { return }
+        guard tab.session.mayObject else { return dropTab(id) }
+        guard closing.insert(id).inserted else { return }
+        Task {
+            let objects = await tab.session.objectsToLeaving()
+            closing.remove(id)
+            if objects, tab.session.askToLeave(tab.shownTitle, leave: { self.dropTab(id) }) { return }
+            dropTab(id)
+        }
+    }
+
+    private func dropTab(_ id: UUID) {
         guard let index = appTabs.firstIndex(where: { $0.id == id }) else { return }
         let closed = appTabs.remove(at: index)
         closed.session.stop()
@@ -1038,10 +1061,16 @@ final class AppModel: ObservableObject {
         case .spaces: openSpaces()
         case .terminal: handle(.open(app: "terminal"))
         case .desktop: handle(.open(app: "desktop"))
-        case .show:
+        case .show, .place:
+            // The launcher has none of the shell's places, and shows itself.
             page = nil
             showingWebPanel = false
             tab = .home
+        case .settings:
+            page = nil
+            showingWebPanel = false
+            hubPage = nil
+            showingSettings = true
         case .inbox:
             page = nil
             showingWebPanel = false
@@ -1078,6 +1107,8 @@ final class AppModel: ObservableObject {
         switch link {
         case .show: showShell(nil, in: connection)
         case .inbox: showShell("#/inbox", in: connection)
+        case .settings: showShell("#/settings", in: connection)
+        case .place(let place): showShell(place, in: connection)
         case .chat(let agent, let text): showShell(ShellAddress.chat(agent: agent, text: text), in: connection)
         case .spaces: afterCovers { $0.showingSpaces = true }
         case .terminal: afterCovers { $0.hubPage = .terminal }

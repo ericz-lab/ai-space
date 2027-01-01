@@ -104,4 +104,20 @@ struct TerminalModelsTests {
         #expect(TerminalTabRules.place(Tab(id: 5, name: "e"), replacing: 9, in: tabs).map(\.id) == [1, 2, 3, 5])
         #expect(TerminalTabRules.place(Tab(id: 5, name: "e"), replacing: nil, in: tabs).map(\.id) == [1, 2, 3, 5])
     }
+
+    @Test func noFrameEndsInsideACharacter() throws {
+        let n = TerminalInput.frameBytes
+        for lead in 0..<4 {
+            let text = String(repeating: "a", count: lead) + String(repeating: "😀", count: n / 2) + "e\u{301}文"
+            // A slice as the emulator hands it over, which does not begin at 0.
+            let frames = try #require(TerminalInput.frames(Array(("xy" + text).utf8)[2...]))
+            #expect(frames.count == 3 && frames.allSatisfy { $0.count <= n && String(validatingUTF8: $0.map { CChar(bitPattern: $0) } + [0]) != nil })
+            #expect(frames.flatMap { $0 } == Array(text.utf8))
+        }
+        // What is no text is cut where it is full.
+        #expect(TerminalInput.frames(ArraySlice(repeating: 0x80, count: n + 1))?.map(\.count) == [n, 1])
+        #expect(TerminalInput.frames([])?.isEmpty == true && TerminalInput.frames([3])?.count == 1)
+        #expect(TerminalInput.frames(ArraySlice(repeating: 97, count: TerminalInput.maxBytes)) != nil)
+        #expect(TerminalInput.frames(ArraySlice(repeating: 97, count: TerminalInput.maxBytes + 1)) == nil)
+    }
 }

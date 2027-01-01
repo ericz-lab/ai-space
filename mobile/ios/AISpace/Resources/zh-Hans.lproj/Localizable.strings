@@ -340,6 +340,7 @@
 "Reconnect to %@" = "重新连接 %@";
 "The session ended when you left the app." = "离开 App 时，会话已结束。";
 "reconnecting" = "正在重新连接";
+"Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead." = "没有粘贴：终端一次放不下超过 8 MB 的内容，请改用文件。";
 
 /* Terminal key row (TerminalKeyRow) */
 "Escape" = "Esc 键";
@@ -1568,6 +1569,10 @@
 /* The sheet over the web shell */
 "On this iPhone" = "这台 iPhone 上";
 "Language and permissions" = "语言和权限";
+"Leave “%@”?" = "离开“%@”？";
+"Changes you made there may not be saved." = "你在里面做的更改可能不会保存。";
+"Leave" = "离开";
+"Stay" = "留下";
 "Remove %@?" = "移除“%@”？";
 "Its address and sign-in are forgotten on this iPhone. Nothing changes on the server." = "这台 iPhone 会忘记它的地址和登录状态，服务器上不会有任何变化。";
 

@@ -235,7 +235,7 @@ final class OmniboxVoice: ObservableObject {
         }
         try engine.start()
         // A long recording outlives the screen's own timeout.
-        UIApplication.shared.isIdleTimerDisabled = true
+        ScreenAwake.set(true, for: .voice)
     }
 
     /// Once the transcriber is ready: what was held goes first, then live audio, then stop.
@@ -258,7 +258,7 @@ final class OmniboxVoice: ObservableObject {
     }
 
     private func releaseAudio() {
-        if engine != nil { UIApplication.shared.isIdleTimerDisabled = false }
+        if engine != nil { ScreenAwake.set(false, for: .voice) }
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         engine = nil

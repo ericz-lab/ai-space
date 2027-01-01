@@ -72,7 +72,7 @@ enum ShellAddress {
     static func builtin(_ name: String) -> String? {
         let id = name.hasPrefix("builtin:") ? String(name.dropFirst("builtin:".count)) : name
         if id == "inbox" || id == "settings" { return "#/\(id)" }
-        return ["store", "orders", "develop", "pages", "shortcuts", "terminal", "desktop"].contains(id) ? "#/tool/\(id)" : nil
+        return ["store", "orders", "develop", "pages", "shortcuts", "terminal", "desktop", "tasks"].contains(id) ? "#/tool/\(id)" : nil
     }
 
     /// A new conversation with an agent, words in its box; they are not sent.
@@ -95,6 +95,8 @@ enum ShellLinks {
         case page
         /// The app's own part (`aispace://spaces`).
         case native(DeepLink)
+        /// The microphone's switch, in this app's page of Settings.
+        case microphone
         /// A place in the shell, which comes to the front.
         case shell(String)
         /// An app tab over the shell.
@@ -107,6 +109,8 @@ enum ShellLinks {
     static func route(_ r: NavigationRequest, inShell: Bool, hosts: SpaceHosts, space: URL) -> Route {
         // A page of the Space may lead to the app's own parts; only a tap does.
         if r.url.scheme?.lowercased() == DeepLink.scheme {
+            // The shell's own button for it is a script's navigation (src/web/MicNotice.tsx).
+            if inShell, r.isMainFrame, r.fromConnectionPage, r.url.host?.lowercased() == ShellPage.microphoneLink { return .microphone }
             return r.isLinkActivation ? DeepLink(r.url).map(Route.native) ?? .page : .page
         }
         guard !r.shouldDownload, r.isMainFrame || r.opensNewWindow, hosts.contains(r.url) else { return .page }
