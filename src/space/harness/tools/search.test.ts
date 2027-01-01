@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { removeTemp, WINDOWS } from "../../testing.ts";
@@ -224,9 +224,20 @@ test("a stop reaches a slow expression", async () => {
   const stop = new AbortController();
   const ctx = tree({ "a.txt": "hello world this is a long line of words there\n".repeat(200) }, { PATH: "/nonexistent" });
   setTimeout(() => stop.abort(), 20);
-  const started = Date.now();
-  await expect(call(grepTool, { pattern: "(\\s*\\w+\\s*)*=" }, { ...ctx, signal: stop.signal })).rejects.toThrow();
-  expect(Date.now() - started).toBeLessThan(2500);
+  // Counted, not timed: one try cannot be interrupted, and takes from half a second to three, as the machine is.
+  const pattern = "(\\s*\\w+\\s*)*=", plain = RegExp.prototype.test;
+  let tries = 0;
+  const spy = spyOn(RegExp.prototype, "test").mockImplementation(function (this: RegExp, text: string) {
+    if (this.source === pattern && ++tries > 5) throw new Error("it went on after the stop");
+    return plain.call(this, text);
+  });
+  try {
+    await expect(call(grepTool, { pattern }, { ...ctx, signal: stop.signal })).rejects.toThrow("abort");
+  } finally {
+    spy.mockRestore();
+  }
+  // The whole text, and then none or few of its 200 lines.
+  expect(tries).toBeWithin(1, 4);
 });
 
 test("spellings of other expressions", () => {
