@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { dirname, join } from "node:path";
-import { BROWSER_ENTRIES } from "../../scripts/boundaries.ts";
+import { BROWSER_ENTRIES, repoPath } from "../../scripts/boundaries.ts";
 import { frameDocument } from "../space/components/frame.ts";
 
 // An Android phone's web view may be years behind its browser: Chromium 117 is one we know of. What came later throws
@@ -27,7 +27,7 @@ async function bundled(): Promise<Map<string, string>> {
 test("no page calls what an older Android web view lacks", async () => {
   const files = await bundled();
   // Through the shell's entry and into the modules it shares with the Server.
-  expect([...files.keys()].filter((f) => /\/(shell\/shell-rules|space\/app-bar|space\/parse-url)\.ts$/.test(f))).toHaveLength(3);
+  expect([...files.keys()].map(repoPath).filter((f) => /\/(shell\/shell-rules|space\/app-bar|space\/parse-url)\.ts$/.test(f))).toHaveLength(3);
   const calls = [...files].flatMap(([path, text]) => Object.entries(LATER).flatMap(([name, instead]) => (text.includes(name) ? [`${path}: ${name} (use ${instead})`] : [])));
   expect(calls).toEqual([]);
   // A component's frame gets its script as text, so it is in no bundle.
