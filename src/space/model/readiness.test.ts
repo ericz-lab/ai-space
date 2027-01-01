@@ -108,9 +108,9 @@ describe("this space", () => {
     expect(s.here().limited).toMatchObject({ name: "claude", kind: "quota" });
   });
 
-  test("the gateway's models answer with a Claude Code that is not signed in, and need one to be there", async () => {
+  test("a key in the gateway is enough: no CLI has to be there, or signed in", async () => {
     expect((await space({ claude: OUT }, { gateway: DEEPSEEK })).said()).toEqual({ state: "ready", canSend: true });
-    expect((await space({}, { gateway: DEEPSEEK })).said()).toEqual({ state: "needs-claude", canSend: false });
+    expect((await space({}, { gateway: DEEPSEEK })).said()).toEqual({ state: "ready", canSend: true });
   });
 
   test("a refused key holds only when nothing else answers, and names the vendor", async () => {
