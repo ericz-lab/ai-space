@@ -418,6 +418,7 @@ Every app can be talked to. One that declares no agent gets `<app>/assistant` (`
 
 - **Listed on request.** `GET /api/agents` is unchanged; `?implicit=1` adds these agents, each with `implicit: true`. A peer sends its own beside its snapshot's agents (`implicitAgents`), so an older hub shows what it showed before and an older peer has none.
 - **Of an app another Space shares.** A package opened from a connected Space has "New conversation" too, with its agent there, while that Space grants this one the app and the `agents` scope ([app-packages.md](app-packages.md#peer-scopes)); with the app alone the button is absent.
+- **Run here for an app elsewhere.** The conversation may run on this machine while the app stays on the other one, `<app>@<peer>/<agent>` ([model-machines.md](model-machines.md#the-app-there-the-conversation-here)).
 - **The owner's only.** An app's token never reaches it, its own app's and those in `SPACE_AGENT_CALLERS` included: 403 here, and on the hub for a peer's.
 - **Its directory** is `app-src/<app>/` when the app's source is there, else the installed copy. The directory is kept with the conversation (`chat_sessions.cwd`), because a runtime files a conversation under it: one begun before the source appeared goes on where it began, with the source beside it. Its variables are the installed app's either way.
 - **It has no memory** and no tools allowed ahead of time: the permission mode decides.

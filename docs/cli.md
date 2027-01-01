@@ -110,6 +110,7 @@ Rules:
 | `space app supervise APP [space\|operator]` | hand the app from the operator's unit to the space's (or back), waiting for health and rolling back on failure; exit 1 when rolled back ([supervision.md](supervision.md#hand-over)) | `POST /api/apps/:app/service` `{ action: "supervise" }` |
 | `space app hide APP` / `unhide` | the panel's hidden flag | `PATCH /api/apps/:app` |
 | `space app uninstall APP [--yes] [--force]` | stop, remove, forget; asks unless `--yes`; refuses while a task of the app runs unless `--force` | `DELETE /api/apps/:app` |
+| `space app exec APP@MACHINE [--stdin] [--timeout 10m] -- COMMAND…` | in a turn of that app's agent running here: one command of the app, run on the machine the app is on; its output and exit code ([model-machines.md](model-machines.md#the-app-there-the-conversation-here)) | `POST /api/away/exec` |
 | `space app env APP` | `export` lines of the provisioned variables; stderr warns they are the installed app's data | disk (`storage.envFor`) |
 | `space app env APP --dev [--data DIR]` | the same for a dev server: data, databases and blobs in a scratch `DIR` | disk (`storage.devEnvFor`) |
 | `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`app-new.ts`) |
@@ -293,7 +294,7 @@ src/cli/task-view.ts      task lookup (<app>/<name>, bare name, id), schedule an
 src/cli/harness.ts        `space harness`: its flags, stdin, exit codes; the words reach it unread (`main.ts`)
 src/cli/code.ts           `space` alone, `space code` and `space -p`: the flags, and which conversation to open
 src/cli/code/             that conversation: the Space's side (space.ts, session.ts), the screen (ui/), -p's output (print.ts)
-src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
+src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new), app-exec.ts (exec),
                           app-studio.ts (create, build), app-catalog.ts (catalog, install, upgrade),
                           app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
 src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-issues.ts (from-issue, issues)
