@@ -79,6 +79,8 @@ type State = {
    * a revoked grant or scope ends its streams alone.
    */
   kind?: string;
+  /** What else it rests on (`restsOn`): taken away, it ends too. No cap of its own. */
+  rest?: string;
 };
 /** How long a request waits for its answer to start; a caller whose work takes longer (a forwarded model call) says so. */
 const RESPONSE_TIMEOUT_MS = 30_000;
@@ -86,6 +88,8 @@ export type RequestOptions = { responseTimeoutMs?: number };
 export type ChannelOptions = {
   /** Who a request belongs to, from its metadata; undefined = no consumer (a catalogue round), counted in the totals only. */
   classify?: (meta: unknown) => string | undefined;
+  /** A second grant a stream needs beside its kind's, for `cancelKinds`. */
+  restsOn?: (meta: unknown) => string | undefined;
   limits?: Partial<StreamLimits>;
 };
 
@@ -141,7 +145,8 @@ export class PackageChannel {
         const full = this.full(true, kind);
         // A full budget refuses this one request and keeps no state for it: later frames for the id are dropped.
         if (full) { this.send({ kind: "response", id: m.id, status: 503, headers: [["content-type", "application/json"], [REFUSED_HEADER, full]] }); this.send({ kind: "end", id: m.id }); return; }
-        const s: State = { abort: new AbortController(), credits: 0, accepted: true, ...(kind ? { kind } : {}) };
+        const rest = this.options.restsOn?.(doc.meta);
+        const s: State = { abort: new AbortController(), credits: 0, accepted: true, ...(kind ? { kind } : {}), ...(rest ? { rest } : {}) };
         this.states.set(m.id, s); s.body = this.body(m.id);
         void this.respond(m.id, s, doc.meta);
         return;
@@ -182,7 +187,7 @@ export class PackageChannel {
   cancelKinds(kinds: readonly string[], reason = "access revoked"): number {
     let n = 0;
     for (const [id, s] of [...this.states]) {
-      if (!s.accepted || s.kind === undefined || !kinds.includes(s.kind)) continue;
+      if (!s.accepted || ![s.kind, s.rest].some((k) => k !== undefined && kinds.includes(k))) continue;
       this.cancel(id, new Error(reason)); n++;
     }
     return n;

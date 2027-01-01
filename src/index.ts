@@ -133,7 +133,7 @@ import { packReads } from "./space/compress.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage, openTarget } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
-import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { bearer, connectionCaller, guardBrowserWrites, personsClient, requestConnection, tokenEquals } from "./space/auth/caller.ts";
 import { guardHosts, hostRules, localViewer, openBind, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { createRemoteRoutes } from "./space/remote/api.ts";
@@ -264,6 +264,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   };
   const packageLinks = new PackageLinks(packageConnections, {
     env,
+    isPackage,
     mesh,
     log: (line) => console.log(line),
     name: config.name,
@@ -874,7 +875,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       if (!r.ok) throw new Error(r.error);
       return parseLinkAnswer(r.text);
     },
-    sharedApps: (hidden) => packageCatalogue.views(hidden),
+    sharedApps: (hidden) => peers.withAgents(packageCatalogue.views(hidden), hidden),
     sharedIcon: (connection, app) => packageCatalogue.icon(connection, app),
     packageCheckUrl: (app, check) => `http://127.0.0.1:${config.port}/api/panel/packages/apps/${encodeURIComponent(app)}/checks/${encodeURIComponent(check)}`,
     ws,
@@ -961,7 +962,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
   const remoteOffer = new RemoteOffer(store.db);
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, builtin: () => (layout.read().hiddenWidgets.includes(WORK_WIDGET.id) ? [] : [WORK_WIDGET]), used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any(), onNew: () => remoteOffer.begin() });
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => peers.withAgents(packageCatalogue.views(hidden), hidden) }), componentExists, builtin: () => (layout.read().hiddenWidgets.includes(WORK_WIDGET.id) ? [] : [WORK_WIDGET]), used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any(), onNew: () => remoteOffer.begin() });
   const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
@@ -1493,8 +1494,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
-  // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), work: createPeerWorkRoutes(work, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(browser.enabled ? { browser: createPeerBrowserRoutes(browser) } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant, which
+  // together with its `agents` scope lets it talk with their agents.
+  const talksWith = (connection: string, app: string) => packageConnections.allows(connection, app) && packageConnections.allowsScope(connection, "agents");
+  /** Whose conversations a hub reads and answers: an app's that is still here, a package's where the caller may talk with it. */
+  const sharesTalks = (app: string, req: Request) => Boolean(registry.get(app)) && (!isPackage(app) || talksWith(requestConnection(req) ?? "", app));
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), talksWith, hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, sharesTalks), work: createPeerWorkRoutes(work, sharesTalks), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(browser.enabled ? { browser: createPeerBrowserRoutes(browser) } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.

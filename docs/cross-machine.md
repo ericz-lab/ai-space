@@ -220,7 +220,7 @@ The paths go one at a time. Each stage has a gate, and until its gate is met the
 
 Before stage 5 can close, three gaps have to be filled, because today only the legacy side or spec 1 has them:
 
-- **The peer lists leave packages out.** A peer's tasks, Fix this rows and app-model rows cover the apps it shares with legacy peers ([peers.md](peers.md#peer-side-apipeer)). They have to cover packages before the legacy routes go, or a hub loses sight of them.
+- **The peer lists leave packages out.** Only the agents of a package the connection grants are there ([app-packages.md](app-packages.md#peer-scopes)). A peer's tasks, Fix this rows and app-model rows cover the apps it shares with legacy peers ([peers.md](peers.md#peer-side-apipeer)). They have to cover packages before the legacy routes go, or a hub loses sight of them.
 - **Manifest fields spec 2 lacks.** `speech` and embed widgets ([app-packages.md](app-packages.md#one-application-declaration)). An app that uses one cannot be migrated yet.
 - **Migration of each app** follows [package-migration.md](package-migration.md), one app at a time. Apps with a page that other machines open go first: they gain the most.
 

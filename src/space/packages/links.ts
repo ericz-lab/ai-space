@@ -100,6 +100,17 @@ export function streamKind(meta: unknown): string | undefined {
   return m.service !== undefined || m.operation === "service" ? `service:${m.app}` : `app:${m.app}`;
 }
 
+/**
+ * `talk:<app>` for a `peer` operation with an app's agent. It is the `agents` scope's as every other; with a package's agent
+ * it also needs the app grant (peers/serve.ts `talksWith`), so a package taken off the list ends these streams too.
+ */
+export function talkKind(meta: unknown): string | undefined {
+  const m = meta as { operation?: unknown; method?: unknown; path?: unknown } | null;
+  if (!m || typeof m !== "object" || m.operation !== "peer" || typeof m.path !== "string") return undefined;
+  const route = peerRouteOf(typeof m.method === "string" ? m.method : "GET", m.path.split("?")[0]!);
+  return route?.scope === "agents" && route.params.app ? `talk:${route.params.app}` : undefined;
+}
+
 /** Peer-initiated channels carry requests in both directions; each owner checks its own grant. */
 export class PackageLinks {
   private readonly live = new Map<string, Live>();
@@ -125,6 +136,8 @@ export class PackageLinks {
     apps: () => SharedApp[];
     /** Whether `apps` lists this app, answered without building the list: every proxied request asks. Unset, the list is searched. */
     owns?: (app: string) => boolean;
+    /** Whether the app is an installed package, whose agents a connection reaches by its app grant. Unset, none is. */
+    isPackage?: (app: string) => boolean;
     /** This Space's name (`SPACE_NAME`), sent with the catalogue as the label of its tiles elsewhere. */
     name?: string;
     /** The icon image of a locally owned app, for the tile a connected Space shows. */
@@ -162,7 +175,8 @@ export class PackageLinks {
         return;
       }
       if (change.kind === "grants") {
-        const kinds = [...change.revoked.map((a) => `app:${a}`), ...change.revokedScopes.map((s) => `scope:${s}`)];
+        const talks = change.revoked.filter((a) => this.options.isPackage?.(a)).map((a) => `talk:${a}`);
+        const kinds = [...change.revoked.map((a) => `app:${a}`), ...talks, ...change.revokedScopes.map((s) => `scope:${s}`)];
         if (kinds.length) this.live.get(id)?.channel?.cancelKinds(kinds);
         return;
       }
@@ -272,7 +286,7 @@ export class PackageLinks {
         // Recheck after upgrade: a grant may have been revoked between authentication and open.
         if (!this.connections.get(c.id)?.enabled || !authorized()) { ws.close(4003, "connection revoked"); return; }
         this.disconnect(c.id);
-        const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind });
+        const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind, restsOn: talkKind });
         const own: Live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); }, heard: Date.now(), ...(address ? { address } : {}) };
         live = own;
         this.live.set(c.id, own); this.errors.delete(c.id);
@@ -448,7 +462,7 @@ export class PackageLinks {
           if (hello.kind !== "hello" || hello.spaceId !== c.remoteSpaceId) throw new Error("remote Space identity mismatch");
           if (hello.protocol !== CHANNEL_PROTOCOL) throw new Error(`remote Space speaks channel protocol ${String(hello.protocol).slice(0, 8)}, this one ${CHANNEL_PROTOCOL}: upgrade both Spaces to the same ai-space version`);
           clearTimeout(timeout);
-          channel = new PackageChannel((data) => { if (socket.bufferedAmount > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); socket.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "a", () => drop(4002, "channel closed"), { classify: streamKind });
+          channel = new PackageChannel((data) => { if (socket.bufferedAmount > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); socket.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "a", () => drop(4002, "channel closed"), { classify: streamKind, restsOn: talkKind });
           live.channel = channel; this.errors.delete(c.id);
           this.options.log?.(`[connections] ${c.id} up (${via})`);
           // A channel can die without a close reaching this end (the other Space restarted behind a proxy that

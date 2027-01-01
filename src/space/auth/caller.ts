@@ -100,6 +100,9 @@ export function markConnection(req: Request, connection: string): void {
   connections.set(req, connection);
 }
 
+/** The package connection this request came over; undefined for every other road. */
+export const requestConnection = (req: Request): string | undefined => connections.get(req);
+
 /** The caller name of everything that comes over one package connection. */
 export const connectionCaller = (connection: string): string => `connection:${connection}`;
 

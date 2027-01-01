@@ -66,10 +66,10 @@ export function createWorkRoutes(opts: { service: WorkService; notices: Pick<Wor
 }
 
 /** What a hub reads and answers here; `allowApp` as for the conversation list (conversations/api.ts). */
-export function createPeerWorkRoutes(service: WorkService, allowApp: (app: string) => boolean): Routes {
-  const shared = (c: ConversationView) => c.app === null || allowApp(c.app);
+export function createPeerWorkRoutes(service: WorkService, allowApp: (app: string, req: Request) => boolean): Routes {
+  const shared = (req: Request) => (c: ConversationView) => c.app === null || allowApp(c.app, req);
   return {
-    "/api/peer/conversations/:id/asks": { GET: guarded((req) => json({ ok: true, requests: service.asked(req.params.id ?? "", shared) })) },
-    "/api/peer/conversations/:id/answer": { POST: guarded(async (req) => json(await service.answerHere(req.params.id ?? "", decodeValue(await bodyOf(req), answerOf, "the answer"), shared))) },
+    "/api/peer/conversations/:id/asks": { GET: guarded((req) => json({ ok: true, requests: service.asked(req.params.id ?? "", shared(req)) })) },
+    "/api/peer/conversations/:id/answer": { POST: guarded(async (req) => json(await service.answerHere(req.params.id ?? "", decodeValue(await bodyOf(req), answerOf, "the answer"), shared(req)))) },
   };
 }

@@ -49,6 +49,12 @@ export function appAgent(app: AppInfo): { at: "start"; agent: string; machine?: 
   return { at: "start", agent: `${app.name}/${app.agents[0]?.name ?? "assistant"}`, ...(app.peer ? { machine: app.peer } : {}) };
 }
 
+/**
+ * Whether a conversation can begin with the app's agent. An app another Space shares lists one only while that Space lets
+ * this one talk with it (peers/serve.ts `talksWith`); a shared page alone has none.
+ */
+export const canTalk = (app: AppInfo, agents: AgentInfo[]): boolean => !app.connection || agents.some((a) => a.app === app.name && a.peer !== undefined && a.peer === app.peer);
+
 /** An assistant the Space gives an app that declares no agent: part of its app, not an entry of its own. */
 const isImplicit = (a: AgentInfo, apps: AppInfo[]) => a.name === "assistant" && a.app !== "space" && apps.some((x) => x.name === a.app && x.peer === a.peer && x.agents.length === 0);
 
