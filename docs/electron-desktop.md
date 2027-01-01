@@ -845,6 +845,14 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   the display it stood on is gone, or its top would be out of reach, it opens in the middle of the
   main display, as large as before as far as there is room. Full screen waits until the screen is
   unlocked. A start with `--size` and the test runs neither read nor write it.
+- **Full screen in name only** (macOS). On 2026-12-31 the window stood on a desktop, as large as in
+  full screen and reaching out of the display, while Electron still called it full screen: the page
+  left no room for the traffic lights, and there were none. How it got there is not known; hiding and
+  showing it, or entering full screen at a start, did not do it. macOS moves no window that is in full
+  screen, so one that moved and reaches out of its display (`strayedFromFullScreen`) is taken out of it,
+  and has its buttons and its earlier size again. The client's log says so. In full screen the place of
+  the traffic lights is not set either: macOS keeps them in a strip of its own there, and a place given
+  then put them out of sight.
 - **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Library, Screens, New Screen, Settings, Previous and Next Page, Inbox, Chat,
   Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. View has Actual Size, Zoom In and Zoom Out (Cmd/Ctrl with 0, + and −; + also
   without Shift, and all three on the number pad) for the page in front: the Space's, an app's tab, a window a page opened. Chromium keeps the zoom per site. The commands act

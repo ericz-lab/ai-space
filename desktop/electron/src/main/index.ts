@@ -60,7 +60,7 @@ import { shellUpdate, updateLink } from "../shared/update.ts";
 import { beginUpdate } from "./update/begin.ts";
 import { answerProbe } from "./update/probe.ts";
 import { SIGNIN_TAB, Views } from "./views.ts";
-import { zoomLevel } from "../shared/window-state.ts";
+import { strayedFromFullScreen, zoomLevel } from "../shared/window-state.ts";
 import { WindowMemory } from "./window-memory.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
@@ -385,7 +385,8 @@ function followTop(): void {
   const high = top && selected ? (shellSays.get(selected.toLowerCase())?.head ?? 0) * views.shellZoom(selected) : 0;
   const shellHead = high > 0 && hub.get().route === "/";
   if (shellHead !== hub.get().shellHead) hub.set({ shellHead });
-  if (platform === "darwin" && process.platform === "darwin" && win && !win.isDestroyed()) {
+  // In full screen macOS keeps the buttons in a strip of its own: a place given then puts them out of sight.
+  if (platform === "darwin" && process.platform === "darwin" && win && !win.isDestroyed() && !win.isFullScreen()) {
     const y = shellHead ? Math.round(high / 2) - 6 : LIGHTS.y;
     if (win.getWindowButtonPosition()?.y !== y) win.setWindowButtonPosition({ x: LIGHTS.x, y });
   }
@@ -888,6 +889,21 @@ function openMainWindow(): void {
     hub.set({ window: { fullScreen: w.isFullScreen() || flags.fullScreenLayout, maximized: w.isMaximized(), zoom: w.webContents.getZoomFactor() } });
   };
   for (const ev of ["enter-full-screen", "leave-full-screen", "maximize", "unmaximize", "restore"] as const) w.on(ev as "maximize", looks);
+  // Full screen in name only: taken out of it, the window has its buttons and its earlier size again.
+  if (process.platform === "darwin") {
+    let settled: ReturnType<typeof setTimeout> | undefined;
+    w.on("move", () => {
+      clearTimeout(settled);
+      settled = setTimeout(() => {
+        if (w.isDestroyed() || !w.isFullScreen()) return;
+        const at = w.getBounds();
+        if (!strayedFromFullScreen(at, screen.getDisplayMatching(at).bounds)) return;
+        say(`window: counted as full screen at ${at.x},${at.y} ${at.width}x${at.height}, outside its display: taken out of it`);
+        w.setFullScreen(false);
+      }, 400);
+    });
+    w.once("closed", () => clearTimeout(settled));
+  }
   // Back to the window (from another app, Quick Chat, the browser): what changed elsewhere is read again.
   w.on("focus", () => {
     freshen(selected);
