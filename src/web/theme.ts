@@ -852,6 +852,7 @@ function paint(a: Appearance) {
   else delete root.dataset.backdrop;
   applyWidgetStyle(root, (a.draft ?? a.saved).widgetStyle);
   root.style.colorScheme = a.scheme;
+  // The browser's own bar and, in the Android client, the system's bars continue the page's ground.
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", toHex(a.resolved.background));
 }
 

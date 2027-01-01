@@ -238,6 +238,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-start-ask { display: flex; flex-direction: column; justify-content: flex-end; min-height: calc(var(--tk-above) / var(--sh-zoom)); }
   .tk-place { margin-bottom: 4px; }
 }
+/* What is too high for that begins under the menu button, not beside it. */
+.phone .tk-start:not(.going) > .tk-start-top + .tk-start-col > .tk-start-ask { box-sizing: border-box; padding-top: var(--sh-top); }
 /* The first message on its way: the box is where the conversation will have it. */
 .tk-start.going { align-items: stretch; overflow: hidden; }
 .tk-start.going > .tk-start-top, .tk-start.going > .tk-start-col > :not(.tk-start-ask), .tk-start.going .tk-start-ask > :not(.tk-compose) { display: none; }

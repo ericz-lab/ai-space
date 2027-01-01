@@ -24,7 +24,7 @@ import { Cdp, findChrome } from "../../../../skills/app-fix/cdp.ts";
 import { isFields, string } from "../../../../src/space/decode.ts";
 import { packApplication, readPackageFile } from "../../../../src/space/packages/pack.ts";
 import { assertIsolated, chromeArgs, parseKey, parseTarget, parseViewport, serverEnv, type Target } from "../control-space.ts";
-import { DEVICES, type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
+import { DEVICES, OLD_VIEW, type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
 import { SPEECH_TOKEN, startSpeech } from "./speech.ts";
 
 const ROOT = resolve(import.meta.dir, "../../../..");
@@ -311,14 +311,16 @@ class Page {
   private phone: (typeof DEVICES)[keyof typeof DEVICES] | undefined;
 
   /**
-   * Chrome's touch emulation makes the finger the main pointer, so it stays off and the page is told the touch points
+   * Chrome's touch emulation makes the finger the main pointer, so where it is not (`finger`) it stays off and the page is told the touch points
    * by a script. It goes before the first `goto`: a page reads the user agent as it loads.
    */
   async device(name: keyof typeof DEVICES) {
     if (this.host) return;
     this.phone = DEVICES[name];
     const { width, height, touchPoints, agent } = this.phone;
-    await this.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => ${touchPoints} });` });
+    if ("old" in this.phone) await this.send("Page.addScriptToEvaluateOnNewDocument", { source: OLD_VIEW });
+    if ("finger" in this.phone) await this.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: touchPoints });
+    else await this.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => ${touchPoints} });` });
     await this.send("Emulation.setUserAgentOverride", { userAgent: `${await this.eval<string>("navigator.userAgent")} ${agent}` });
     await this.viewport(`${width}x${height}`);
   }
@@ -327,7 +329,7 @@ class Page {
     if (this.host) return;
     if (this.phone) {
       const { width, height } = parseViewport(spec);
-      await this.send("Emulation.setDeviceMetricsOverride", { width, height, screenWidth: this.phone.width, screenHeight: this.phone.height, deviceScaleFactor: this.phone.scale, mobile: false });
+      await this.send("Emulation.setDeviceMetricsOverride", { width, height, screenWidth: this.phone.width, screenHeight: this.phone.height, deviceScaleFactor: this.phone.scale, mobile: "finger" in this.phone });
       return;
     }
     // 375 or 419 wide is a phone at any height: `375x463` is one whose view gave way to its keyboard.

@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { byFinger, phoneScreen } from "../by-finger.ts";
+import { IN_PHONE_APP } from "../front.ts";
 import { inDesktopClient } from "../SettingsNav.tsx";
 import { pageZoom } from "../zoom.ts";
 
@@ -38,6 +39,9 @@ export function heightAbove(full: number, top: number, seen: number, usual = USU
   return Math.max(0, full - keyboard - top);
 }
 
+/** What a keyboard is taken to take of a page `full` high before one was seen. Safari's page ends at its bars; a phone client's has the screen, but for the system's own bars on Android. */
+export const usualOf = (full: number, screenHigh: number, client: boolean): number => (!client && screenHigh - full > 60 ? USUAL_SAFARI : USUAL);
+
 /** The keyboards seen on this phone: the last one, and the tallest. Kept as "last tallest". */
 type Seen = { last: number; most: number };
 let seen: Seen | undefined;
@@ -58,8 +62,7 @@ const linuxPhone = () => inDesktopClient() && phoneScreen(screen);
 const least = () => (linuxPhone() ? LEAST_LINUX : LEAST);
 /** Whether the keyboard lies on the page (Safari) instead of cutting it. */
 const covers = () => keyboardOf(inView(), innerHeight, least()) > 0;
-/** Safari's page ends at its bars; a phone client's has the whole screen. */
-const usual = () => (linuxPhone() ? USUAL_LINUX / whole!.full : screen.height - whole!.full > 60 ? USUAL_SAFARI : USUAL);
+const usual = () => (linuxPhone() ? USUAL_LINUX / whole!.full : usualOf(whole!.full, screen.height, IN_PHONE_APP));
 /** The room above the keyboard `seen` for what is at `top`, on this phone. */
 const roomAbove = (top: number, seen: number) => heightAbove(whole!.full, top, seen, usual(), least());
 
