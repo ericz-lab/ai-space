@@ -349,8 +349,10 @@ describe("background", () => {
     const jobs = createJobs({ onReport: (_, r) => void reports.push(r) }), ctx = fresh({ jobs });
     const got = await call(bashTool, { command: `${pidOf("$$")}; sleep 30`, run_in_background: true }, ctx);
     const id = /as (bash_\w+)\./.exec(got.text)![1]!;
-    await Bun.sleep(100);
+    // Not read too early: nothing said yet is the number 0, and that one always runs.
+    expect(await eventually(() => /^\d+\s/.test(jobs.output(id) ?? ""))).toBe(true);
     const pid = Number(jobs.output(id));
+    expect(pid).toBeGreaterThan(0);
     expect(alive(pid)).toBe(true);
     expect((await call(killShellTool, { shell_id: "bash_1" }, ctx)).text).toContain(`${id} (${pidOf("$$")}; sleep 30, running)`);
     expect((await call(killShellTool, { bash_id: id }, ctx)).text).toContain("Stopped");
