@@ -24,6 +24,7 @@ import { useShell } from "./context.ts";
 import { pageOfLink, usePageAddress, usePublished } from "./page-links.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
+import { useRunsOn } from "./runs-on.ts";
 import Start from "./Start.tsx";
 import { Looking, StateMark } from "./TalkBlocks.tsx";
 import { refusal } from "./ModelPill.tsx";
@@ -104,6 +105,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const k = useKnown(view.id);
   const words = useWords(view.id);
   const agent = useAgent(shell.agents, view);
+  const where = useRunsOn(shell.agents, view);
   const { session, error: sessionError, reload: reloadSession, put: putSession } = useDevelopSession(view);
   const reach = useMemo(() => reachOf({ ...view, sid: view.sid ?? k.sid ?? null }, session?.forkOf ?? null), [view.id, view.source, view.agent, view.machine, view.sid, view.ref, k.sid, session?.forkOf]);
   const jobs = useJobs(reach);
@@ -391,6 +393,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           onSettings={change}
           modelAsked={modelAsked}
           runsOn={session ? { runtime: session.runtime } : sessionModel}
+          where={where}
           queue={k.queue}
           onQueueChange={(q) => setQueue(view.id, q)}
           prompts={turns.flatMap((x) => personText(x) ?? [])}

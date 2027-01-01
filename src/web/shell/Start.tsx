@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ConversationView, ownWords } from "../../space/conversations/types.ts";
-import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
+import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine, rememberedMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type SessionKey, type Turn } from "../develop/develop-api.ts";
@@ -25,6 +25,7 @@ import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
+import { type At, atApp, runHere, useRunsOn } from "./runs-on.ts";
 import { readArchived } from "./shell-data.ts";
 import StartDevices from "./StartDevices.tsx";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -193,6 +194,17 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   };
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
+  // An app elsewhere whose conversations the person has run here: this one too, once the list says it can.
+  const local = project || forkOf ? undefined : runHere(shell.agents, who);
+  const moves = local && !local.stale && who.machine !== null && rememberedMachine(who.agent) === "" ? local.id : null;
+  useLayoutEffect(() => {
+    if (moves) goTo(moves, null);
+  }, [moves]);
+  const runOn = (to: At) => {
+    rememberMachine(atApp(to).agent, to.machine ?? undefined);
+    goTo(to.agent, to.machine);
+  };
+  const where = useRunsOn(shell.agents, answering, forkOf ? undefined : runOn);
   // The session made for a first message that was refused takes the next try, too.
   const [session] = useState(() => new StartSession());
   /** The first message's words are being written: its process starts now, where something there can answer. */
@@ -311,12 +323,15 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     setEdits(e === "app");
   };
   const own = { app: () => begin("talk.appStart", true), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking("") };
-  const people = shell.agents.filter((a) => !BEHIND.has(groupKeyOf(a)));
+  const people = shell.agents.filter((a) => !a.away && !BEHIND.has(groupKeyOf(a)));
   const leave = () => void (left.current ||= !!project);
   const moveTo = (to: string | null) => {
-    const next = agentOn(people, to, who.agent, ASSISTANT) ?? ASSISTANT;
-    rememberMachine(next, to ?? undefined);
     left.current = true;
+    // The same app's agent, where that machine can run it.
+    if (to === atApp(who).machine) return runOn(atApp(who));
+    if (to === null && local && !local.stale) return runOn({ agent: local.id, machine: null });
+    const next = agentOn(people, to, atApp(who).agent, ASSISTANT) ?? ASSISTANT;
+    rememberMachine(next, to ?? undefined);
     goTo(next, to);
   };
   const takeProject = (p: ProjectView | null) => {
@@ -396,7 +411,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             onWriting={warm}
             onSend={(turn) => send(turn)}
             onSettings={change}
-            before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+            before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={atApp(who)} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+            where={where}
           />
           {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
           {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
@@ -457,6 +473,8 @@ export function Who({ agents, rail, talks, who, developer, info, fixed, onWho }:
       disabled: !!a.stale,
       hint: a.stale ? t("talk.offline") : elsewhere ? (a.peer ?? t("talk.thisMachine")) : undefined,
       onPick: () => {
+        // Chosen already: where it runs stays as it is.
+        if (who.agent === g.key && !developer) return;
         rememberMachine(g.key, a.peer);
         onWho({ agent: g.key, machine: a.peer ?? null });
       },

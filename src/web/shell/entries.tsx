@@ -59,7 +59,7 @@ export const canTalk = (app: AppInfo, agents: AgentInfo[]): boolean => !app.conn
 const isImplicit = (a: AgentInfo, apps: AppInfo[]) => a.name === "assistant" && a.app !== "space" && apps.some((x) => x.name === a.app && x.peer === a.peer && x.agents.length === 0);
 
 /** The agents the shell lists, one per agent whatever the number of machines it runs on. */
-export const listedAgents = (agents: AgentInfo[], apps: AppInfo[]): AgentGroup[] => groupAgents(agents.filter((a) => !isImplicit(a, apps)));
+export const listedAgents = (agents: AgentInfo[], apps: AppInfo[]): AgentGroup[] => groupAgents(agents.filter((a) => !a.away && !isImplicit(a, apps)));
 
 export const appEntry = (a: AppInfo, lang: Lang): Entry => ({ ref: `app:${a.id}`, kind: "app", id: a.id, title: localized(lang, a).title, ...said(a, a.id), route: { at: "app", id: a.id }, ...on(a), icon: a.icon, fallback: a.title.slice(0, 1) });
 

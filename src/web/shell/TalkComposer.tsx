@@ -6,7 +6,8 @@ import { type Permission, type Turn, type TurnSettings, loadCommands, searchFile
 import type { SessionReport } from "../develop/develop-composer-rules.ts";
 import { useLang } from "../i18n.ts";
 import { useShell } from "./context.ts";
-import ModelPill, { refusal } from "./ModelPill.tsx";
+import ModelPill, { type ModelMenuAt, refusal } from "./ModelPill.tsx";
+import type { TalkMenuItem } from "./TalkMenu.tsx";
 
 /**
  * The shell's message box: Develop's (docs/develop.md#composer) with one permission, voice and one
@@ -15,7 +16,7 @@ import ModelPill, { refusal } from "./ModelPill.tsx";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, queueTitle, heldBy, rows, autoFocus, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, queueTitle, heldBy, rows, autoFocus, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, where, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -43,6 +44,8 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   modelAsked?: number;
   /** The model the conversation's session keeps, once read. */
   runsOn?: { runtime?: string | null; model?: string | null } | null;
+  /** The machine it runs on, where that is a choice (runs-on.ts). */
+  where?: TalkMenuItem | undefined;
   queue?: Turn[];
   onQueueChange?: (queue: Turn[] | ((now: Turn[]) => Turn[])) => void;
   prompts?: string[];
@@ -69,7 +72,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   useEffect(() => {
     if (writing === session.id && !running) onWriting?.();
   }, [writing, session.id, running, settings.model, settings.permission, settings.effort]);
-  const [modelAt, setModelAt] = useState<"model" | "effort" | null>(null);
+  const [modelAt, setModelAt] = useState<ModelMenuAt>(null);
   useEffect(() => {
     if (modelAsked) setModelAt("model");
   }, [modelAsked]);
@@ -78,7 +81,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     placeholder,
     permissions: LEVELS.map((value) => ({ value, label: t(`perms.level.${value}`), hint: t(`perms.says.${value}`) })),
     onPill: setModelAt,
-    model: <ModelPill agent={agent} settings={settings} session={runsOn} begun={!!session.sid} onSettings={onSettings} at={modelAt} onAt={setModelAt} />,
+    model: <ModelPill agent={agent} settings={settings} session={runsOn} begun={!!session.sid} where={where} onSettings={onSettings} at={modelAt} onAt={setModelAt} />,
     before,
     prefill,
     queueTitle,
