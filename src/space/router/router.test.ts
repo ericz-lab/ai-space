@@ -739,6 +739,15 @@ describe("GET /_space/mesh", () => {
     // And the direct probe does not answer the mesh site's requests.
     expect(createDirectProbeRoutes({ spaceId: "space-1", routerKey: key, allowed })["/_space/direct"]!.GET!(req("GET", site)).status).toBe(404);
   });
+
+  test("a panel on the viewer's own machine may read the mesh answer, and not the direct one", () => {
+    const at = (path: string, headers: Record<string, string>) => createDirectProbeRoutes({ spaceId: "space-1", routerKey: key, allowed })[path]!.GET!(req("GET", headers)).headers.get("access-control-allow-origin");
+    for (const origin of ["http://127.0.0.1:8700", "http://localhost:8700"]) {
+      expect(at("/_space/mesh", { ...site, origin })).toBe(origin);
+      expect(at("/_space/direct", { ...site, "x-space-road": "direct", origin })).toBeNull();
+    }
+    for (const origin of ["null", "http://127.0.0.1.evil.example", "https://localhost.evil.example"]) expect(at("/_space/mesh", { ...site, origin })).toBeNull();
+  });
 });
 
 // The optional real-Caddy lane (SPACE_TEST_CADDY=<caddy binary>, as in packages/gateway.test.ts): the rendered direct sites load,

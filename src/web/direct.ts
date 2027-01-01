@@ -60,14 +60,17 @@ export const saveMeshOpen = (on: boolean, kv: KV | undefined = store()): void =>
 
 const LOOPBACK = /^(localhost|.*\.localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
 
-/** A page that may probe: https (a direct site is https, and http would be mixed content), and not already on loopback, which opens apps there itself. */
-export function probeAllowed(loc: { protocol: string; hostname: string }): boolean {
-  return loc.protocol === "https:" && !LOOPBACK.test(loc.hostname);
-}
-
 /** The probe's path on each road's sites. */
 export type Road = "direct" | "mesh";
 const PROBE_PATH: Record<Road, string> = { direct: "/_space/direct", mesh: "/_space/mesh" };
+
+/**
+ * A page that may probe. https may, for either road. On loopback (the desktop client's own Server) only the mesh road is
+ * asked: this machine's apps open there by themselves, but another machine's do not.
+ */
+export function probeAllowed(loc: { protocol: string; hostname: string }, road: Road = "direct"): boolean {
+  return LOOPBACK.test(loc.hostname) ? road === "mesh" : loc.protocol === "https:";
+}
 
 /** One direct (or mesh) url per Space: the first app's. */
 export function probeTargets(apps: DirectApp[], road: Road = "direct"): Map<string, string> {
@@ -258,7 +261,7 @@ export function useDirectSpaces(apps: DirectApp[], on: boolean, fetchImpl: typeo
   const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     const host = road === "direct" ? hostDirect() : undefined;
-    const allowed = typeof location !== "undefined" && probeAllowed(location);
+    const allowed = typeof location !== "undefined" && probeAllowed(location, road);
     const spaces = [...targets.keys()];
     const plan = () => probePlan({ road, host: !!host, on, allowed, targets: spaces, near: freshNear(Date.now()) });
     let live = true;

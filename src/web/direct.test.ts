@@ -37,6 +37,15 @@ describe("the opt-in", () => {
     expect(probeAllowed({ protocol: "https:", hostname: "space.example.com" })).toBe(true);
     for (const loc of [{ protocol: "http:", hostname: "space.example.com" }, { protocol: "http:", hostname: "127.0.0.1" }, { protocol: "https:", hostname: "localhost" }, { protocol: "https:", hostname: "ai.space.localhost" }, { protocol: "https:", hostname: "[::1]" }]) expect(probeAllowed(loc)).toBe(false);
   });
+
+  test("a page on loopback probes the mesh road only: another machine's apps do not open there by themselves", () => {
+    for (const loc of [{ protocol: "http:", hostname: "127.0.0.1" }, { protocol: "http:", hostname: "localhost" }, { protocol: "https:", hostname: "ai.space.localhost" }]) {
+      expect(probeAllowed(loc, "mesh")).toBe(true);
+      expect(probeAllowed(loc, "direct")).toBe(false);
+    }
+    expect(probeAllowed({ protocol: "https:", hostname: "space.example.com" }, "mesh")).toBe(true);
+    expect(probeAllowed({ protocol: "http:", hostname: "space.example.com" }, "mesh")).toBe(false);
+  });
 });
 
 describe("probing", () => {
