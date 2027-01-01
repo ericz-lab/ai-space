@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { basename, join, relative, sep } from "node:path";
 import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createAwayRoutes, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, notStarted, runSource, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, awayOf, createAgents, createAwayRoutes, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, notStarted, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
@@ -898,7 +898,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       title: (agent) => {
         const builtin = builtinAgentViews().find((v) => v.id === agent);
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
-        const { app, name } = agentParts(agent);
+        const { app, name } = agentParts(agent), away = awayOf(app);
+        if (away) {
+          const there = [...peers.agents(new Set()), ...peers.implicitAgents(new Set())].find((v) => v.peer === away.peer && v.app === away.app && v.name === name);
+          return there && { en: there.title, ...(there.i18n?.zh?.title ? { zh: there.i18n.zh.title } : {}) };
+        }
         const m = registry.get(app)?.manifest;
         const a = agentOf(m, name);
         if (!m || !a) return undefined;
