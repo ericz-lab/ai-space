@@ -1,5 +1,6 @@
 package dev.aispace.android.core
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.time.Instant
@@ -120,11 +121,64 @@ object TerminalRoute {
 }
 
 /**
- * What takes a session up again after its connection broke (docs/terminal.md#taking-a-session-up-again). In
- * memory only, and never in a text: whoever has the key has the shell.
+ * What takes a session up again after its connection broke (docs/terminal.md#taking-a-session-up-again).
+ * Never in a text: whoever has the key has the shell.
  */
 class TerminalKept(val id: String, val key: String) {
     override fun toString(): String = "TerminalKept($id)"
+}
+
+/** A tab whose shell is found again when the system ended the app: its key and its name, no output and no passphrase. */
+class TerminalKeptTab(val kept: TerminalKept, val machine: String, val peer: String?, val title: String) {
+    companion object : JsonReader<TerminalKeptTab> {
+        override fun from(o: JSONObject): TerminalKeptTab? {
+            val id = o.str("id")?.ifEmpty { null } ?: return null
+            val key = o.str("key")?.ifEmpty { null } ?: return null
+            val machine = o.str("machine") ?: return null
+            return TerminalKeptTab(TerminalKept(id, key), machine, o.str("peer"), o.str("title") ?: machine)
+        }
+
+        fun read(text: String?): List<TerminalKeptTab> = Json.lossy(Json.obj(text)?.arr("tabs"), this)
+
+        fun write(tabs: List<TerminalKeptTab>): String = JSONObject().put("tabs", JSONArray().also { a ->
+            for (t in tabs) {
+                a.put(JSONObject().put("id", t.kept.id).put("key", t.kept.key).put("machine", t.machine).put("title", t.title).apply { t.peer?.let { put("peer", it) } })
+            }
+        }).toString()
+    }
+}
+
+/** What goes to the shell in one piece: a key, or a paste. */
+object TerminalInput {
+    /** A frame carries at most this: the Space closes a socket over a frame of more than a megabyte. */
+    const val PART_BYTES = 64 * 1024
+
+    /** What the shell's helper lets wait. It refuses input beyond that piece by piece, which would leave holes in a paste. */
+    const val MAX_BYTES = 8 * 1024 * 1024
+
+    /** Whether [size] more bytes can go while [waiting] are still on their way out. */
+    fun fits(size: Int, waiting: Long): Boolean = size + waiting <= MAX_BYTES
+
+    /** [bytes] in parts for one frame each, none of which ends inside a character of UTF-8. */
+    fun parts(bytes: ByteArray): List<ByteArray> {
+        if (bytes.size <= PART_BYTES) return listOf(bytes)
+        val out = ArrayList<ByteArray>()
+        var from = 0
+        while (from < bytes.size) {
+            var to = minOf(from + PART_BYTES, bytes.size)
+            if (to < bytes.size) {
+                // Back to where the character begins, if this is one: at most three bytes belong to it.
+                var back = 0
+                while (back < 3 && follows(bytes[to - back])) back++
+                if (!follows(bytes[to - back])) to -= back
+            }
+            out.add(bytes.copyOfRange(from, to))
+            from = to
+        }
+        return out
+    }
+
+    private fun follows(b: Byte) = b.toInt() and 0xC0 == 0x80
 }
 
 /** What the Space answered to the request that takes a session up again. */

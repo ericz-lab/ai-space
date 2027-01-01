@@ -2,7 +2,7 @@
  * From Termux (https://github.com/termux/termux-app), tag v0.118.1,
  * terminal-view/src/main/java/com/termux/view/TerminalView.java. Licensed under the Apache License, Version 2.0
  * (see LICENSE-APACHE-2.0.txt in dev/aispace/android/terminal).
- * Modified for ai-space: package renamed; shows a RemoteTerminalSession instead of a local TerminalSession; the empty view is drawn in the scheme's background.
+ * Modified for ai-space: package renamed; shows a RemoteTerminalSession instead of a local TerminalSession; the empty view is drawn in the scheme's background; a middle click pastes through the session.
  */
 package dev.aispace.android.terminal.view;
 
@@ -562,7 +562,7 @@ public final class TerminalView extends View {
                 ClipData clipData = clipboard.getPrimaryClip();
                 if (clipData != null) {
                     CharSequence paste = clipData.getItemAt(0).coerceToText(getContext());
-                    if (!TextUtils.isEmpty(paste)) mEmulator.paste(paste.toString());
+                    if (!TextUtils.isEmpty(paste)) mTermSession.paste(paste.toString());
                 }
             } else if (mEmulator.isMouseTrackingActive()) { // BUTTON_PRIMARY.
                 switch (event.getAction()) {

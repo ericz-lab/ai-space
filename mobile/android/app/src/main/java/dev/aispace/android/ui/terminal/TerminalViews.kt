@@ -136,7 +136,10 @@ fun TerminalPage(store: TerminalStore) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     // A surface per tab: each keeps its own emulator and scrollback in its session.
                     TerminalSurface(tab.screen, dark, Modifier.fillMaxSize())
-                    if (tab.session.state == TerminalSession.State.lost) Lost(tab.session, Modifier.align(Alignment.TopCenter))
+                    Column(Modifier.align(Alignment.TopCenter)) {
+                        if (tab.session.state == TerminalSession.State.lost) Lost(tab.session, Modifier)
+                        if (tab.pasteTooLong) Said(stringResource(R.string.terminal_paste_too_long)) { tab.pasteTooLong = false }
+                    }
                     if (tab.session.state == TerminalSession.State.closed) {
                         // A new shell on the same machine, in the tab's place.
                         val machine = machines.firstOrNull { it.id == tab.session.machine.id }
@@ -187,6 +190,23 @@ private fun Lost(session: TerminalSession, modifier: Modifier) {
             modifier = Modifier.weight(1f).padding(vertical = 8.dp),
         )
         TextButton(onClick = { session.wake() }) { Text(stringResource(R.string.terminal_retry)) }
+    }
+}
+
+/** What the page has to say over the terminal, until it is closed. */
+@Composable
+private fun Said(text: String, onDone: () -> Unit) {
+    val t = AiTheme.tokens
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(8.dp).shadow(6.dp, shape).background(t.solid, shape).padding(start = 14.dp, end = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = t.text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        IconButton(onClick = onDone) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.hub_close), tint = t.secondaryText, modifier = Modifier.size(16.dp))
+        }
     }
 }
 

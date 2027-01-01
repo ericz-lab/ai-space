@@ -2,7 +2,9 @@ package dev.aispace.android.core
 
 /** The waits between two tries of the same thing, in milliseconds, the last one again and again. */
 class Backoff(private vararg val waits: Long) {
-    private var tries = 0
+    /** How many waits were asked for since it was made or [reset]. */
+    var tries = 0
+        private set
 
     /** How long to wait before the next try. */
     fun next(): Long = waits[minOf(tries++, waits.lastIndex)]
@@ -14,6 +16,12 @@ class Backoff(private vararg val waits: Long) {
     companion object {
         /** A shell whose connection broke; the iPhone client's. */
         fun live() = Backoff(300, 1_000, 2_000, 4_000, 8_000, 15_000)
+
+        /** A page that did not load, tried again by itself; the iPhone client's. */
+        fun page() = Backoff(3_000, 5_000, 10_000, 20_000, 30_000)
+
+        /** The question whether the page that is there is answered; the iPhone client's. */
+        fun check() = Backoff(1_000, 2_000, 4_000, 8_000, 15_000)
 
         /** A desktop, inside the 30 s its host waits before it locks a screen it unlocked; the iPhone client's. */
         fun desktop() = Backoff(1_000, 2_000, 4_000, 8_000, 15_000)
@@ -28,7 +36,9 @@ class Backoff(private vararg val waits: Long) {
 class Silence(private val ask: Long, private val dead: Long, now: Long) {
     enum class Verdict { Fine, Ask, Dead }
 
-    private var heard = now
+    /** When something was last heard. */
+    var heard = now
+        private set
     private var asked: Long? = null
     private var deadline = now + dead
     private var looked = now

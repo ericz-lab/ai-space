@@ -4,22 +4,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.aispace.android.core.SpaceApi
+import dev.aispace.android.core.TerminalKept
+import dev.aispace.android.core.TerminalKeptTab
 import dev.aispace.android.core.TerminalMachine
 import dev.aispace.android.core.TerminalRoute
 import dev.aispace.android.core.TerminalStatus
 import dev.aispace.android.core.TerminalTabRules
+import dev.aispace.android.core.TextFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.UUID
 
 /**
  * The Space's terminal on this phone: where a shell can open, the sessions open here with
  * their tabs, and the passphrases typed for them. Kept while the app runs (by the app model, in
- * its scope), so leaving the page keeps the sessions and their scrollback; nothing of it is
- * written down, the keys that take a shell up again least of all.
+ * its scope), so leaving the page keeps the sessions and their scrollback. What is written down is the
+ * key of each open session, so its shell is found again when the system ended the app in the background:
+ * no output, no passphrase.
+ *
+ * @param shelf where the keys are kept ([AppPaths.terminals]); null remembers nothing.
  */
-class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
+class TerminalStore(api: SpaceApi, scope: CoroutineScope, private val shelf: File? = null) : HubStore(api, scope) {
     /** A machine waiting for its passphrase, with what the Space said about the last one. */
     data class Ask(
         val machine: TerminalMachine,
@@ -51,6 +59,12 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
     private val passphrases = HashMap<String, String>()
     private val counters = HashMap<String, Int>()
 
+    init {
+        val kept = shelf?.let { TerminalKeptTab.read(TextFiles.read(it)) } ?: emptyList()
+        tabs = kept.map { tab(TerminalMachine(it.machine, it.peer), it.title, it.kept) }
+        current = tabs.lastOrNull()?.id
+    }
+
     val machines: List<TerminalMachine> get() = status?.machines ?: emptyList()
     val currentTab: TerminalTab? get() = tabs.firstOrNull { it.id == current }
 
@@ -73,10 +87,18 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
             asking = Ask(machine, replacing = replacing)
             return
         }
-        val n = (counters[machine.id] ?: 0) + 1
+        var n = counters[machine.id] ?: 0
+        do n++ while (tabs.any { it.title == "${machine.name} #$n" })
         counters[machine.id] = n
-        val session = TerminalSession(api.base, machine, SpaceTerminalTransport(api), scope)
-        val tab = TerminalTab("${machine.name} #$n", session) { url -> openLink(url) }
+        val tab = tab(machine, "${machine.name} #$n", kept = null)
+        if (replacing != null) tabs.firstOrNull { it.id == replacing }?.session?.close()
+        tabs = TerminalTabRules.place(tab, replacing, tabs) { it.id }
+        current = tab.id
+    }
+
+    private fun tab(machine: TerminalMachine, title: String, kept: TerminalKept?): TerminalTab {
+        val session = TerminalSession(api.base, machine, SpaceTerminalTransport(api), scope, kept)
+        val tab = TerminalTab(title, session) { url -> openLink(url) }
         session.passphrase = { passphrases[machine.id] }
         session.onPassphrase = { message ->
             passphrases.remove(machine.id)
@@ -88,10 +110,21 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
                 asking = Ask(machine, message)
             }
         }
+        session.onKept = { remember() }
         session.onClosed = { scope.launch { refresh() } }
-        if (replacing != null) tabs.firstOrNull { it.id == replacing }?.session?.close()
-        tabs = TerminalTabRules.place(tab, replacing, tabs) { it.id }
-        current = tab.id
+        return tab
+    }
+
+    private fun remember() {
+        val shelf = shelf ?: return
+        val list = tabs.mapNotNull { tab -> tab.session.kept?.let { TerminalKeptTab(it, tab.session.machine.name, tab.session.machine.peer, tab.title) } }
+        if (list.isEmpty()) return forget(shelf)
+        try {
+            TextFiles.writeAtomically(shelf, TerminalKeptTab.write(list))
+        } catch (_: IOException) {
+            // No room: a shell ends with the app then, and an old key left there would name one that is gone.
+            forget(shelf)
+        }
     }
 
     /** A closed tab's machine again, in the same place in the strip. */
@@ -135,6 +168,7 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         asking = null
         confirmingEnd = null
         for (tab in all) tab.session.close()
+        shelf?.let { forget(it) }
     }
 
     private fun remove(tab: TerminalTab) {
@@ -144,5 +178,14 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val next = list.toMutableList().also { it.removeAt(i) }
         tabs = next
         if (current == tab.id) current = if (i in next.indices) next[i].id else next.lastOrNull()?.id
+    }
+
+    companion object {
+        /** A Space signed out of or removed: its keys go, also when its terminal was not opened in this launch. */
+        fun forget(shelf: File) {
+            shelf.delete()
+            // What a write that was cut short left beside it.
+            shelf.parentFile?.listFiles { f -> f.name.startsWith(".${shelf.name}.") }?.forEach { it.delete() }
+        }
     }
 }

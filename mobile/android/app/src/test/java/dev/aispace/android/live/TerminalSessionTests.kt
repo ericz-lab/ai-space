@@ -1,6 +1,7 @@
 package dev.aispace.android.live
 
 import dev.aispace.android.core.SpaceApi
+import dev.aispace.android.core.TerminalKept
 import dev.aispace.android.core.TerminalMachine
 import dev.aispace.android.core.TerminalRoute
 import dev.aispace.android.live.TerminalSession.State
@@ -26,6 +27,8 @@ class TerminalSessionTests {
     private class Socket(val events: TerminalTransport.Events) : TerminalSocket {
         val texts = mutableListOf<String>()
         val keys = mutableListOf<String>()
+        var left = 0L
+        override val waiting: Long get() = left
         var closed = false
         var dropped = false
         override fun send(text: String) { texts += text }
@@ -57,7 +60,10 @@ class TerminalSessionTests {
         override suspend fun socket(url: URI, events: TerminalTransport.Events) = Socket(events).also { sockets += it }
         override fun now() = scope.testScheduler.currentTime + napped
 
-        val session = TerminalSession(URI("https://space.example"), TerminalMachine("seoul"), this, scope.backgroundScope).also { s ->
+        val session = session(null)
+
+        /** A session of this world; with [kept], for a shell an earlier launch of the app opened. */
+        fun session(kept: TerminalKept?) = TerminalSession(URI("https://space.example"), TerminalMachine("seoul"), this, scope.backgroundScope, kept).also { s ->
             s.onOutput = { screen += String(it) }
         }
 
@@ -340,5 +346,89 @@ class TerminalSessionTests {
         v.pass(30_000)
         assertEquals(listOf("DELETE /api/terminal/sessions/s1"), v.asked.drop(1).map { "${it.method} ${it.path}" })
         assertEquals(State.closed, v.session.state)
+    }
+
+    @Test fun aLongPasteGoesOutInPartsAndATooLongOneNotAtAll() = runTest {
+        val w = World(this)
+        val s = w.running()
+        val paste = "行".repeat(400_000)
+        assertTrue(w.session.send(paste.toByteArray()))
+        assertTrue(s.keys.size > 1 && s.keys.all { it.toByteArray().size <= 64 * 1024 })
+        assertEquals(paste, s.keys.joinToString(""))
+        val sent = s.keys.size
+        assertFalse(w.session.send(ByteArray(8 * 1024 * 1024 + 1)))
+        // Two that fit one by one, but the first is still going out.
+        s.left = 5L * 1024 * 1024
+        assertFalse(w.session.send(ByteArray(4 * 1024 * 1024)))
+        assertEquals(sent, s.keys.size)
+        assertEquals(State.open, w.session.state)
+    }
+
+    @Test fun aPasteThatStillGoesOutIsNoDeadConnection() = runTest {
+        val w = World(this)
+        val s = w.running()
+        s.left = 1_000_000
+        repeat(40) {
+            s.left -= 20_000
+            w.pass(1_000)
+        }
+        assertEquals(State.open, w.session.state)
+        // It stands still: nobody takes it.
+        w.pass(12_000)
+        assertEquals(State.lost, w.session.state)
+    }
+
+    @Test fun aShellOfAnEarlierLaunchIsTakenUpAgain() = runTest {
+        val w = World(this)
+        val s = w.session(TerminalKept("s1", "the-key"))
+        var kept: TerminalKept? = s.kept
+        s.onKept = { kept = s.kept }
+        s.start(90, 30)
+        w.pass(0)
+        assertEquals("POST /api/terminal/sessions/s1/resume", w.asked[0].let { "${it.method} ${it.path}" })
+        // Nothing of it is on this screen yet: everything the Space still has is asked for.
+        assertFalse(w.asked[0].body.has("offset"))
+        assertEquals("the-key", w.asked[0].body.getString("key"))
+        w.sockets[0].says(resumed)
+        w.sockets[0].says("""{"type":"sync","offset":700,"screen":"<reset>"}""")
+        w.sockets[0].shell("$ ")
+        assertEquals(State.open, s.state)
+        assertEquals("<reset>$ ", w.screen)
+        assertEquals("s1", kept?.id)
+        // The shell ends: nothing is left to remember.
+        w.sockets[0].says("""{"type":"exit","code":0}""")
+        assertEquals(State.closed, s.state)
+        assertNull(kept)
+    }
+
+    @Test fun aNewLaunchAsksForThePassphraseWithTheShellWaiting() = runTest {
+        val w = World(this)
+        w.answers += 401 to """{"ok":false,"error":"passphrase required"}"""
+        val s = w.session(TerminalKept("s1", "the-key"))
+        var passphrase: String? = null
+        val said = mutableListOf<String>()
+        s.passphrase = { passphrase }
+        s.onPassphrase = { said += it + " " + s.state }
+        s.start(80, 24)
+        w.pass(60_000)
+        assertEquals(listOf("passphrase required lost"), said)
+        assertEquals(1, w.asked.size)
+        passphrase = "open"
+        s.wake()
+        w.pass(0)
+        assertEquals("open", w.asked[1].headers["x-terminal-passphrase"])
+        w.sockets[0].says(resumed)
+        assertEquals(State.open, s.state)
+    }
+
+    @Test fun aShellThatEndedMeanwhileIsForgotten() = runTest {
+        val w = World(this)
+        w.answers += 404 to """{"ok":false,"error":"no such session"}"""
+        val s = w.session(TerminalKept("s1", "the-key"))
+        s.start(80, 24)
+        w.pass(0)
+        assertEquals(State.closed, s.state)
+        assertNull(s.kept)
+        assertEquals(1, w.asked.size)
     }
 }

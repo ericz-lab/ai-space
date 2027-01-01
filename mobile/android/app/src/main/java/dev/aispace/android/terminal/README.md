@@ -17,11 +17,14 @@ terminal emulator and view of [Termux](https://github.com/termux/termux-app), ve
   `RemoteTerminalSession` in their place; the view and its client take that session; the
   selection handles are drawn in code (`SelectionHandleDrawable`) and the selection toolbar uses
   the system's Copy and Paste strings, so the library's resources are not needed; a reset (`ESC c`)
-  goes back from the alternate screen to the normal one, as in xterm.
+  goes back from the alternate screen to the normal one, as in xterm; a middle click pastes
+  through the session.
 
 ## Ours
 
-- `RemoteTerminalSession`: the emulator fed from a socket; `feed`, `onInput`, `onResize`.
+- `RemoteTerminalSession`: the emulator fed from a socket; `feed`, `onInput`, `onResize`, `onLink`; a
+  paste reaches `onInput` in one piece.
+- `TerminalLinks`: the http or https address drawn at a cell.
 - `TerminalSurface`: the Compose wrapper: the view, the accessory keys above the keyboard (the
   table in `core/TerminalKeys.kt`, shared with the iOS client and the panel), colours, pinch to
   zoom, keyboard-aware sizing.

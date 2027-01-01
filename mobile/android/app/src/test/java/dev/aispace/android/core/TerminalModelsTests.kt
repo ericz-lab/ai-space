@@ -1,6 +1,7 @@
 package dev.aispace.android.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -108,5 +109,23 @@ class TerminalModelsTests {
     @Test fun noticesAreDimOrRed() {
         assertEquals("\r\n\u001B[2m[closed]\u001B[0m\r\n", TerminalNotice.dim("closed"))
         assertEquals("\r\n\u001B[31mboom\u001B[0m\r\n", TerminalNotice.red("boom"))
+    }
+
+    @Test fun aLongPasteIsCutBetweenCharacters() {
+        val short = "ls".toByteArray()
+        assertEquals(1, TerminalInput.parts(short).size)
+        for (text in listOf("x".repeat(200_000), "a" + "文".repeat(70_000), "ab" + "é".repeat(90_000), "abc" + "\uD83D\uDE00".repeat(40_000))) {
+            val bytes = text.toByteArray()
+            val parts = TerminalInput.parts(bytes)
+            assertTrue(parts.size > 1 && parts.all { it.size in 1..TerminalInput.PART_BYTES })
+            // Each part is whole characters: read by itself it says what was written.
+            assertEquals(text, parts.joinToString("") { String(it) })
+        }
+        // No UTF-8 at all still goes out, whole.
+        val odd = ByteArray(150_000) { 0x80.toByte() }
+        assertEquals(odd.size, TerminalInput.parts(odd).sumOf { it.size })
+        assertTrue(TerminalInput.fits(TerminalInput.MAX_BYTES, 0))
+        assertFalse(TerminalInput.fits(TerminalInput.MAX_BYTES + 1, 0))
+        assertFalse(TerminalInput.fits(1, TerminalInput.MAX_BYTES.toLong()))
     }
 }
