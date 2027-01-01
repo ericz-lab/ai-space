@@ -29,6 +29,7 @@ afterEach(() => {
 /** A stand-in speech server (voice-studio's shape): its identity answer by `mode`, the API behind the bearer token. */
 function studio(name: string, mode: Mode = "ok") {
   const seen: Seen[] = [];
+  const sources: string[] = [];
   const state: { mode: Mode; fail?: number } = { mode };
   const server = Bun.serve({
     port: 0,
@@ -54,6 +55,7 @@ function studio(name: string, mode: Mode = "ok") {
       if (state.fail) return new Response("busy", { status: state.fail });
       if (u.pathname === "/api/asr" && req.method === "POST") {
         const form = await req.formData();
+        sources.push(String(form.get("source")));
         return Response.json({ text: `${name} heard ${await (form.get("file") as File).text()}`, language: String(form.get("language") || "zh"), segments: [{ start: 0, end: 1.25, text: "heard" }] });
       }
       if (u.pathname === "/api/tts" && req.method === "POST") {
@@ -84,7 +86,7 @@ function studio(name: string, mode: Mode = "ok") {
     stopped = true;
   };
   stops.push(stop);
-  return { url, host: `127.0.0.1:${server.port}`, seen, state, stop, sawToken: () => seen.some((s) => s.auth !== null), paths: () => seen.map((s) => s.path) };
+  return { url, host: `127.0.0.1:${server.port}`, seen, sources, state, stop, sawToken: () => seen.some((s) => s.auth !== null), paths: () => seen.map((s) => s.path) };
 }
 
 /** An address nothing listens on. */
@@ -117,7 +119,7 @@ describe("the identity probe", () => {
     const bad = studio("bad", mode);
     const good = studio("good");
     const a = server([bad.url, good.url]);
-    const r = await a.transcribe(FILE);
+    const r = await a.transcribe(FILE, SPACE);
     expect(r.text).toBe("good heard hello");
     expect(bad.sawToken()).toBe(false);
     expect(bad.paths()).toEqual(["/api/identity"]);
@@ -127,7 +129,7 @@ describe("the identity probe", () => {
 
   test("another implementation of the interface is taken on its proof, whatever it calls itself", async () => {
     const other = studio("other", "other-app");
-    expect((await server([other.url]).transcribe(FILE)).text).toBe("other heard hello");
+    expect((await server([other.url]).transcribe(FILE, SPACE)).text).toBe("other heard hello");
   });
 
   test("each probe carries a fresh random nonce and no token", async () => {
@@ -156,20 +158,20 @@ describe("choosing the address", () => {
     const slow = studio("slow", "hang");
     const a = server([lan.url, slow.url], { timeout: 3000 });
     const started = Date.now();
-    expect((await a.transcribe(FILE)).text).toBe("lan heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("lan heard hello");
     expect(Date.now() - started).toBeLessThan(1500);
     // Both pass: the earlier one still wins.
     const one = studio("one");
     const two = studio("two");
-    expect((await server([two.url, one.url]).transcribe(FILE)).text).toBe("two heard hello");
-    expect((await server([one.url, two.url]).transcribe(FILE)).text).toBe("one heard hello");
+    expect((await server([two.url, one.url]).transcribe(FILE, SPACE)).text).toBe("two heard hello");
+    expect((await server([one.url, two.url]).transcribe(FILE, SPACE)).text).toBe("one heard hello");
   });
 
   test("before any call the cell names the first address and claims nothing; the choice is remembered", async () => {
     const lan = studio("lan");
     const a = server([lan.url]);
     expect(a.state()).toEqual({ where: lan.host, machine: lan.host, located: true });
-    await a.transcribe(FILE);
+    await a.transcribe(FILE, SPACE);
     await a.speak({ text: "hi", voices: [] });
     expect(lan.paths().filter((p) => p === "/api/identity")).toHaveLength(1);
   });
@@ -178,9 +180,9 @@ describe("choosing the address", () => {
     const lan = studio("lan");
     const tunnel = studio("tunnel");
     const a = server([lan.url, tunnel.url]);
-    expect((await a.transcribe(FILE)).text).toBe("lan heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("lan heard hello");
     lan.stop();
-    expect((await a.transcribe(FILE)).text).toBe("tunnel heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("tunnel heard hello");
     expect(a.state()).toMatchObject({ where: tunnel.host, reachable: true });
     // A server that answers with an error is the real server failing, not a dead address: no move.
     const busy = studio("busy");
@@ -188,7 +190,7 @@ describe("choosing the address", () => {
     const b = server([busy.url, other.url]);
     await b.voices();
     busy.state.fail = 503;
-    const e = await b.transcribe(FILE).catch((x) => x);
+    const e = await b.transcribe(FILE, SPACE).catch((x) => x);
     expect(e.message).toBe("gpu: HTTP 503: busy");
     expect(other.paths()).not.toContain("/api/asr");
     expect(b.state().where).toBe(busy.host);
@@ -199,17 +201,17 @@ describe("choosing the address", () => {
     const lan = studio("lan", "404");
     const tunnel = studio("tunnel");
     const a = server([lan.url, tunnel.url], { now: () => now });
-    expect((await a.transcribe(FILE)).text).toBe("tunnel heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("tunnel heard hello");
     lan.state.mode = "ok";
     // Inside the interval nothing is probed again.
     now += RECHECK_MS - 1;
-    expect((await a.transcribe(FILE)).text).toBe("tunnel heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("tunnel heard hello");
     expect(lan.paths().filter((p) => p === "/api/identity")).toHaveLength(1);
     // Past it, the call that notices still goes where it is; the next one moves home.
     now += 2;
-    expect((await a.transcribe(FILE)).text).toBe("tunnel heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("tunnel heard hello");
     await a.settled();
-    expect((await a.transcribe(FILE)).text).toBe("lan heard hello");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("lan heard hello");
     expect(lan.sawToken()).toBe(true);
     expect(a.state().where).toBe(lan.host);
   });
@@ -217,7 +219,7 @@ describe("choosing the address", () => {
   test("no address passes: a link failure the cell remembers", async () => {
     const impostor = studio("impostor", "wrong");
     const a = server([deadUrl(), impostor.url]);
-    const e = await a.transcribe(FILE).catch((x) => x);
+    const e = await a.transcribe(FILE, SPACE).catch((x) => x);
     expect(e).toMatchObject({ status: 503, kind: "transport" });
     expect(e.message).toMatch(/^gpu: unreachable: no address answered as the speech server \(127\.0\.0\.1:\d+: unreachable: .*; 127\.0\.0\.1:\d+: the proof is wrong/);
     expect(a.state()).toMatchObject({ located: true, reachable: false, detail: expect.stringContaining("no address answered") });
@@ -231,7 +233,8 @@ describe("calls", () => {
     const lan = studio("lan");
     const a = server([lan.url], { now: () => now });
     expect(a.limits.transcribeBytes).toBe(25 * 1024 * 1024);
-    expect(await a.transcribe({ ...FILE, language: "en", context: "AI Space" })).toEqual({ text: "lan heard hello", language: "en", segments: [{ start: 0, end: 1.25, text: "heard" }], audioSeconds: 1.25 });
+    expect(await a.transcribe({ ...FILE, language: "en", context: "AI Space" }, SPACE)).toEqual({ text: "lan heard hello", language: "en", segments: [{ start: 0, end: 1.25, text: "heard" }], audioSeconds: 1.25 });
+    expect(lan.sources).toEqual(["space/other"]);
     const spoken = await a.speak({ text: "你好", voices: ["lan-voice"] });
     expect(spoken.contentType).toBe("audio/wav");
     expect(spoken.audio.byteLength).toBe(44 + 8000);
@@ -251,7 +254,7 @@ describe("calls", () => {
     await a.voices();
     // The token changed on the server: its identity answer no longer matches, and a call is a 401.
     (a.spec as { token?: string }).token = "stale";
-    const e = await a.transcribe(FILE).catch((x) => x);
+    const e = await a.transcribe(FILE, SPACE).catch((x) => x);
     expect(e.message).toBe("gpu: HTTP 401: unauthorized");
   });
 
@@ -272,7 +275,7 @@ describe("calls", () => {
     const yaml = "speech:\n  providers:\n    gpu:\n      kind: speech-server\n      urls:\n        - http://192.168.3.48:8920\n        - { url: https://voice.example.com, headersEnv: VOICE_ACCESS }\n      apiKeyEnv: STUDIO_TOKEN\n";
     const { config } = parseProvidersYaml(yaml, { STUDIO_TOKEN: TOKEN, VOICE_ACCESS: "CF-Access-Client-Id: id.access; CF-Access-Client-Secret: s3cret" });
     const a = buildAdapters(config, { voiceStudio: NO_STUDIO, fetch: fetcher })[0] as SpeechServerAdapter;
-    expect((await a.transcribe(FILE)).text).toBe("far");
+    expect((await a.transcribe(FILE, SPACE)).text).toBe("far");
     expect(seen).toEqual([
       { url: "http://192.168.3.48:8920/api/identity", auth: null, access: null },
       { url: "https://voice.example.com/api/identity", auth: null, access: "id.access" },

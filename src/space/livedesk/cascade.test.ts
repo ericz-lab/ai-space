@@ -658,7 +658,7 @@ describe("Cascade hearing through a live session", () => {
     utter(h.session, 600);
     await h.clock.advance(0);
     const socket = sp.sockets[0]!;
-    expect(socket.started).toEqual({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh", context: "ai-space" });
+    expect(socket.started).toEqual({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh", source: "space/livedesk", context: "ai-space" });
     // The whole utterance, the pre-roll included: 300 ms before the voice, 600 ms of it, the 800 ms of silence that ended it.
     expect(socket.bytes).toBe((300 + 600 + 800) * 32);
     expect(socket.stopped).toBe(true);
