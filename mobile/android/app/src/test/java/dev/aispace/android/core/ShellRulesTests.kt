@@ -46,6 +46,40 @@ class ShellRulesTests {
         assertEquals("#/app/david%2Fvoice-studio", page("aispace://open?app=voice-studio"))
         assertEquals("#/app/new-one", page("aispace://open?app=new-one", null))
         assertEquals(ShellAddress.Target.Stay, ShellAddress.target(DeepLink.Show, null))
+        assertEquals("#/settings", page("aispace://settings"))
+        assertEquals("#/talk/c_1-a", page("aispace://talk?id=c_1-a"))
+        assertEquals("#/dashboard/home", page("aispace://open?place=/%23/dashboard/home"))
+        assertEquals("#/work", page("aispace://open?place=/%23/work", null))
+    }
+
+    @Test fun `a built-in comes before an app of its name`() {
+        val todo = Fixture.catalogue.apps.first()
+        val same = Fixture.catalogue.copy(apps = listOf(todo.copy(ref = "orders", peer = null), todo.copy(ref = "clock", peer = null)))
+        assertEquals("#/tool/orders", page("aispace://open?app=orders", same))
+        assertEquals("#/app/clock", page("aispace://open?app=clock", same))
+    }
+
+    @Test fun `the screen does not change under a person in the middle of something`() {
+        val (unknown, yes, no) = ShellSupport.entries
+        assertFalse(no.mayBecome(yes, isSelected = true, covered = true))
+        assertTrue(no.mayBecome(yes, isSelected = true, covered = false))
+        assertTrue(yes.mayBecome(no, isSelected = false, covered = true))
+        // The first answer always counts.
+        assertTrue(unknown.mayBecome(no, isSelected = true, covered = true))
+    }
+
+    @Test fun `an app's tab leads back to the shell`() {
+        fun of(url: String, main: Boolean = true, window: Boolean = false, download: Boolean = false) =
+            ShellWindow.backToShell(NavigationRequest(URI(url), main, false, window, download, true), space)
+        assertEquals("#/", of("https://space.example.com/", main = false, window = true))
+        assertEquals("#order=12", of("https://space.example.com/#order=12"))
+        assertEquals("#/talk/7", of("https://space.example.com/#/talk/7"))
+        assertEquals("#chat=a/b&text=two%20words", of("https://space.example.com/#chat=a/b&text=two%20words"))
+        assertNull(of("https://space.example.com/#order=12", main = false))
+        assertNull(of("https://space.example.com/", download = true))
+        assertNull(of("https://space.example.com/?next=%2Fnext"))
+        assertNull(of("https://space.example.com/_space/apps/todo"))
+        assertNull(of("https://todo.example.com/", window = true))
     }
 
     @Test fun `a built-in opens by name, the terminal and the remote desktop in the app`() {

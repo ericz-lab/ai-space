@@ -16,6 +16,13 @@ enum class ShellSupport {
         Answer.Nothing -> this
     }
 
+    /**
+     * Whether what the Space says now may change the screen: a person in the middle of something keeps the one
+     * they have, and sees the other the next time it is asked. [covered]: something lies over the main screen.
+     */
+    fun mayBecome(now: ShellSupport, isSelected: Boolean, covered: Boolean): Boolean =
+        now == this || this == Unknown || !isSelected || !covered
+
     enum class Answer {
         /** The conversations came. */
         Listed,
@@ -88,10 +95,14 @@ object ShellAddress {
 
     /**
      * Where an `aispace://` link leads. A message is only put in the box: the shell never sends a link's
-     * text by itself. An app of that name comes before a built-in page.
+     * text by itself. A built-in page comes before an app of that name.
      */
     fun target(link: DeepLink, catalogue: Catalogue?): Target = when (link) {
         is DeepLink.Show -> Target.Stay
+        is DeepLink.Settings -> Target.Page("#/settings")
+        is DeepLink.Talk -> Target.Page("#/talk/${Urls.encodeComponent(link.id)}")
+        // `/#/dashboard/x`: the shell is at another path here, its places are the same.
+        is DeepLink.Place -> Target.Page(link.place.removePrefix("/"))
         is DeepLink.Inbox -> Target.Page("#/inbox")
         is DeepLink.Spaces -> Target.Spaces
         is DeepLink.Terminal -> Target.Terminal
@@ -101,14 +112,12 @@ object ShellAddress {
             else Target.Page("#chat=${Urls.encodeComponent(link.agent ?: "")}" + (link.text?.let { "&text=${Urls.encodeComponent(it)}" } ?: ""))
         is DeepLink.Open -> {
             val name = link.app.removePrefix("builtin:")
-            val known = if (name == link.app) catalogue?.app(name) else null
             when {
-                known != null -> Target.Page(appFragment(known.ref))
                 name == "terminal" -> Target.Terminal
                 name == "desktop" -> Target.Desktop
                 name == "inbox" || name == "settings" -> Target.Page("#/$name")
                 name in tools -> Target.Page("#/tool/$name")
-                else -> Target.Page(appFragment(name))
+                else -> Target.Page(appFragment(catalogue?.app(name)?.ref ?: name))
             }
         }
     }
@@ -147,6 +156,13 @@ enum class ShellWindow {
             }
             else -> none
         }
+
+        /**
+         * Where in the shell a navigation of an app's tab leads: a link, a script or a new window to the Space's own
+         * page (`/`, `/#order=12`, `/next#/talk/7`) is the shell's. Null for what the tab shows itself.
+         */
+        fun backToShell(r: NavigationRequest, space: URI): String? =
+            if (r.shouldDownload || !r.isMainFrame && !r.opensNewWindow) null else ShellAddress.fragment(r.url, space)
     }
 }
 

@@ -19,6 +19,9 @@ object WebHost {
         /** Starts the picker [intent]; [done] gets the chosen files, or null when cancelled. */
         fun chooseFiles(intent: Intent, done: (Array<Uri>?) -> Unit)
 
+        /** Takes a picture with the phone's camera app; [done] gets it, or null when there is none. */
+        fun takePhoto(done: (Uri?) -> Unit)
+
         /** Asks for the runtime [permissions]; [done] gets each one's answer. */
         fun requestPermissions(permissions: Array<String>, done: (Map<String, Boolean>) -> Unit)
     }

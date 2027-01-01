@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -32,24 +33,33 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.aispace.android.BuildConfig
 import dev.aispace.android.R
+import dev.aispace.android.core.Backoff
 import dev.aispace.android.core.ConnectionRules
+import dev.aispace.android.core.Edges
+import dev.aispace.android.core.FileInput
+import dev.aispace.android.core.MicAccess
 import dev.aispace.android.core.MobileNavigation
 import dev.aispace.android.core.NavigationDecision
 import dev.aispace.android.core.NavigationRequest
 import dev.aispace.android.core.DeepLink
+import dev.aispace.android.core.PageLeave
+import dev.aispace.android.core.PageRoom
 import dev.aispace.android.core.ShellAddress
 import dev.aispace.android.core.ShellWindow
 import dev.aispace.android.core.SpaceCheck
 import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
+import dev.aispace.android.core.TicketHosts
 import dev.aispace.android.core.Urls
 import dev.aispace.android.core.WeakNetwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -62,6 +72,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONException
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -112,6 +123,9 @@ class WebSession(
     /** Where the shell's page sends another page of the Space (an app in a tab of its own). */
     var openTab: (URI) -> Unit = {}
 
+    /** Brings the shell forward at a place in it, for a link of an app's tab; false when the Space has none. */
+    var toShell: (String) -> Boolean = { false }
+
     /** Takes an `aispace://` link of the shell's page. */
     var openLink: (URI) -> Unit = {}
     var onStateChange: ((SpaceState) -> Unit)? = null
@@ -152,6 +166,26 @@ class WebSession(
     val canGoBack: StateFlow<Boolean> = backState.asStateFlow()
     private val forwardState = MutableStateFlow(false)
     val canGoForward: StateFlow<Boolean> = forwardState.asStateFlow()
+    private val titleState = MutableStateFlow("")
+
+    /** The page's own title; empty while it has none. */
+    val pageTitle: StateFlow<String> = titleState.asStateFlow()
+
+    private val slowState = MutableStateFlow(false)
+
+    /** The page is on its way for longer than usual. */
+    val isSlow: StateFlow<Boolean> = slowState.asStateFlow()
+
+    private val unansweredState = MutableStateFlow(false)
+
+    /** The page is there, and the Space does not answer what is asked about it. */
+    val isUnanswered: StateFlow<Boolean> = unansweredState.asStateFlow()
+
+    private val takesState = MutableStateFlow(false)
+
+    /** The shell's page keeps clear of the bars itself ([PageRoom]), so it has the whole screen. */
+    val takesInsets: StateFlow<Boolean> = takesState.asStateFlow()
+
     private val hiddenState = MutableStateFlow(false)
 
     /** The floating button leaves while the finger reads down the page, and comes back going up. */
@@ -192,6 +226,31 @@ class WebSession(
 
     /** Counts the Space checks, so one that answers after the next navigation is dropped. */
     private var checkToken = 0
+
+    /** Nobody answered the last check, and the next one waits. */
+    private var asksAgain = false
+    private val asks = Backoff.check()
+    private val retries = Backoff.page()
+    private var retry: Job? = null
+    private var slow: Job? = null
+    private var signInWatch: Job? = null
+
+    /** Looks whether the shell's page has drawn something, and whether it has, with its pictures still on the way or not. */
+    private var awaiting: Job? = null
+    private var drew = false
+    private var finishedAt = 0L
+
+    /** The address the last load got an error's page for: what starts there is that page. */
+    private var away: String? = null
+
+    /** What the page keeps clear of, in pixels. */
+    private var inside = Edges()
+
+    private var tickets = TicketHosts(space)
+
+    /** Where the page this app asked for stands on its way through redirects; null once it came, or went elsewhere by itself. */
+    private var hop: URI? = null
+    private var fullScreen: FullScreen? = null
     private var userAgent: String = ""
 
     private val viewState = MutableStateFlow(makeView())
@@ -218,7 +277,9 @@ class WebSession(
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             allowFileAccess = false
-            builtInZoomControls = true
+            // The shell is laid out for the screen it has; its text's size is in its Settings. An app's page zooms.
+            setSupportZoom(!isShell)
+            builtInZoomControls = !isShell
             displayZoomControls = false
             // The panel leaves its dock, edges, swipe and hint out for this user agent.
             userAgentString = "$userAgentString AISpaceMobile/${BuildConfig.VERSION_NAME}"
@@ -280,25 +341,50 @@ class WebSession(
             // A light poll of the page's background: CSS can change it at any time (a theme switch).
             while (isActive) {
                 delay(if (isShell) 1000 else 2500)
-                if (!destroyed && webView.isAttachedToWindow && !loadingState.value) sampleBackground()
+                if (destroyed || !webView.isAttachedToWindow || loadingState.value && !drew) continue
+                sampleBackground()
+                // The shell comes and goes in its page without a load (its sign-in card, the old panel).
+                if (contentState.value && !stateFlow.value.isFailure) settleRoom()
             }
         }
     }
 
-    fun load(at: URI = home) {
+    /** [quietly]: the failure on show stays until a page arrives in its place. */
+    fun load(at: URI = home, quietly: Boolean = false) {
         if (destroyed) return
         started = true
-        setState(SpaceState.Connecting)
-        contentState.value = false
+        retry?.cancel()
+        awaiting?.cancel()
+        away = null
+        if (!quietly) {
+            forgetCheck()
+            setState(SpaceState.Connecting)
+            contentState.value = false
+            watchSlow()
+        }
         loadFailed = false
+        drew = false
         asked = at
+        hop = at
+        if (isShell && ShellAddress.isShell(at, space)) lastShell = at
         way?.load() ?: webView.loadUrl(at.toString())
+    }
+
+    /** Starts again: the shell where it was, every other page from its own address. */
+    fun startOver(quietly: Boolean = false) = load(lastShell ?: home, quietly)
+
+    private fun watchSlow() {
+        slowState.value = false
+        slow?.cancel()
+        slow = scope.launch {
+            delay(SLOW_AFTER)
+            if (!contentState.value) slowState.value = true
+        }
     }
 
     /** Shows the shell's page at [fragment], in place when the shell is there, else as it loads. */
     fun go(fragment: String) {
-        val at = current()
-        if (contentState.value && !loadingState.value && !stateFlow.value.isFailure && at != null && ShellAddress.isShell(at, space)) {
+        if (contentState.value && (drew || !loadingState.value) && !stateFlow.value.isFailure && showsShell) {
             webView.evaluateJavascript("location.hash=${org.json.JSONObject.quote(fragment)}", null)
         } else {
             load(ShellAddress.at(space, fragment))
@@ -318,8 +404,7 @@ class WebSession(
             if (closed) return
             if (webView.canGoBack()) webView.goBack() else leave()
         }
-        val shell = current()?.let { ShellAddress.isShell(it, space) } == true && !stateFlow.value.isFailure
-        if (!shell) return next(false)
+        if (!showsShell || stateFlow.value.isFailure) return next(false)
         webView.evaluateJavascript(CLOSE_TOP) { next(it == "true") }
         webView.postDelayed({ next(false) }, 500)
     }
@@ -328,7 +413,7 @@ class WebSession(
     fun reload() {
         if (destroyed) return
         val at = current()
-        if (at == null || stateFlow.value.isFailure || stateFlow.value == SpaceState.Unpaired) load(lastShell ?: home)
+        if (at == null || stateFlow.value.isFailure || stateFlow.value == SpaceState.Unpaired) startOver()
         else if (way != null && hosts().contains(at)) load(at)
         else webView.reload()
     }
@@ -337,6 +422,41 @@ class WebSession(
     fun cameBack() {
         if (destroyed || !started || stateFlow.value == SpaceState.Unpaired) return
         way?.cameBack(contentState.value && !stateFlow.value.isFailure)
+    }
+
+    /**
+     * The network is back or another one: what failed starts again, and the page is told. Its own sockets and
+     * streams may be dead without a word, and `online` is what it looks at them for; WebView sends that when
+     * there was no network at all, not from one network to the next.
+     */
+    fun networkChanged() {
+        if (destroyed || !started) return
+        if (way != null) return cameBack()
+        retries.reset()
+        if (stateFlow.value.isFailure) return startOver(quietly = true)
+        if (!contentState.value) return load(asked)
+        if (asksAgain) check()
+        if (showsSpacePage || isAppPage(current())) tellOnline()
+    }
+
+    private fun tellOnline() {
+        if (!destroyed) webView.evaluateJavascript("dispatchEvent(new Event('online'))", null)
+    }
+
+    /** Tries a failed page again, slower each time, for as long as somebody looks at it. A paired Space's has [RemotePage]. */
+    private fun retryLater() {
+        if (way != null) return
+        retry?.cancel()
+        retry = scope.launch {
+            delay(retries.next())
+            awaitSight()
+            if (stateFlow.value.isFailure) startOver(quietly = true)
+        }
+    }
+
+    /** Returns while the page is on show in an app that is in sight. */
+    private suspend fun awaitSight() {
+        while (webView.windowVisibility != View.VISIBLE) delay(1_000)
     }
 
     /**
@@ -376,6 +496,7 @@ class WebSession(
         if (destroyed) return
         destroyed = true
         onStateChange = null
+        fullScreen?.leave()
         way?.stop()
         lookState.value = null
         look = null
@@ -388,7 +509,9 @@ class WebSession(
     }
 
     fun recoverIfFailed() {
-        if (started && stateFlow.value.isFailure) load(lastShell ?: home)
+        if (!started || !stateFlow.value.isFailure) return
+        retries.reset()
+        startOver()
     }
 
     fun showControls() {
@@ -414,6 +537,9 @@ class WebSession(
 
     /** True while the view shows a page of the Space; false on an access layer's sign-in pages. */
     val showsSpacePage: Boolean get() = current()?.let { hosts().contains(it) } ?: false
+
+    /** True while the view shows the shell itself, not a sign-in at its access layer. */
+    private val showsShell: Boolean get() = isShell && current()?.let { ShellAddress.isShell(it, space) } == true
 
     /** The host of the installed app this page is of: each has its own, reached with a ticket of the Space's. */
     private var appHost: String? = null
@@ -441,41 +567,113 @@ class WebSession(
     /**
      * Whether the page is ai-space. The iPhone client asks from inside the page; Android's
      * evaluateJavascript cannot wait for a promise, so the check is the same request made natively with
-     * the profile's cookies, which is what the page's own fetch would carry.
+     * the profile's cookies, which is what the page's own fetch would carry. Nobody answering says nothing
+     * of the page: it stays as it is, and is asked about again.
      */
     private fun check() {
-        if (isAppPage(current())) return setState(SpaceState.Ready)
-        if (!showsSpacePage) return setState(SpaceState.AuthenticationRequired)
+        forgetCheck()
+        if (isAppPage(current())) return settle(SpaceState.Ready)
+        if (!showsSpacePage) return settle(SpaceState.AuthenticationRequired)
         val url = current()
-        if (!verifiesSpace || url == null || !ConnectionRules.sameOrigin(url, space)) return setState(SpaceState.Ready)
-        remote?.let { return checkRemote(it) }
-        val token = ++checkToken
+        if (!verifiesSpace || url == null || !ConnectionRules.sameOrigin(url, space)) return settle(SpaceState.Ready)
+        val token = checkToken
         scope.launch {
-            var result = verify(url)
-            var tries = 0
-            // Nobody answered, so nothing is known: the page stays as it is, and is asked about again.
-            while (result is SpaceState.Unreachable) {
-                delay(CHECK_WAITS[tries++.coerceAtMost(CHECK_WAITS.lastIndex)])
+            while (true) {
+                val result = remote?.probe?.invoke() ?: verify(url)
                 if (token != checkToken || destroyed) return@launch
-                result = verify(url)
+                if (result !is SpaceState.Unreachable) return@launch settle(result)
+                val wait = asks.next()
+                // One answer that is lost on the way is no news; over a phone's network it is the line itself.
+                unansweredState.value = asks.tries > if (remote != null) 0 else 2
+                asksAgain = true
+                delay(wait)
+                awaitSight()
+                if (token != checkToken || destroyed) return@launch
+                asksAgain = false
             }
-            if (token == checkToken && !destroyed) setState(result)
         }
     }
 
-    /** The page is there, so only a word of the Space's own changes anything; nobody answering is the network's. */
-    private fun checkRemote(remote: Remote) {
-        val token = ++checkToken
-        scope.launch {
-            var tries = 0
-            while (true) {
-                val result = remote.probe()
-                if (token != checkToken || destroyed) return@launch
-                if (result !is SpaceState.Unreachable) return@launch setState(result)
-                delay(CHECK_WAITS[tries++.coerceAtMost(CHECK_WAITS.lastIndex)])
-                if (token != checkToken || destroyed) return@launch
-            }
+    private fun settle(verdict: SpaceState) {
+        asks.reset()
+        unansweredState.value = false
+        setState(verdict)
+        if (verdict.isFailure) return retryLater()
+        retries.reset()
+        if (isShell) scope.launch { settleRoom() }
+        if (verdict == SpaceState.AuthenticationRequired) watchSignIn()
+    }
+
+    /** The check on its way, and the one waited for, are of a page that is not there any more. */
+    private fun forgetCheck() {
+        checkToken++
+        asksAgain = false
+        unansweredState.value = false
+    }
+
+    /** The Space's own sign-in card (docs/auth.md) finishes without loading a page, so nothing would say it did. */
+    private fun watchSignIn() {
+        if (!isShell) return
+        signInWatch?.cancel()
+        signInWatch = scope.launch {
+            do {
+                delay(2_000)
+                awaitSight()
+                if (stateFlow.value != SpaceState.AuthenticationRequired) return@launch
+            } while (!showsSpacePage || loadingState.value && !drew)
+            check()
         }
+    }
+
+    /** A page came where nothing or a failure was. */
+    private fun pageCame() {
+        asks.reset()
+        unansweredState.value = false
+        if (!stateFlow.value.isFailure) return
+        setState(SpaceState.Connecting)
+        contentState.value = false
+    }
+
+    /** The shell counts as there once it has drawn: one picture that hangs does not keep the page back. */
+    private fun awaitShell() {
+        awaiting?.cancel()
+        awaiting = scope.launch {
+            while (webView.ask(SHELL_DRAWN, 1_000) != "true") {
+                // A page of the Space that is no shell after all is shown as it is.
+                if (finishedAt != 0L && SystemClock.elapsedRealtime() - finishedAt > EMPTY_FOR) break
+                delay(50)
+            }
+            // What the script put there is painted with the next frames.
+            delay(50)
+            settleRoom()
+            if (destroyed || loadFailed) return@launch
+            drew = true
+            contentState.value = true
+            check()
+        }
+    }
+
+    /** Asks the shell's page whether it takes the insets; before it is shown, so that nothing is seen to move. */
+    private suspend fun settleRoom() {
+        if (!isShell || destroyed) return
+        val takes = showsShell && webView.ask(PageRoom.takes, 500) == "true"
+        if (destroyed || takesState.value == takes) return
+        takesState.value = takes
+        // The view gets its new size, and the page is laid out in it.
+        delay(100)
+    }
+
+    /** What the page keeps clear of by itself, in pixels; told now, and to every page that comes. */
+    fun keepClear(edges: Edges) {
+        if (inside == edges) return
+        inside = edges
+        tellPage()
+    }
+
+    /** What the shell's page cannot find out: its edges, and the system's microphone switch. */
+    fun tellPage() {
+        if (destroyed || !showsShell) return
+        webView.evaluateJavascript(PageRoom.script(inside, app.resources.displayMetrics.density) + ";" + MicSwitch.script(app), null)
     }
 
     /** What [RemotePage] does to this page. */
@@ -507,9 +705,11 @@ class WebSession(
 
         override suspend fun isThere(): Boolean {
             if (destroyed || !committed || loadFailed) return false
-            if (!isShell || current()?.let { ShellAddress.isShell(it, space) } != true) return true
+            if (!showsShell) return true
             // The shell's page is an empty frame until its script draws in it.
-            return webView.ask("!!document.getElementById('root')?.innerText.trim()", 1_000) == "true"
+            if (webView.ask("!!document.getElementById('root')?.innerText.trim()", 1_000) != "true") return false
+            settleRoom()
+            return true
         }
 
         override suspend fun answers(): Boolean = question().also { debug(if (it) "is answered" else "gets no answer") }
@@ -530,9 +730,7 @@ class WebSession(
             return false
         }
 
-        override fun wake() {
-            if (!destroyed) webView.evaluateJavascript("dispatchEvent(new Event('online'))", null)
-        }
+        override fun wake() = tellOnline()
 
         override suspend fun freeConnections() = remote.freeConnections()
         override suspend fun probe() = remote.probe()
@@ -540,6 +738,7 @@ class WebSession(
         override fun arrived() {
             if (destroyed) return
             setState(SpaceState.Connecting)
+            drew = showsShell
             contentState.value = true
             lookState.value = null
             check()
@@ -605,7 +804,10 @@ class WebSession(
         contentState.value = true
         SpaceCheck.classifyError(code, description)?.let {
             loadFailed = true
+            awaiting?.cancel()
+            forgetCheck()
             setState(it)
+            retryLater()
         }
     }
 
@@ -631,9 +833,66 @@ class WebSession(
             ShellWindow.app -> openLink(url)
             ShellWindow.none -> {}
         }
+        if (leadsToShell(url, opensNewWindow = true)) return
         when (MobileNavigation.external(url, list)) {
             MobileNavigation.ExternalRoute.sameView -> if (!destroyed) webView.loadUrl(url.toString())
             MobileNavigation.ExternalRoute.browser -> openExternally(url)
+        }
+    }
+
+    /** Whether an app's page sent this to the shell, which has come forward for it. */
+    private fun leadsToShell(url: URI, opensNewWindow: Boolean): Boolean {
+        if (verifiesSpace) return false
+        val request = NavigationRequest(
+            url = url, isMainFrame = true, isLinkActivation = false, opensNewWindow = opensNewWindow,
+            shouldDownload = false, fromConnectionPage = showsSpacePage,
+        )
+        return ShellWindow.backToShell(request, space)?.let { toShell(it) } == true
+    }
+
+    /**
+     * Whether [url] is of an app that this Space opened here ([TicketHosts]). A tab's page came there by the ticket
+     * itself. WebView says nothing of a frame's redirects, so for the shell its own frames are looked at, and the
+     * Space is asked where each of their entries leads.
+     */
+    private suspend fun isOpenedApp(url: URI): Boolean {
+        if (!isShell) return tickets.contains(url) && current()?.let { tickets.contains(it) || hosts().contains(it) } == true
+        if (showsShell && tickets.contains(url)) return true
+        if (!showsShell || !TicketHosts.mayBeApp(url)) return false
+        val frames = try {
+            JSONArray(webView.ask(FRAMES, 1_000) ?: return false)
+        } catch (e: JSONException) {
+            return false
+        }
+        val entries = (0 until frames.length()).mapNotNull { TicketHosts.entry(frames.optString(it), space) }.distinct()
+        return entries.any { entry -> tickets.take(entry, answerOf(entry)) && tickets.contains(url) }
+    }
+
+    /** Where the Space's own answer to [entry] leads. */
+    private suspend fun answerOf(entry: URI): URI? = withContext(Dispatchers.IO) {
+        val b = Request.Builder().url(entry.toString()).header("User-Agent", userAgent)
+        profile.cookieHeaderNow(entry.toString())?.let { b.header("Cookie", it) }
+        try {
+            checkClient.newCall(b.build()).execute().use { r -> if (r.isRedirect) r.header("Location")?.let { Urls.parse(it) } else null }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
+    /** Whether the tab may close: asks the page, and then the person, when something would be lost. */
+    fun mayClose(done: (Boolean) -> Unit) {
+        if (destroyed || !started || !contentState.value || stateFlow.value.isFailure) return done(true)
+        scope.launch {
+            val objects = webView.ask(PageLeave.objects, PageLeave.patience) == "true"
+            val activity = WebHost.activity
+            if (!objects || activity == null) return@launch done(true)
+            AlertDialog.Builder(activity)
+                .setTitle(R.string.shell_leave_title)
+                .setMessage(R.string.shell_leave_message)
+                .setNegativeButton(R.string.shell_leave_stay) { _, _ -> done(false) }
+                .setPositiveButton(R.string.shell_close_tab) { _, _ -> done(true) }
+                .setOnCancelListener { done(false) }
+                .show()
         }
     }
 
@@ -642,6 +901,10 @@ class WebSession(
         val scheme = url.substringBefore(':').lowercase()
         if (scheme == "http" || scheme == "https") {
             val parsed = Urls.parse(url) ?: return
+            if (!hosts().contains(parsed) && TicketHosts.mayBeApp(parsed)) {
+                scope.launch { if (isOpenedApp(parsed)) save(url, disposition, mimeType) else openExternally(parsed) }
+                return
+            }
             val request = NavigationRequest(
                 url = parsed, isMainFrame = true, isLinkActivation = false, opensNewWindow = false,
                 shouldDownload = true, fromConnectionPage = showsSpacePage,
@@ -654,11 +917,15 @@ class WebSession(
         } else if (scheme != "blob" && scheme != "data") {
             return
         }
+        save(url, disposition, mimeType)
+    }
+
+    private fun save(url: String, disposition: String?, mimeType: String?) {
         loadingState.value = false
         contentState.value = true
         scope.launch {
             try {
-                downloaded.value = when (scheme) {
+                downloaded.value = when (url.substringBefore(':').lowercase()) {
                     "data" -> WebDownloads.saveData(url, disposition, mimeType)
                     "blob" -> WebDownloads.saveBlob(webView, url, disposition, mimeType)
                     else -> WebDownloads.saveHttp(url, disposition, mimeType, userAgent, profile, isRemote = remote != null)
@@ -676,21 +943,27 @@ class WebSession(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = Urls.parse(request.url.toString()) ?: return true
             val list = hosts()
+            if (request.isForMainFrame) {
+                if (request.isRedirect) tickets.take(hop, url)
+                hop = url.takeIf { request.isRedirect && hop != null }
+            }
             if (request.isForMainFrame && SpaceCheck.isPairingPage(url, space)) {
                 unpaired()
                 return true
             }
             val tapped = request.hasGesture() && !request.isRedirect
             if (isShell && Urls.scheme(url) == DeepLink.scheme) {
-                if (tapped) openLink(url)
+                // The shell's own button to the microphone's switch is a script's navigation (src/web/MicNotice.tsx).
+                if (tapped || request.isForMainFrame && showsShell && MicAccess.isSwitch(url)) openLink(url)
                 return true
             }
             // The shell stays where it is: a link in it to another page of the Space opens over it.
-            if (isShell && request.isForMainFrame && tapped && current()?.let { ShellAddress.isShell(it, space) } == true &&
+            if (isShell && request.isForMainFrame && tapped && showsShell &&
                 ShellWindow.of(url, list, space) == ShellWindow.tab) {
                 openTab(url)
                 return true
             }
+            if (request.isForMainFrame && leadsToShell(url, opensNewWindow = false)) return true
             val navigation = NavigationRequest(
                 url = url,
                 isMainFrame = request.isForMainFrame,
@@ -712,8 +985,15 @@ class WebSession(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (view !== webView) return
-            checkToken++
-            if (way == null) loadFailed = false
+            forgetCheck()
+            awaiting?.cancel()
+            drew = false
+            finishedAt = 0
+            // Its frames go with the last page.
+            if (isShell) tickets = TicketHosts(space)
+            titleState.value = ""
+            // WebView may say this only as the page arrives, after the error it arrives with.
+            if (way == null) loadFailed = away != null && url?.substringBefore('#') == away
             loadingState.value = true
             showControls()
             updateNavigation(view)
@@ -723,16 +1003,21 @@ class WebSession(
             if (view !== webView) return
             updateNavigation(view)
             way?.hear()
-            if (showsSpacePage && way?.isLoading != true) contentState.value = true
+            tellPage()
             hidePanelChrome(view)
             sampleBackground()
+            if (loadFailed || way?.isLoading == true) return
+            pageCame()
+            if (way == null && showsShell) { if (!drew) awaitShell() } else if (showsSpacePage) contentState.value = true
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             updateNavigation(view)
             if (view !== webView) return
             committed = true
+            hop = null
             way?.hear()
+            tellPage()
             // Where a redirect was not shown to the app.
             if (url?.let { Urls.parse(it) }?.let { SpaceCheck.isPairingPage(it, space) } == true) unpaired()
         }
@@ -758,17 +1043,23 @@ class WebSession(
             updateNavigation(view)
             // A paired Space's page is there once something of it is ([RemotePage]); a load given up finishes too.
             if (loadFailed || way?.isLoading == true || stateFlow.value == SpaceState.Unpaired) return
-            contentState.value = true
-            hidePanelChrome(view)
             if (isShell) {
                 // Back never returns to the sign-in that led here.
-                val shell = current()?.let { ShellAddress.isShell(it, space) } == true
-                if (shell && !showedShell) view.clearHistory()
-                showedShell = shell
+                if (showsShell && !showedShell) view.clearHistory()
+                showedShell = showsShell
             }
-            check()
-            sampleBackground()
             profile.flush()
+            sampleBackground()
+            if (showsShell && drew) return
+            pageCame()
+            if (showsShell && way == null) {
+                finishedAt = SystemClock.elapsedRealtime()
+                if (awaiting?.isActive != true) awaitShell()
+                return
+            }
+            contentState.value = true
+            hidePanelChrome(view)
+            check()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -779,10 +1070,12 @@ class WebSession(
         /** The tunnel's or the hub's word for a Space that is away is not a page of the Space. */
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (view === webView && remote != null && response.statusCode == 401 && !request.isForMainFrame &&
-                Urls.parse(request.url.toString())?.let { ConnectionRules.sameOrigin(it, space) } == true) checkRemote(remote)
+                Urls.parse(request.url.toString())?.let { ConnectionRules.sameOrigin(it, space) } == true) check()
             if (view !== webView || !request.isForMainFrame || !verifiesSpace || !SpaceCheck.isAway(response.statusCode)) return
             val url = Urls.parse(request.url.toString()) ?: return
-            if (ConnectionRules.sameOrigin(url, space)) fail(response.statusCode, "HTTP ${response.statusCode}")
+            if (!ConnectionRules.sameOrigin(url, space)) return
+            if (way == null) away = request.url.toString().substringBefore('#')
+            fail(response.statusCode, "HTTP ${response.statusCode}")
         }
 
         /** Android ends a page's renderer under memory pressure; the page is made again from the server. */
@@ -794,10 +1087,11 @@ class WebSession(
             }
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
+            fullScreen?.leave()
             committed = false
             lookState.value = look
             viewState.value = makeView()
-            if (started) load(lastShell ?: home)
+            if (started) startOver()
             return true
         }
     }
@@ -808,6 +1102,26 @@ class WebSession(
             progressState.value = newProgress / 100f
             way?.hear()
             updateNavigation(view)
+        }
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            // A page without one is given its address.
+            fun bare(address: String?) = address?.substringAfter("://")?.trimEnd('/')
+            if (view === webView) titleState.value = title?.trim()?.takeIf { bare(it) != bare(view.url) } ?: ""
+        }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            fullScreen?.leave()
+            val activity = WebHost.activity as? ComponentActivity
+            if (activity == null || destroyed) return callback.onCustomViewHidden()
+            fullScreen = FullScreen(activity, view) {
+                fullScreen = null
+                callback.onCustomViewHidden()
+            }
+        }
+
+        override fun onHideCustomView() {
+            fullScreen?.leave()
         }
 
         /**
@@ -848,21 +1162,32 @@ class WebSession(
             return true
         }
 
-        /** Camera and microphone for the Space's own pages only; Android still asks the operator. */
+        /**
+         * Camera and microphone for the Space's own pages only; Android still asks the operator. An app of a
+         * connected Space has the microphone too, when this Space opened it ([isOpenedApp]).
+         */
         override fun onPermissionRequest(request: PermissionRequest) {
             val origin = Urls.parse(request.origin.toString())
-            val onList = origin != null && hosts().contains(origin)
             val wanted = request.resources.filter {
                 it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
             }
-            val host = WebHost.current
-            if (!onList || wanted.isEmpty() || host == null || destroyed) {
-                request.deny()
-                return
-            }
+            if (origin == null || wanted.isEmpty() || destroyed) return request.deny()
+            if (hosts().contains(origin)) return grant(request, wanted)
+            if (wanted != listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return request.deny()
+            scope.launch { if (isOpenedApp(origin)) grant(request, wanted) else request.deny() }
+        }
+
+        private fun grant(request: PermissionRequest, wanted: List<String>) {
+            val host = WebHost.current ?: return request.deny()
             fun permission(resource: String) =
                 if (resource == PermissionRequest.RESOURCE_VIDEO_CAPTURE) Manifest.permission.CAMERA else Manifest.permission.RECORD_AUDIO
+            val mayExplain = MicSwitch.mayExplain(host.activity)
+            val since = SystemClock.elapsedRealtime()
             host.requestPermissions(wanted.map { permission(it) }.distinct().toTypedArray()) { answers ->
+                answers[Manifest.permission.RECORD_AUDIO]?.let {
+                    MicSwitch.answered(host.activity, it, mayExplain, SystemClock.elapsedRealtime() - since)
+                    tellPage()
+                }
                 val granted = wanted.filter { answers[permission(it)] == true }
                 if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
             }
@@ -885,7 +1210,21 @@ class WebSession(
                 return true
             }
             if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            host.chooseFiles(intent) { uris -> callback.onReceiveValue(uris) }
+            val files = { host.chooseFiles(intent) { uris -> callback.onReceiveValue(uris) } }
+            val photo = { host.takePhoto { uri -> callback.onReceiveValue(uri?.let { arrayOf(it) }) } }
+            val takesPhoto = FileInput.takesPhoto(fileChooserParams?.acceptTypes?.toList() ?: emptyList()) &&
+                host.activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+            when {
+                !takesPhoto -> files()
+                // `capture`: the page asks for a new picture and nothing else.
+                fileChooserParams?.isCaptureEnabled == true -> photo()
+                else -> AlertDialog.Builder(host.activity)
+                    .setItems(arrayOf(app.getString(R.string.shell_take_photo), app.getString(R.string.shell_choose_files))) { _, which ->
+                        if (which == 0) photo() else files()
+                    }
+                    .setOnCancelListener { callback.onReceiveValue(null) }
+                    .show()
+            }
             return true
         }
 
@@ -938,8 +1277,16 @@ class WebSession(
     companion object {
         private const val TAG = "ai-space"
 
-        /** The waits before a page that is there is asked about again, the last one again and again. */
-        private val CHECK_WAITS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
+        private const val SLOW_AFTER = 8_000L
+
+        /** How long a page that has come may stay empty before it is shown as it is. */
+        private const val EMPTY_FOR = 1_500L
+
+        /** The page's root (src/web/main.tsx) holds something. */
+        private const val SHELL_DRAWN = "!!document.getElementById('root')?.firstElementChild"
+
+        /** The frames of the shell's own document, by the addresses it gave them. */
+        private const val FRAMES = "Array.from(document.querySelectorAll('iframe'),f=>f.getAttribute('src')||'')"
 
         private val checkClient: OkHttpClient by lazy {
             dev.aispace.android.core.SpaceApi.sharedClient.newBuilder()

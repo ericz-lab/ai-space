@@ -72,7 +72,7 @@ fun WebPanelView(model: AppModel, connection: Connection, session: WebSession) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.shell_reload), tint = t.text)
             }
         }
-        PanelView(session, Modifier.weight(1f).navigationBarsPadding().imePadding())
+        PanelView(model, session, Modifier.weight(1f).navigationBarsPadding().imePadding())
     }
 }
 
@@ -81,7 +81,7 @@ fun WebPanelView(model: AppModel, connection: Connection, session: WebSession) {
  * sign-in to the Space's access layer happens.
  */
 @Composable
-fun PanelView(session: WebSession, modifier: Modifier = Modifier) {
+fun PanelView(model: AppModel, session: WebSession, modifier: Modifier = Modifier) {
     val t = AiTheme.tokens
     val state by session.state.collectAsState()
     val currentUrl by session.currentUrl.collectAsState()
@@ -93,7 +93,7 @@ fun PanelView(session: WebSession, modifier: Modifier = Modifier) {
         if (!showsSpacePage && host != null) SignInBar(host)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             WebContainer(session, Modifier.fillMaxSize().alpha(if (state.isFailure) 0f else 1f))
-            WebFailure(session, Modifier.background(t.ground))
+            WebFailure(model, session, Modifier.background(t.ground))
             if (state == SpaceState.Connecting && currentUrl == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = t.accent)
             }

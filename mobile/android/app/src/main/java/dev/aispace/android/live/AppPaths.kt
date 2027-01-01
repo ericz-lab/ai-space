@@ -12,10 +12,12 @@ import java.util.UUID
 object AppPaths {
     private lateinit var files: File
     private lateinit var cache: File
+    private lateinit var kept: File
 
     fun init(context: Context) {
         files = context.applicationContext.filesDir
         cache = context.applicationContext.cacheDir
+        kept = context.applicationContext.noBackupFilesDir
     }
 
     val connections: File get() = File(files, "connections.json")
@@ -31,6 +33,9 @@ object AppPaths {
     val downloads: File get() = File(cache, "downloads")
 
     fun icons(id: UUID): File = File(File(cache, "icons"), id.toString().uppercase())
+
+    /** The keys of a Space's running shells (TerminalStore): the system leaves this directory out of every backup and transfer. */
+    fun terminals(id: UUID): File = File(File(kept, "terminals"), id.toString().uppercase() + ".json")
 
     /** The themes' artwork as it was last drawn for a Space (BackdropStore). */
     fun backdrops(id: UUID): File = File(File(cache, "backdrops"), id.toString().uppercase())

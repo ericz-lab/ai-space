@@ -57,4 +57,17 @@
     <string name="shell_spaces">Spaces</string>
     <string name="shell_on_this_phone">On this phone</string>
     <string name="shell_sign_in_to">Sign in to %1$s</string>
+
+    <string name="shell_trying_again">The Space does not answer. Trying again…</string>
+    <string name="shell_slow">This takes longer than usual: the connection is slow, or the Space is busy.</string>
+    <string name="shell_offline">This device is offline</string>
+    <string name="shell_offline_hint">The page loads by itself once there is a network.</string>
+    <string name="shell_no_answer">The Space does not answer</string>
+    <string name="shell_no_answer_hint">This device has a network. The Space, or the way to it, may be down or starting; it is tried again by itself.</string>
+    <string name="shell_system_settings">Language and permissions</string>
+    <string name="shell_leave_title">Close this tab?</string>
+    <string name="shell_leave_message">Changes you made there may not be saved.</string>
+    <string name="shell_leave_stay">Stay</string>
+    <string name="shell_take_photo">Take a photo</string>
+    <string name="shell_choose_files">Choose files</string>
 </resources>

@@ -56,4 +56,17 @@
     <string name="shell_spaces">空间</string>
     <string name="shell_on_this_phone">这台手机</string>
     <string name="shell_sign_in_to">登录 %1$s</string>
+
+    <string name="shell_trying_again">Space 没有应答，正在重试…</string>
+    <string name="shell_slow">比平时慢：网络较慢，或 Space 正忙。</string>
+    <string name="shell_offline">这台设备没有网络</string>
+    <string name="shell_offline_hint">网络恢复后，页面会自动载入。</string>
+    <string name="shell_no_answer">Space 没有应答</string>
+    <string name="shell_no_answer_hint">这台设备有网络。Space 或通往它的线路可能停了，或正在启动；会自动重试。</string>
+    <string name="shell_system_settings">语言和权限</string>
+    <string name="shell_leave_title">关闭这个标签页？</string>
+    <string name="shell_leave_message">你在里面做的更改可能不会保存。</string>
+    <string name="shell_leave_stay">留下</string>
+    <string name="shell_take_photo">拍照</string>
+    <string name="shell_choose_files">选择文件</string>
 </resources>

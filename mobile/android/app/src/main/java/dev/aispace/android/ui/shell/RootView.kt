@@ -65,6 +65,7 @@ import dev.aispace.android.HubPage
 import dev.aispace.android.Pager
 import dev.aispace.android.R
 import dev.aispace.android.core.Connection
+import dev.aispace.android.core.PageTone
 import dev.aispace.android.core.Screens
 import dev.aispace.android.ui.home.HomePage
 import dev.aispace.android.ui.home.ScreenEditorSheet
@@ -128,7 +129,7 @@ internal fun AppTheme(model: AppModel, content: @Composable () -> Unit) {
     val ground = model.shellGround(space)
     val appearance = when {
         ground == null -> Appearance.System
-        Color(ground).luminance() < 0.5f -> Appearance.Dark
+        PageTone.isDark(Color(ground).luminance()) -> Appearance.Dark
         else -> Appearance.Light
     }
     AISpaceTheme(ThemePreset.shell, appearance, null, content)
@@ -154,7 +155,7 @@ private fun SystemBars(model: AppModel) {
     val tokens = AiTheme.tokens
     val page = model.page
     val background = page?.session?.pageBackground?.collectAsState()?.value
-    val dark = if (background != null) Color(background).luminance() < 0.5f else tokens.dark
+    val dark = if (background != null) PageTone.isDark(Color(background).luminance()) else tokens.dark
     SideEffect {
         val window = (view.context.findActivity() as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply {
