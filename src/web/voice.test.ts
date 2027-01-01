@@ -245,6 +245,18 @@ test("the link drops while speaking: the recording goes on, and the whole of it 
   expect([r.errors, r.notes.at(-1)]).toEqual([[], null]);
 });
 
+test("the link drops in a long recording: it goes up in parts of ten minutes, and their words are joined in order", async () => {
+  const r = await recording({ clip: ["The first ten minutes.", "The rest."] });
+  r.hear({ type: "ready", dictation_seconds: 2400 });
+  r.say(1);
+  r.drop();
+  r.say(6004);
+  r.voice.stop();
+  await r.until(() => r.states.at(-1) === "idle");
+  expect(r.clips.map((c) => c.frames.length)).toEqual([6000, 5]);
+  expect([r.texts.at(-1), r.errors]).toEqual(["Before The first ten minutes. The rest.", []]);
+});
+
 test("the link drops, or reports a failure, while the last words are awaited: they come from the clip", async () => {
   for (const breaks of ["drop", "error"] as const) {
     const r = await recording({ clip: ["To the end."] });
