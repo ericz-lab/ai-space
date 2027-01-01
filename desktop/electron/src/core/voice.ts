@@ -13,7 +13,7 @@ import { VOICE_LANGUAGES, voiceLanguage } from "../../../../src/web/voice.ts";
 export const BYTES_PER_SECOND = 32_000;
 /** The live socket takes at most 100 ms of PCM per binary message. */
 export const FRAME_BYTES = 3_200;
-/** Recording ends by itself after this long, as if the person had stopped it. */
+/** Recording ends by itself after this long, as if the person had stopped it, until the Space says otherwise (`dictation_seconds` of `ready`). */
 export const MAX_SECONDS = 90;
 /** What is held while the transcriber loads (about 15 s cold); recording stops when it is full. */
 export const MAX_BACKLOG_BYTES = 50 * BYTES_PER_SECOND;
@@ -152,7 +152,7 @@ function concat(chunks: readonly Uint8Array[]): Uint8Array {
 
 export type VoiceEvent =
   | { type: "loading" }
-  | { type: "ready" }
+  | { type: "ready"; /** How long this recording may be, as the Space is set; an older one does not say. */ dictationSeconds?: number }
   | { type: "partial" | "final"; segment_id: number; text: string }
   | { type: "done" }
   | { type: "error"; code?: string; message?: string };
@@ -168,8 +168,9 @@ export function decodeVoiceEvent(text: string): VoiceEvent | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
   switch (o.type) {
-    case "loading":
     case "ready":
+      return { type: "ready", ...(typeof o.dictation_seconds === "number" && o.dictation_seconds > 0 ? { dictationSeconds: o.dictation_seconds } : {}) };
+    case "loading":
     case "done":
       return { type: o.type };
     case "partial":
@@ -207,7 +208,8 @@ export type VoiceIO = {
   changed(): void;
   /** The final text, once, never empty. */
   deliver(text: string): void;
-  failed(why: VoiceFailure): void;
+  /** It ended without all of its words; `heard` is what had come until then. */
+  failed(why: VoiceFailure, heard: string): void;
 };
 
 /**
@@ -228,6 +230,9 @@ export class LiveSession {
   private heldBytes = 0;
   private clip: Uint8Array[] | undefined = [];
   private clipBytes = 0;
+  private recordedBytes = 0;
+  /** How long this recording may be. */
+  maxSeconds = MAX_SECONDS;
   private readonly frames = new PcmFrames();
   private readonly transcript = new VoiceTranscript();
 
@@ -237,11 +242,11 @@ export class LiveSession {
     return this.ended;
   }
 
-  /** The microphone is open: recording, for at most 90 seconds. */
+  /** The microphone is open: recording, for at most `maxSeconds`. */
   micOpen(): void {
     if (this.ended || this.state !== "starting") return;
     this.state = "recording";
-    this.io.arm(MAX_SECONDS);
+    this.io.arm(this.maxSeconds);
     this.io.changed();
   }
 
@@ -255,6 +260,7 @@ export class LiveSession {
   /** Captured PCM, in any size. */
   audio(data: Uint8Array): void {
     if (this.ended || this.state !== "recording" || !data.length) return;
+    this.recordedBytes += data.length;
     if (this.clip && this.clipBytes + data.length <= MAX_SECONDS * BYTES_PER_SECOND) {
       this.clip.push(data);
       this.clipBytes += data.length;
@@ -273,7 +279,7 @@ export class LiveSession {
     this.heldBytes += data.length;
   }
 
-  /** The person stopped (or the 90 seconds ran out). Before the microphone opened there is nothing to keep. */
+  /** The person stopped (or the time ran out). Before the microphone opened there is nothing to keep. */
   stop(): void {
     if (this.ended) return;
     if (this.state === "starting") return this.end();
@@ -295,6 +301,11 @@ export class LiveSession {
       case "ready":
         if (this.ready) return;
         this.ready = true;
+        if (e.dictationSeconds && this.state === "recording") {
+          this.maxSeconds = e.dictationSeconds;
+          this.io.arm(Math.max(1, this.maxSeconds - this.recordedBytes / BYTES_PER_SECOND));
+          this.io.changed();
+        }
         // The live route answers: the copy kept for an upload is not needed any more.
         this.clip = undefined;
         for (const d of this.held) for (const f of this.frames.append(d)) this.io.sendFrame(f);
@@ -375,9 +386,11 @@ export class LiveSession {
     if (text) this.io.deliver(text);
   }
 
+  /** What was heard until then is kept: a long dictation is not lost with its last minute. */
   private fail(why: VoiceFailure): void {
+    const text = tidy(this.transcript.text().trim());
     this.end();
-    this.io.failed(why);
+    this.io.failed(why, text);
   }
 
   private end(): void {

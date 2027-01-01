@@ -98,6 +98,21 @@ export function wavOf(frames: ArrayBuffer[]): Blob {
   return new Blob([head.buffer, ...frames], { type: "audio/wav" });
 }
 
+/** The frames in parts of at most `bytes`, in order. */
+export function partsOf(frames: ArrayBuffer[], bytes: number): ArrayBuffer[][] {
+  const parts: ArrayBuffer[][] = [[]];
+  let held = 0;
+  for (const f of frames) {
+    if (held && held + f.byteLength > bytes) {
+      parts.push([]);
+      held = 0;
+    }
+    parts.at(-1)!.push(f);
+    held += f.byteLength;
+  }
+  return parts;
+}
+
 /** A lost microphone is asked for again (a headset put on ends the track of the old one), this long and this often in one recording. */
 const MIC_AGAIN_MS = 4000;
 const MIC_AGAIN = 3;
@@ -111,9 +126,13 @@ const CLIP_TIMEOUT_MS = 60_000;
 const HELD_S = 50;
 const BYTES_PER_S = 16000 * 2;
 export const HELD_MAX_BYTES = HELD_S * BYTES_PER_S;
-/** How long one recording may be, and how long before its end the person is told. */
+/** How long one recording may be until the Space says (`dictation_seconds` of `ready`), and how long before its end the person is told. */
 const MAX_S = 90;
 const WARN_S = 10;
+/** A clip takes at most 25 MB: a longer recording goes up in parts of ten minutes. */
+const PART_BYTES = 600 * BYTES_PER_S;
+/** How long a clip may take to be transcribed: a minute, and a quarter of its own length. */
+const clipTimeout = (bytes: number) => CLIP_TIMEOUT_MS + (bytes / BYTES_PER_S) * 250;
 
 /**
  * One cancellable session; no callbacks or microphone tracks survive disposal. The recording is kept until it is over: when
@@ -133,6 +152,9 @@ export class LiveVoice {
   private ready = false;
   private recorded: ArrayBuffer[] = [];
   private recordedBytes = 0;
+  private maxS = MAX_S;
+  /** Keeps a phone's screen on: a page in the dark hears nothing. */
+  private awake?: WakeLockSentinel;
   /** Why the live link is gone; the words then come from the clip. */
   private lostLink?: string;
   private readonly cancel = new AbortController();
@@ -165,6 +187,8 @@ export class LiveVoice {
     this.node = undefined;
     this.stream = undefined;
     this.context = undefined;
+    void this.awake?.release().catch(() => {});
+    this.awake = undefined;
     source?.disconnect();
     node?.disconnect();
     stream?.getTracks().forEach((track) => { track.onended = null; track.stop(); });
@@ -217,31 +241,42 @@ export class LiveVoice {
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
     socket.close();
   }
-  /** The whole recording at once, in place of the words the live link brought. */
+  /** The whole recording, in place of the words the live link brought. */
   private async sendClip() {
     clearTimeout(this.timer);
-    const clip = wavOf(this.recorded);
+    const all = new VoiceTranscript(this.prefix);
+    let text = "";
+    for (const [i, part] of partsOf(this.recorded, PART_BYTES).entries()) {
+      const said = await this.transcribePart(part);
+      if (said === undefined) return;
+      if (said.trim()) text = all.update(i, said, true);
+    }
+    // Nothing heard in it: what the live link brought before stays.
+    if (text) {
+      this.heard = true;
+      this.onText(text);
+    }
+    this.complete();
+  }
+  /** The words of one part; undefined once the session is over, which it is when they do not come. */
+  private async transcribePart(part: ArrayBuffer[]): Promise<string | undefined> {
+    const clip = wavOf(part);
     for (let tried = 0; ; tried++) {
       try {
         const form = new FormData();
         form.append("file", clip, "clip.wav");
         if (this.language) form.append("language", this.language);
-        const r = await fetch(this.paths.clip, { method: "POST", body: form, signal: AbortSignal.any([this.cancel.signal, AbortSignal.timeout(CLIP_TIMEOUT_MS)]) });
+        const r = await fetch(this.paths.clip, { method: "POST", body: form, signal: AbortSignal.any([this.cancel.signal, AbortSignal.timeout(clipTimeout(clip.size))]) });
         const raw: unknown = await r.json().catch(() => null);
         if (this.disposed) return;
         const said = isFields(raw) ? raw : {};
-        if (!r.ok || typeof said.text !== "string") return this.fail(typeof said.error === "string" ? said.error : `HTTP ${r.status}`);
-        // Nothing heard in it: what the live link brought before stays.
-        if (said.text.trim()) {
-          this.heard = true;
-          this.onText(new VoiceTranscript(this.prefix).update(0, said.text, true));
-        }
-        return this.complete();
+        if (!r.ok || typeof said.text !== "string") return void this.fail(typeof said.error === "string" ? said.error : `HTTP ${r.status}`);
+        return said.text;
       } catch (error) {
         if (this.disposed) return;
         const wait = CLIP_AGAIN_MS[tried];
         // `fetch` says a network failure with a TypeError; a timeout has had its time.
-        if (wait === undefined || !(error instanceof TypeError)) return this.fail(this.lostLink!);
+        if (wait === undefined || !(error instanceof TypeError)) return void this.fail(this.lostLink!);
         await new Promise((r) => setTimeout(r, wait));
         if (this.disposed) return;
       }
@@ -276,6 +311,15 @@ export class LiveVoice {
     this.say({ kind: "mic" });
   }
 
+  /** What is left of the time, counted from what is recorded. */
+  private armLimit() {
+    clearTimeout(this.timer);
+    const max = this.maxS, left = max - this.recordedBytes / BYTES_PER_S;
+    this.timer = setTimeout(() => {
+      this.say({ kind: "ending", n: WARN_S, max });
+      this.timer = setTimeout(() => this.limit(max), WARN_S * 1000);
+    }, Math.max(0, left - WARN_S) * 1000);
+  }
   /** The time is up: as if the person had stopped, and said so. */
   private limit(max: number) {
     if (this.disposed || this.stopping) return;
@@ -336,11 +380,11 @@ export class LiveVoice {
       this.listen(context, node, stream);
       node.connect(context.destination);
       this.onState("recording");
-      clearTimeout(this.timer);
-      this.timer = setTimeout(() => {
-        this.say({ kind: "ending", n: WARN_S, max: MAX_S });
-        this.timer = setTimeout(() => this.limit(MAX_S), WARN_S * 1000);
-      }, (MAX_S - WARN_S) * 1000);
+      this.armLimit();
+      void navigator.wakeLock?.request("screen").then((lock) => {
+        if (this.node) this.awake = lock;
+        else void lock.release();
+      }, () => {});
       // The Space's live dictation (docs/speech.md#live-protocol): whichever provider it is configured with.
       const url = new URL(this.paths.live, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -352,6 +396,10 @@ export class LiveVoice {
           const event = JSON.parse(data);
           if (event.type === "ready" && !this.ready) {
             this.ready = true;
+            if (typeof event.dictation_seconds === "number" && event.dictation_seconds > 0 && !this.stopping) {
+              this.maxS = event.dictation_seconds;
+              this.armLimit();
+            }
             if (this.note?.kind === "ending" && this.note.max === HELD_S) this.say(null);
             this.flushedBytes = this.recordedBytes;
             for (const frame of this.recorded) this.send(frame);

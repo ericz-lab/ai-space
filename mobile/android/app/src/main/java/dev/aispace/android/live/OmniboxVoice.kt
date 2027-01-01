@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -83,6 +84,7 @@ class OmniboxVoice(private val scope: CoroutineScope) {
     private var audio: Channel<ByteArray>? = null
     private var held: Held? = null
     private var ready = false
+    private var began = 0L
     private var clipOnly = false
     private var transcript = VoiceTranscript("")
     private var deliver: ((String) -> Unit)? = null
@@ -131,6 +133,7 @@ class OmniboxVoice(private val scope: CoroutineScope) {
         }
         starting = false
         recording = true
+        began = SystemClock.elapsedRealtime()
         timeout(MAX_SECONDS, generation, stopRecording = true)
         scope.launch {
             val url = socketURL(api.url(VoiceRoutes.LIVE)) ?: return@launch fail(HubText.get(R.string.omnibox_voice_failed))
@@ -270,6 +273,9 @@ class OmniboxVoice(private val scope: CoroutineScope) {
             "ready" -> if (!ready) {
                 ready = true
                 held?.let { synchronized(it) { it.clip = null } }
+                // How long this recording may be, as the Space is set (docs/speech.md); an older one does not say.
+                val most = event.int("dictation_seconds") ?: 0
+                if (most > 0 && recording) timeout(maxOf(1L, most - (SystemClock.elapsedRealtime() - began) / 1000), generation, stopRecording = true)
                 send(generation)
             }
             "partial", "final" -> {
@@ -398,6 +404,7 @@ class OmniboxVoice(private val scope: CoroutineScope) {
         private const val BYTES_PER_SECOND = 32000
         /** 50 s of 16 kHz PCM16 captured and not yet sent; the transcriber accepts 60 s pending. */
         private const val MAX_BACKLOG = 50 * BYTES_PER_SECOND
+        /** Until the Space says otherwise, and for a recording that goes up as a clip. */
         private const val MAX_SECONDS = 90L
         /** The whole of the longest recording, kept for the clip. */
         private const val MAX_CLIP = 90 * BYTES_PER_SECOND

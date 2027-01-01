@@ -16,6 +16,7 @@ import { BackRow } from "./Store.tsx";
 import { Window } from "./Window.tsx";
 import type { UsageKind } from "./api.ts";
 import { LANGS, type Lang, saveLang, useLang } from "./i18n.ts";
+import { VoiceLength } from "./VoiceLength.tsx";
 import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
 import OpsStatus from "./OpsStatus.tsx";
 import SettingsStatus from "./SettingsStatus.tsx";
@@ -275,6 +276,7 @@ export default function Settings(props: {
                   ))}
                 </select>
               </label>
+              <VoiceLength />
               {OTHER_FRONT && (
                 <a className="setrow setlink" href={OTHER_FRONT.href}>
                   {t(OTHER_FRONT.label)}

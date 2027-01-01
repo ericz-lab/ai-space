@@ -238,7 +238,7 @@ export class VoiceFlow {
       },
       changed: () => this.changed(r),
       deliver: (text) => void this.deliver(r, text),
-      failed: (why) => this.failed(r, why),
+      failed: (why, heard) => this.failed(r, why, heard),
     });
     r.session = session;
     r.phase = "recording";
@@ -393,10 +393,17 @@ export class VoiceFlow {
     this.note(r.dest, r, this.d.say("voiceSendFailed", { app, reason: failReason(reason) }), true);
   }
 
-  private failed(r: Run, why: VoiceFailure): void {
+  private failed(r: Run, why: VoiceFailure, heard: string): void {
     if (this.run !== r) return;
     this.probes.forget(r.conn);
     const msg = why.kind === "timedOut" ? this.d.say("voiceTimedOut") : this.d.say("voiceFailed", { reason: failReason(why.detail) });
+    if (heard && r.dest !== "try") {
+      // Words are missing, so they are not put in place unasked.
+      this.d.toClipboard(heard);
+      this.d.report?.(`broke off (${msg}); on the clipboard: ${heard}`);
+      this.finish(r);
+      return this.note(r.dest, r, `${msg} ${this.d.clipboardNote()}`, true);
+    }
     this.endWith(r, msg, r.dest === "try" ? { error: msg } : undefined);
   }
 
@@ -410,6 +417,7 @@ export class VoiceFlow {
       ...(r.target ? { app: targetTitle(r.target, this.d.lang()) } : {}),
       text: r.session?.text ?? "",
       ...(r.startedAt ? { startedAt: r.startedAt } : {}),
+      ...(r.session ? { maxSeconds: r.session.maxSeconds } : {}),
       levels: r.levels,
       ...(r.shotIn ? { shot: true } : {}),
       ...(r.opts.keyCap ? { keyCap: r.opts.keyCap } : {}),
