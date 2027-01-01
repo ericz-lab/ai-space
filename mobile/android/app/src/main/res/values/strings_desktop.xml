@@ -59,6 +59,9 @@
     <string name="desk_reconnect">Reconnect</string>
     <string name="desk_back">Back</string>
     <string name="desk_reconnecting">Reconnecting…</string>
+    <string name="desk_stale">%1$s does not answer. This picture is not live.</string>
+    <string name="desk_last">Reconnect to %1$s</string>
+    <string name="desk_last_note">The session ended when you left the app.</string>
     <string name="desk_display">Display</string>
     <string name="desk_keyboard">Keyboard</string>
     <string name="desk_keys">Keys</string>

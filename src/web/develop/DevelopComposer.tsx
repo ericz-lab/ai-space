@@ -5,6 +5,7 @@ import type { ModelChoice } from "../api.ts";
 import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
 import { byFinger } from "../by-finger.ts";
 import { Glyph } from "../Glyph.tsx";
+import { useGrow } from "../grow.ts";
 import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands, whyNot } from "./develop-commands.ts";
@@ -650,6 +651,8 @@ export default function DevelopComposer({
   const permWords = plain?.permissions ?? PERMISSIONS.map((p) => ({ value: p, label: t(PERMISSION_KEYS[p].label), hint: t(PERMISSION_KEYS[p].hint) }));
   const permItems = permWords.map(({ value: p, label, hint }) => ({ key: p, label, hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : hint, disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
 
+  const placeholder = plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder");
+  useGrow(input, text || placeholder);
   const canCompact = whyNot(pageState, "compact") === undefined;
   const attached = images.length > 0 || picks.length > 0 || !!consoleNote;
   // While something is being said, there will be words.
@@ -730,7 +733,7 @@ export default function DevelopComposer({
           disabled={session.missing}
           readOnly={waits}
           aria-busy={waits}
-          placeholder={plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder")}
+          placeholder={placeholder}
           aria-label={plain?.placeholder ?? t("develop.say")}
           aria-autocomplete="list"
           aria-expanded={listOpen}

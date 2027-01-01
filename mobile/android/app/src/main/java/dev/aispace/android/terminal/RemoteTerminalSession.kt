@@ -13,12 +13,14 @@ import dev.aispace.android.terminal.emulator.TerminalEmulator
 import dev.aispace.android.terminal.emulator.TerminalOutput
 import dev.aispace.android.terminal.emulator.TextStyle
 import dev.aispace.android.terminal.view.TerminalView
+import java.io.ByteArrayOutputStream
+import java.net.URI
 
 /**
  * One shell's screen: the emulator and its scrollback, fed with bytes that come from a socket
  * rather than from a local process (Termux's `TerminalSession` forks one through JNI; this does
  * not). The network side (ticket, WebSocket, docs/terminal.md) lives elsewhere and talks to this
- * class through four things:
+ * class through five things:
  *
  * - [feed]: bytes from the shell (binary frames), and any notice the app writes into the screen.
  * - [onInput]: bytes for the shell, from the keyboard, the accessory keys, a paste or an answer
@@ -27,6 +29,7 @@ import dev.aispace.android.terminal.view.TerminalView
  *   view, with the size the view really has: open the shell then, at that size (as the iOS client
  *   does), and send a resize frame for every later call. It is called again only when the size
  *   changes (a rotation, the keyboard, a pinch of the font).
+ * - [onLink]: an http or https address on the screen was tapped.
  * - [onTitleChanged]: the title a program set with an escape sequence, if anyone wants it.
  *
  * The session outlives its view: it is kept while its tab exists, so leaving the page and coming
@@ -45,6 +48,9 @@ class RemoteTerminalSession(
 
     /** Called with the new title (or null when cleared) when a program sets the window title. */
     var onTitleChanged: ((String?) -> Unit)? = null
+
+    /** Called with a tapped address; without it a tap on one is a tap like any other. */
+    var onLink: ((URI) -> Unit)? = null
 
     /**
      * The emulator: the screen, the scrollback and the escape sequence parser. It starts at 80x24
@@ -72,6 +78,9 @@ class RemoteTerminalSession(
     private val main = Handler(Looper.getMainLooper())
     private val utf8 = ByteArray(5)
     private var lastBell = 0L
+
+    /** What a paste writes, until it is whole. */
+    private var pasting: ByteArrayOutputStream? = null
 
     /**
      * Appends output from the shell to the screen and redraws the view. On the main thread the
@@ -139,6 +148,7 @@ class RemoteTerminalSession(
     /** Bytes for the shell, from the view or from the emulator itself. */
     override fun write(data: ByteArray, offset: Int, count: Int) {
         if (count <= 0) return
+        pasting?.let { return it.write(data, offset, count) }
         onInput(data.copyOfRange(offset, offset + count))
     }
 
@@ -159,7 +169,29 @@ class RemoteTerminalSession(
         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return
         if (clip.itemCount == 0) return
         val text = clip.getItemAt(0).coerceToText(context)?.toString()
-        if (!text.isNullOrEmpty()) emulator.paste(text)
+        if (!text.isNullOrEmpty()) paste(text)
+    }
+
+    /**
+     * Pastes [text], bracketed when the program asked for it. It reaches [onInput] in one piece, its
+     * brackets with it, so one that is refused leaves nothing of itself in the shell.
+     */
+    fun paste(text: String) {
+        val whole = ByteArrayOutputStream()
+        pasting = whole
+        try {
+            emulator.paste(text)
+        } finally {
+            pasting = null
+        }
+        if (whole.size() > 0) onInput(whole.toByteArray())
+    }
+
+    /** Opens the address drawn at a cell ([row] below zero in the scrollback); false when there is none. */
+    fun openLink(column: Int, row: Int): Boolean {
+        val open = onLink ?: return false
+        open(emulator.screen.addressAt(column, row, emulator.mColumns, emulator.mRows) ?: return false)
+        return true
     }
 
     /** A bell is a tap of the haptics, at most a few a second, and silent when nothing is shown. */

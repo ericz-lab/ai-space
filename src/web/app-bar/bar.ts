@@ -7,6 +7,7 @@
  * The page writes this script into its <head> only in a frame named for it, so it runs before the first paint.
  */
 import { letterOf } from "../../space/letter-key.ts";
+import { parseUrl } from "../../space/parse-url.ts";
 import { passShellKeys } from "../../space/shell-keys.ts";
 import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, type MicLending, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
@@ -304,7 +305,7 @@ function help() {
     };
   const open = window.open;
   window.open = (url, target, features) => {
-    const href = url && URL.canParse(url, location.href) ? new URL(url, location.href).href : "";
+    const href = (url && parseUrl(String(url), location.href)?.href) || "";
     if (!helped() || !/^https?:/.test(href) || (target && target !== "_blank")) return open.call(window, url, target, features);
     ask({ type: "open", href });
     return null;

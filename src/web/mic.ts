@@ -3,20 +3,22 @@
  * (voice.ts) and those of the apps it frames (shell/AppMic.tsx). `MicNotice.tsx` draws it, with the way to the switch.
  */
 import { useSyncExternalStore } from "react";
+import { IN_PHONE_APP } from "./front.ts";
 import type { Key } from "./i18n.ts";
 
-/** What the desktop client says of the system's switch, on the document (docs/electron-desktop.md#the-microphone); its links are taken by the client. */
+/** What a client says of the system's switch, on the document (docs/electron-desktop.md#the-microphone); its links are taken by the client. A phone's says `ok` or `denied`, and takes `open` only. */
 export const MIC_ATTR = "data-client-mic";
 export type ClientMic = "ok" | "denied" | "restart";
 export const MIC_LINK = { open: "aispace://microphone", restart: "aispace://restart" } as const;
 
-/** `client`, `browser`: where the page runs, and `system`: it said the system refused. `app`: refused to a framed app. `off`: the person's own word on an app. */
-export type MicTrouble = { kind: "client" | "browser"; system: boolean; window?: boolean; app?: boolean } | { kind: "off"; app: string } | { kind: "failed" };
+/** `client`, `phone`, `browser`: where the page runs (the desktop client, the iPhone's or Android's), and `system`: it said the system refused. `app`: refused to a framed app. `off`: the person's own word on an app. */
+export type MicTrouble = { kind: "client" | "browser"; system: boolean; window?: boolean; app?: boolean } | { kind: "phone" } | { kind: "off"; app: string } | { kind: "failed" };
 export type MicSay = { text: Key; act?: "open" | "restart" | "change" };
 
 /** What a refusal comes to, null for a prompt the person only closed: they know. */
-export function troubleOf(reason: string, at: { client: boolean; window: boolean; app?: boolean }): MicTrouble | null {
+export function troubleOf(reason: string, at: { client: boolean; phone?: boolean; window: boolean; app?: boolean }): MicTrouble | null {
   if (/dismissed/i.test(reason)) return null;
+  if (at.phone) return { kind: "phone" };
   const system = /system/i.test(reason);
   return at.client ? { kind: "client", system, ...(at.app ? { app: true } : {}) } : { kind: "browser", system, window: at.window };
 }
@@ -26,6 +28,8 @@ export function micSays(x: MicTrouble, mic: ClientMic | null, was: boolean): Mic
   if (x.kind === "off") return { text: "mic.off", act: "change" };
   if (x.kind === "failed") return { text: "mic.failed" };
   if (x.kind === "browser") return { text: x.system ? "mic.browserSystem" : x.window ? "mic.window" : "mic.browser" };
+  // A phone's switch holds at once: nothing there waits for a restart. A client that says nothing is an older one, which takes no link.
+  if (x.kind === "phone") return !mic ? { text: "mic.phone" } : mic === "ok" && was ? { text: "mic.on" } : { text: "mic.system", act: "open" };
   // Up to 0.6.0 the client kept it from the apps of a Space on its own computer, and tells neither case.
   if (!mic) return { text: x.app && !x.system ? "mic.update" : "mic.older" };
   if (mic === "ok" && was) return { text: "mic.on" };
@@ -56,7 +60,7 @@ const inClient = () => /\bAISpaceDesktop\//.test(navigator.userAgent);
 /** A refusal in the browser's words. False: this page has no notice, and says it itself. */
 export function micRefused(reason: string, app = false): boolean {
   if (!drawn) return false;
-  setMicTrouble(troubleOf(reason, { client: inClient(), window: matchMedia("(display-mode: standalone)").matches, app }));
+  setMicTrouble(troubleOf(reason, { client: inClient(), phone: IN_PHONE_APP, window: matchMedia("(display-mode: standalone)").matches, app }));
   return true;
 }
 export const isRefusal = (e: unknown): e is DOMException => e instanceof DOMException && e.name === "NotAllowedError";

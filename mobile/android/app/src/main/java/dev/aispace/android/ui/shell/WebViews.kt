@@ -9,13 +9,8 @@ import android.content.MutableContextWrapper
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.VpnKey
@@ -35,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,10 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,9 +53,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.aispace.android.AppModel
 import dev.aispace.android.R
+import dev.aispace.android.core.PageFault
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.ui.theme.AiTheme
+import dev.aispace.android.ui.theme.ConnectingMark
 import dev.aispace.android.web.WebSession
 import java.io.File
 
@@ -89,7 +84,7 @@ fun WebContainer(session: WebSession, modifier: Modifier = Modifier) {
     AndroidView(
         factory = {
             FrameLayout(it).apply {
-                // The shell stands clear of the bars and the keyboard here; its page must not leave the same room again.
+                // The app itself leaves room for the bars and the keyboard, or tells the page of it (ShellView): WebView must not do so again.
                 if (session.isShell) ViewCompat.setOnApplyWindowInsetsListener(this) { _, _ -> WindowInsetsCompat.CONSUMED }
             }
         },
@@ -123,47 +118,68 @@ fun SignInBar(host: String, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Over the page of a paired Space (docs/remote.md#the-android-client): the page as it last was while it comes
- * again, and a word that the connection is being made again. The page under it stays what it is.
- */
+/** What stands in for a page until it is there; after a while it says that this is not the usual. */
 @Composable
-fun BoxScope.Reconnecting(session: WebSession) {
+fun PageWaiting(session: WebSession?, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     val t = AiTheme.tokens
-    val retrying by session.isRetrying.collectAsState()
-    val look by session.lastLook.collectAsState()
-    val hasContent by session.hasContent.collectAsState()
-    val state by session.state.collectAsState()
-    if (state.isFailure || state == SpaceState.Unpaired) return
-    val picture = look
-    if (picture != null && !hasContent) {
-        Image(picture.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillWidth, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
-    }
-    AnimatedVisibility((retrying && hasContent) || (picture != null && !hasContent), enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-        Row(
-            Modifier.padding(8.dp).shadow(6.dp, RoundedCornerShape(50)).background(t.solid, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 8.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircularProgressIndicator(Modifier.size(12.dp), color = t.secondaryText, strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.pair_connecting_again), fontSize = 13.sp, color = t.secondaryText)
-        }
+    val retrying = session?.isRetrying?.collectAsState()?.value ?: false
+    val slow = session?.isSlow?.collectAsState()?.value ?: false
+    Column(
+        modifier.fillMaxSize().semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ConnectingMark()
+        Spacer(Modifier.height(14.dp))
+        Text(stringResource(if (retrying) R.string.pair_connecting_again else R.string.shell_connecting), fontSize = 15.sp, color = t.secondaryText)
+        if (retrying || slow) Text(
+            stringResource(if (retrying) R.string.pair_no_answer else R.string.shell_slow), fontSize = 13.sp, color = t.secondaryText,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(start = 40.dp, end = 40.dp, top = 6.dp),
+        )
+        actions()
     }
 }
 
-/** What a page shows in place of its content when it could not be loaded. */
+/** Over a page that is there, or its picture: nobody answers, and it is tried again. The page under it stays what it is. */
 @Composable
-fun WebFailure(session: WebSession, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
+fun ReconnectingLine(session: WebSession, modifier: Modifier = Modifier, actions: @Composable () -> Unit) {
+    val t = AiTheme.tokens
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(14.dp), color = t.secondaryText, strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(if (session.isPaired) R.string.pair_connecting_again else R.string.shell_trying_again),
+            fontSize = 13.sp, color = t.secondaryText, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        actions()
+    }
+}
+
+/** What a page shows in place of its content when it could not be loaded. It is tried again by itself, which the mark on the button shows. */
+@Composable
+fun WebFailure(model: AppModel, session: WebSession, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     val state by session.state.collectAsState()
+    val offline by model.network.isOffline.collectAsState()
+    val loading by session.isLoading.collectAsState()
     val (icon, title, reason) = when (val s = state) {
         SpaceState.Untrusted -> Triple(Icons.Filled.GppBad, stringResource(R.string.pair_untrusted), stringResource(R.string.pair_untrusted_hint))
-        is SpaceState.Unreachable -> if (session.isPaired) Triple(Icons.Filled.WifiOff, stringResource(R.string.pair_unreachable), stringResource(R.string.pair_unreachable_again)) else Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_cannot_load), s.message)
+        is SpaceState.Unreachable -> when (PageFault.of(offline, session.isPaired, session.verifiesSpace)) {
+            PageFault.offline -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_offline), stringResource(R.string.shell_offline_hint))
+            PageFault.computer -> Triple(Icons.Filled.WifiOff, stringResource(R.string.pair_unreachable), stringResource(R.string.pair_unreachable_again))
+            PageFault.space -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_no_answer), listOf(stringResource(R.string.shell_no_answer_hint), s.message).filter { it.isNotEmpty() }.joinToString("\n"))
+            PageFault.page -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_cannot_load), s.message)
+        }
         is SpaceState.Incompatible -> Triple(Icons.Filled.Warning, stringResource(R.string.shell_not_panel), s.message)
         else -> return
     }
     Unavailable(icon, title, reason, modifier) {
-        Button(onClick = { session.reload() }) { Text(stringResource(R.string.shell_retry)) }
+        Button(onClick = { session.reload() }) {
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(stringResource(R.string.shell_retry))
+        }
         actions()
     }
 }

@@ -171,8 +171,10 @@ class DesktopStoreTests {
         val keys = sent.filter { it.contains("\"key\"") }.map { org.json.JSONObject(it) }.filter { it.getBoolean("down") }.map { it.getString("code") }
         assertEquals(listOf("ShiftLeft", "KeyH", "KeyI"), keys)
         assertEquals("你", org.json.JSONObject(sent.first { it.contains("\"text\"") }).getString("text"))
-        // View only: nothing more goes.
+        // View only: the button still down is let go, then nothing more goes.
         on { store.setViewOnly(true) }
+        on { store.pointer(0.2, 0.2, 0) }
+        until("the release") { sent.any { it.contains("\"pointer\"") && it.contains("\"buttons\":0") } }
         val before = sent.size
         on { store.pointer(0.1, 0.1, 0) }
         assertEquals(before, sent.size)
@@ -367,5 +369,202 @@ class DesktopStoreTests {
         val keys = sent.filter { it.contains("\"key\"") }.map { org.json.JSONObject(it) }.map { "${it.getString("code")}:${it.getBoolean("down")}" }
         assertEquals(listOf("ControlLeft:true", "KeyA:true", "KeyA:false", "ControlLeft:false"), keys)
         assertTrue(sent.indexOfLast { it.contains("\"key\"") } < sent.indexOfFirst { it.contains("\"bye\"") })
+    }
+
+    /** A host that draws one picture and then says only what the test has it say. */
+    private fun host(ready: String = "", onText: (String) -> Unit = {}): CopyOnWriteArrayList<WebSocket> {
+        val sockets = CopyOnWriteArrayList<WebSocket>()
+        var ids = 0
+        answers["GET /api/desktop"] = json(status)
+        answers["POST /api/desktop/sessions"] = { MockResponse().setBody("""{"ok":true,"id":"s${++ids}","ticket":"t"}""") }
+        answers["GET /api/desktop/ws"] = {
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    sockets.add(webSocket)
+                    webSocket.send("""{"type":"ready","mode":"pictures","modes":["pictures"],"width":640,"height":400,"input":true,"quality":"auto","path":"local","display":1$ready}""")
+                    webSocket.send(DeskFrame.encode(DeskFrame.PICTURE, true, 1, 0.0, byteArrayOf(-1, -40, -1)).toByteString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    sent.add(text)
+                    onText(text)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+            })
+        }
+        return sockets
+    }
+
+    private val drawing = object : DeskSink {
+        override fun frame(frame: DeskFrame, host: DeskSinkHost) {
+            host.ack(frame.num, frame.data.size)
+            host.drawn(640, 400)
+        }
+        override fun restart() {}
+    }
+
+    private suspend fun opened(store: DesktopStore): DeskSession {
+        store.sink = drawing
+        withContext(scope.coroutineContext) { store.refresh() }
+        on { store.connect("here") }
+        val s = store.session!!
+        until("the first picture") { s.info?.drawn == true && s.info?.input == true }
+        return s
+    }
+
+    @Test fun oneCharactersKeysGoInOneMessage() = runBlocking {
+        host(ready = ""","keys":true""")
+        val store = store()
+        opened(store)
+        on { store.type("Hi你") }
+        on { store.strokes(dev.aispace.android.core.DeskKeys.combo(listOf("ControlLeft", "AltLeft", "Delete"))) }
+        until("the combination") { sent.any { it.contains("\"Delete\"") } }
+        val groups = sent.filter { it.contains("\"keys\"") }.map { org.json.JSONObject(it).getJSONArray("keys") }
+            .map { a -> (0 until a.length()).joinToString(" ") { i -> a.getJSONObject(i).let { (if (it.getBoolean("down")) "+" else "-") + it.getString("code") } } }
+        assertEquals(listOf("+ShiftLeft +KeyH -KeyH -ShiftLeft", "+KeyI -KeyI", "+ControlLeft +AltLeft +Delete -Delete -AltLeft -ControlLeft"), groups)
+        assertTrue(sent.none { it.contains("\"type\":\"key\"") })
+        // A key pressed by itself is not waited for with the next.
+        on { store.strokes(listOf(dev.aispace.android.core.DeskKeys.Stroke("KeyA", "a", true))) }
+        until("the key") { sent.any { it.contains("\"KeyA\"") } }
+        on { store.leave() }
+    }
+
+    @Test fun aSilentHostIsSaidAndThenGivenUp() = runBlocking {
+        val sockets = host()
+        val clock = java.util.concurrent.atomic.AtomicLong(1_000_000)
+        val store = DesktopStore(SpaceApi(server.url("/").toUri(), CookieSource.none), scope, now = { clock.get() })
+        val s = opened(store)
+        clock.addAndGet(4_500)
+        until("the word that it is not live") { s.info?.stale == true }
+        assertTrue(!store.inputOn && s.info?.state == DeskInfo.State.open && !s.reconnecting)
+        until("the question") { sent.any { it.contains("\"ping\"") } }
+        // A word of the host's, whatever it is, and the picture is live again.
+        sockets[0].send("""{"type":"stats","fps":0,"kbps":0,"held":0}""")
+        until("live again") { s.info?.stale == false }
+        assertTrue(store.inputOn)
+        // Quiet for good: given up and opened again, the picture kept.
+        withTimeout(20_000) {
+            while (sockets.size < 2) {
+                clock.addAndGet(200)
+                delay(100)
+            }
+        }
+        until("the new session") { s.info?.drawn == true && !s.reconnecting && s.info?.stale == false }
+        on { store.leave() }
+    }
+
+    @Test fun theMachineOfASessionTheBackgroundEndedIsOfferedAgain() = runBlocking {
+        host()
+        val store = store()
+        opened(store)
+        on { store.leave(away = true) }
+        assertEquals("here" to null, store.last to store.session)
+        // The page goes too, or the app leaves once more: nothing was open.
+        on { store.leave() }
+        on { store.leave(away = true) }
+        assertEquals("here", store.last)
+        on { store.connect("here") }
+        assertNull(store.last)
+        // Left on purpose: not offered.
+        on { store.leave() }
+        assertNull(store.last)
+    }
+
+    private class ScriptedPath : DeskDirectPath {
+        override var onOffer: (String) -> Unit = {}
+        override var onChunk: (ByteArray) -> Unit = {}
+        @Volatile var offer: dev.aispace.android.core.DeskDirectOffer? = null
+        @Volatile var answer: String? = null
+        @Volatile var open = false
+        @Volatile var closed = false
+        val acks = CopyOnWriteArrayList<String>()
+        val inputs = CopyOnWriteArrayList<String>()
+        override fun start(offer: dev.aispace.android.core.DeskDirectOffer) { this.offer = offer }
+        override fun accept(answer: String) { this.answer = answer }
+        override fun acknowledge(text: String): Boolean = open.also { if (it) acks.add(text) }
+        override fun input(text: String): Boolean = open.also { if (it) inputs.add(text) }
+        override fun close() { closed = true; open = false }
+    }
+
+    private fun chunk(num: Int, frame: ByteArray) = byteArrayOf(0, 0, 0, num.toByte(), 0, 0, 0, 1) + frame
+
+    @Test fun framesAndInputMoveToTheDirectPathAndBack() = runBlocking {
+        val sockets = host(ready = ""","keys":true,"udp":{"iceServers":[{"urls":"stun:hub:3478"}],"input":true}""")
+        val path = ScriptedPath()
+        val clock = java.util.concurrent.atomic.AtomicLong(1_000_000)
+        val store = DesktopStore(SpaceApi(server.url("/").toUri(), CookieSource.none), scope, now = { clock.get() }, direct = { path })
+        val shown = CopyOnWriteArrayList<Long>()
+        val restarts = java.util.concurrent.atomic.AtomicInteger(0)
+        withContext(scope.coroutineContext) { store.refresh() }
+        store.sink = object : DeskSink {
+            override fun frame(frame: DeskFrame, host: DeskSinkHost) {
+                shown.add(frame.num)
+                host.ack(frame.num, frame.data.size)
+                host.drawn(640, 400)
+            }
+            override fun restart() { restarts.incrementAndGet() }
+        }
+        on { store.connect("here") }
+        val s = store.session!!
+        until("the offer's servers") { path.offer != null && s.info?.drawn == true }
+        assertEquals(dev.aispace.android.core.DeskDirectOffer(listOf("stun:hub:3478"), true), path.offer)
+        sockets[0].send("""{"type":"mode","mode":"video"}""")
+        until("video") { s.info?.mode == "video" }
+        restarts.set(0)
+        on { path.onOffer("v=0 mine") }
+        sockets[0].send("""{"type":"rtc","sdp":"v=0 host"}""")
+        until("the answer") { path.answer == "v=0 host" }
+        until("the offer") { sent.any { it.contains("v=0 mine") } }
+
+        // A key just went on the socket: input stays there until it has surely arrived.
+        fun keys() = sent.count { it.contains("\"keys\"") }
+        on { store.type("a") }
+        path.open = true
+        sockets[0].send("""{"type":"via","via":"udp"}""")
+        until("the move") { s.info?.direct == true }
+        on { store.type("b") }
+        until("both on the socket") { keys() == 2 }
+        assertTrue(path.inputs.isEmpty())
+        clock.addAndGet(2_000)
+        on { store.type("c") }
+        assertEquals(1, path.inputs.size)
+
+        fun video(num: Int, key: Boolean) = DeskFrame.encode(DeskFrame.VIDEO, key, num.toLong(), 0.0, byteArrayOf(0, 0, 1))
+        on { path.onChunk(chunk(7, video(7, true))) }
+        assertEquals(listOf(1L, 7L), shown.toList())
+        assertEquals(1, path.acks.size)
+        // One that was still on its way on the socket is not shown.
+        sockets[0].send(video(6, true).toByteString())
+        // A lost frame starts the decoder anew and asks for a keyframe, and again when that is lost too.
+        on { path.onChunk(chunk(9, video(9, false))) }
+        until("the question") { sent.count { it.contains("\"keyframe\"") } == 1 }
+        assertEquals(1, restarts.get())
+        clock.addAndGet(1_500)
+        on { for (n in 10..11) path.onChunk(chunk(n, video(n, false))) }
+        until("the second question") { sent.count { it.contains("\"keyframe\"") } == 2 }
+        assertEquals(listOf(1L, 7L, 9L, 10L, 11L), shown.toList())
+
+        // The path goes: the session is as it was, without a word.
+        sockets[0].send("""{"type":"via","via":"ws","reason":"udp: stalled"}""")
+        until("the way back") { s.info?.direct == false }
+        assertTrue(path.closed && s.info?.state == DeskInfo.State.open)
+        on { store.type("d") }
+        until("the key on the socket") { keys() == 3 }
+        sockets[0].send(video(12, true).toByteString())
+        until("the frame") { shown.last() == 12L }
+        on { store.leave() }
+    }
+
+    @Test fun withoutADirectPathTheOfferIsPassedOver() = runBlocking {
+        val sockets = host(ready = ""","udp":{"iceServers":[],"input":true}""")
+        val store = store()
+        val s = opened(store)
+        sockets[0].send("""{"type":"stats","fps":0,"kbps":0,"held":0}""")
+        until("the next message") { s.info?.kbps != null }
+        assertTrue(sent.none { it.contains("\"rtc\"") } && store.inputOn)
+        on { store.leave() }
     }
 }

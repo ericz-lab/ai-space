@@ -7,6 +7,8 @@ import { ChatCards } from "../ChatCards.tsx";
 import { RunSteps } from "../ChatWork.tsx";
 import { imeKey, submitsChat } from "../ime-keys.ts";
 import { relTime } from "../format.ts";
+import { IN_PHONE_APP } from "../front.ts";
+import { useGrow } from "../grow.ts";
 import { LangContext, translate, type Key as PanelKey } from "../i18n.ts";
 import { routeAt } from "../run-follow.ts";
 import type { VoiceNote, VoiceState } from "../voice.ts";
@@ -193,7 +195,7 @@ export function Assistant(props: {
         const at = caret.current;
         requestAnimationFrame(() => { const box = inputRef.current; if (box) { box.focus(); if (at !== null) box.setSelectionRange(at, at); } });
       }
-    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg })), setVoiceNote));
+    }, (msg, refused) => setVoiceError(refused ? t(parent !== window ? "micRefused" : IN_PHONE_APP ? "micPhone" : "micBlocked") : t("micFailed", { msg })), setVoiceNote));
     void d.start();
   };
   useEffect(() => () => dictation.current?.dispose(), []);
@@ -324,6 +326,7 @@ export function Assistant(props: {
   const replyText = (m: AiMsg) => splitChoices(m.steps.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n")).text;
   const noteText = (n: string) => (n.startsWith("chat.") ? pt(n) : n);
   const placeholder = voice === "connecting" ? t("micConnecting") : voice === "recording" ? t("micListening") : voice === "transcribing" ? t("micTranscribing") : cs.busy ? t("placeholderBusy") : t("placeholder", { name: shown.title });
+  useGrow(inputRef, input || placeholder);
   const carriedText = (parts: string[]) => parts.map((p) => t(p === "items" ? "carried.items" : p === "selection" ? "carried.selection" : "carried.context", { n: 1 })).join(" · ");
 
   const chipLabel = chip ? chip.model ? [chip.machine, chip.model].join(" · ") : [chip.machine, chip.runtime, chip.tier ? t(`tier.${chip.tier}` as Key) : t("default")].filter(Boolean).join(" · ") : "…";

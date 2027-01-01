@@ -25,8 +25,13 @@ test("a box that scrolls up and down says it does not scroll sideways: overflow-
   expect(both.map((r) => `${r.at} ${r.selector}`)).toEqual([]);
 });
 
-test("the home indicator is counted once: only the frames that keep clear of it read env(), a page uses var(--safe-bottom)", async () => {
-  const readers = (await rules()).filter((r) => r.body.includes("env(safe-area-inset-bottom"));
+test("the home indicator is counted once: only the frames that keep clear of it read --inset-bottom, a page uses var(--safe-bottom)", async () => {
+  const all = await rules();
+  // What the edges take is read from the device, or told by the client, in one place.
+  expect(all.filter((r) => /env\(safe-area-inset|--client-/.test(r.body)).map((r) => r.selector)).toEqual([":root"]);
+  const root = all.find((r) => r.body.includes("env(safe-area-inset"))!.body;
+  for (const side of ["top", "right", "bottom", "left"]) expect(root).toContain(`--inset-${side}: var(--client-${side}, env(safe-area-inset-${side}, 0px));`);
+  const readers = all.filter((r) => r.body.includes("var(--inset-bottom"));
   // The page, a window over it, and the shell, whose sheet, pane and drawer pad with --sh-safe-bottom.
   expect(readers.map((r) => r.selector)).toEqual([":root", ".overlay", ".sh"]);
 });

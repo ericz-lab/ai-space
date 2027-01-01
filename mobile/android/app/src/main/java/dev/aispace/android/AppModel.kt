@@ -61,9 +61,11 @@ import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.core.ThemeFile
 import dev.aispace.android.core.ThemeMode
 import dev.aispace.android.core.ThemePreferences
+import dev.aispace.android.core.MicAccess
 import dev.aispace.android.web.OldConnections
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
+import dev.aispace.android.web.openAppSettings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import dev.aispace.android.core.SpaceApi
@@ -146,6 +148,10 @@ class OpenPage(
     val originPage: String,
 ) {
     val id: UUID = UUID.randomUUID()
+
+    /** The app's name; the page's own title for a tab opened by its address alone, else its host. */
+    val shownTitle: String
+        @Composable get() = title.ifEmpty { session.pageTitle.collectAsState().value.ifEmpty { Urls.host(session.home) ?: session.home.toString() } }
 }
 
 /**
@@ -626,7 +632,7 @@ class AppModel(private val context: Context) {
     /** The Space's shells open on this phone, kept while the app runs as the chats are. */
     fun terminal(connection: Connection): TerminalStore =
         terminals.getOrPut(connection.id) {
-            TerminalStore(loader(connection).api, scope).also { it.openLink = { url -> openInBrowser(url) } }
+            TerminalStore(loader(connection).api, scope, AppPaths.terminals(connection.id)).also { it.openLink = { url -> openInBrowser(url) } }
         }
 
     /**
@@ -646,7 +652,7 @@ class AppModel(private val context: Context) {
 
     /** The app went to the background: a remote screen is not watched from there, so its session ends. */
     fun wentToBackground() {
-        for (d in desktops.values) d.leave()
+        for (d in desktops.values) d.leave(away = true)
         for (t in terminals.values) t.rest()
         inFront = false
     }
@@ -754,7 +760,7 @@ class AppModel(private val context: Context) {
         if (store.connection(connection.id) == null || unpairedSpaces[connection.id] == true) return
         unpairedSpaces[connection.id] = true
         discardTabs(connection.id)
-        terminals[connection.id]?.closeAll()
+        terminals[connection.id]?.closeAll() ?: TerminalStore.forget(AppPaths.terminals(connection.id))
         desktops[connection.id]?.closeAll()
         if (selected?.id == connection.id) {
             hubPage = null
@@ -765,10 +771,25 @@ class AppModel(private val context: Context) {
     private fun networkChanged() {
         pairing?.wake()
         // In the background nothing is asked: coming back looks after it.
-        if (!inFront) return
+        if (!inFront) {
+            missedNetwork = true
+            return
+        }
         lookAfterRemote()
+        lookAfterPages()
         for (t in terminals.values) t.wake()
         for (d in desktops.values) d.wake()
+    }
+
+    /** The network changed while the app was out of sight. */
+    private var missedNetwork = false
+
+    /** Every page of a Space saved by its address, on show or not: what failed starts again, the others are told. */
+    private fun lookAfterPages() {
+        missedNetwork = false
+        for (s in shells.values + panels.values + appTabs.map { it.session }) if (!s.isPaired) s.networkChanged()
+        val loader = selected?.let { loaders[it.id] } ?: return
+        if (loader.status.value is LoaderStatus.Unreachable) scope.launch { loader.refresh() }
     }
 
     /** What waits on the connections of before does not come any more. */
@@ -817,6 +838,9 @@ class AppModel(private val context: Context) {
             if (store.connection(connection.id) == null) return@launch
             val known = shellSupport(connection)
             val now = known.after(answer)
+            val isSelected = selected?.id == connection.id
+            val covered = page != null || hubPage != null || showingWebPanel || showingSpaces || showingAdd || pairing != null
+            if (!known.mayBecome(now, isSelected, covered)) return@launch
             shellSupports[connection.id] = now
             shellAsked[connection.id] = true
             if (now != known) prefs.edit().putString("shell:${connection.id}", now.name).apply()
@@ -864,7 +888,7 @@ class AppModel(private val context: Context) {
         ) { hosts(connection) }
         s.openExternally = { openInBrowser(it) }
         s.openTab = { openTab(it, connection) }
-        s.openLink = { url -> DeepLink.parse(url)?.let { handle(it) } }
+        s.openLink = { url -> if (MicAccess.isSwitch(url)) openAppSettings(context) else DeepLink.parse(url)?.let { handle(it) } }
         // A sign-in finished in the shell counts for the native calls too.
         s.onStateChange = { state ->
             if (state == SpaceState.Unpaired) unpaired(connection)
@@ -926,8 +950,8 @@ class AppModel(private val context: Context) {
         val owner = entry ?: catalogue?.apps?.firstOrNull { e ->
             e.pageURL(connection.url)?.let { ConnectionRules.sameOrigin(it, url) && !ConnectionRules.sameOrigin(it, connection.url) } ?: false
         }
-        val title = owner?.displayTitle() ?: if (ConnectionRules.sameOrigin(url, connection.url)) connection.name else Urls.host(url) ?: connection.name
-        open(url, title, entry?.key, connection)
+        // Any other page goes by its own title.
+        open(url, owner?.displayTitle() ?: "", (entry ?: owner)?.key, connection)
     }
 
     fun select(id: UUID) {
@@ -1021,7 +1045,7 @@ class AppModel(private val context: Context) {
         icons[connection.id]?.clear()
         AppPaths.icons(connection.id).deleteRecursively()
         discardTabs(connection.id)
-        terminals[connection.id]?.closeAll()
+        terminals[connection.id]?.closeAll() ?: TerminalStore.forget(AppPaths.terminals(connection.id))
         desktops[connection.id]?.closeAll()
         panels.remove(connection.id)?.stop()
         shells.remove(connection.id)?.stop()
@@ -1094,7 +1118,7 @@ class AppModel(private val context: Context) {
         backdrops.remove(id)
         AppPaths.backdrops(id).deleteRecursively()
         forgetChats(id)
-        terminals.remove(id)?.closeAll()
+        terminals.remove(id)?.closeAll() ?: TerminalStore.forget(AppPaths.terminals(id))
         desktops.remove(id)?.closeAll()
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
@@ -1113,15 +1137,28 @@ class AppModel(private val context: Context) {
             pairing?.wake()
             lookAfterRemote()
             for (t in terminals.values) t.wake()
+            if (missedNetwork) lookAfterPages()
         }
         val c = selected ?: return
         if (isUnpaired(c)) return
         panels[c.id]?.recoverIfFailed()
         shells[c.id]?.recoverIfFailed()
-        // A Space upgraded, or put back, since it was last asked.
-        askForShell(c)
+        // Back from the system's settings, perhaps.
+        shells[c.id]?.tellPage()
         page?.session?.recoverIfFailed()
-        loaders[c.id]?.let { l -> scope.launch { l.refresh() } }
+        val l = loaders[c.id] ?: return askForShell(c)
+        scope.launch {
+            val asksNow = !l.isRefreshing
+            l.refresh(askingFirst = true)
+            if (selected?.id != c.id || isSigningOut(c)) return@launch
+            if (asksNow && l.status.value == LoaderStatus.SignInNeeded) {
+                // The session ended while the app was away; the shell's page would only say that nothing answers.
+                shells[c.id]?.takeIf { showsShell && it.state.value == SpaceState.Ready }?.startOver()
+                return@launch
+            }
+            // A Space upgraded, or put back, since it was last asked.
+            askForShell(c)
+        }
     }
 
     // Opening
@@ -1271,6 +1308,7 @@ class AppModel(private val context: Context) {
         }
         val session = WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) }
         session.openExternally = { openInBrowser(it) }
+        session.toShell = { place -> (shellSupport(connection) == ShellSupport.Yes).also { if (it) showShell(connection, place) } }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { state ->
             if (state == SpaceState.Unpaired) unpaired(connection)
@@ -1305,7 +1343,20 @@ class AppModel(private val context: Context) {
         page = next
     }
 
+    /** Closes a tab; a page that would lose something is asked about first ([WebSession.mayClose]). */
     fun closeTab(id: UUID) {
+        val tab = appTabs.firstOrNull { it.id == id } ?: return
+        if (!closing.add(id)) return
+        tab.session.mayClose {
+            closing.remove(id)
+            if (it) endTab(id)
+        }
+    }
+
+    /** The tabs being asked. */
+    private val closing = HashSet<UUID>()
+
+    private fun endTab(id: UUID) {
         val index = appTabs.indexOfFirst { it.id == id }
         if (index < 0) return
         val closed = appTabs.removeAt(index)
@@ -1352,7 +1403,7 @@ class AppModel(private val context: Context) {
             ShellSupport.No -> {}
         }
         when (link) {
-            is DeepLink.Spaces -> {
+            is DeepLink.Spaces, is DeepLink.Settings -> {
                 page = null
                 hubPage = null
                 showingWebPanel = false
@@ -1360,7 +1411,8 @@ class AppModel(private val context: Context) {
             }
             is DeepLink.Terminal -> openNative(HubPage.Terminal)
             is DeepLink.Desktop -> openNative(HubPage.Desktop)
-            is DeepLink.Show -> {
+            // An older Space has no such places.
+            is DeepLink.Show, is DeepLink.Talk, is DeepLink.Place -> {
                 page = null
                 showingWebPanel = false
                 tab = MainTab.Home

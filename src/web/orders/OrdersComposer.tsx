@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
 import { MAX_IMAGE_BYTES } from "../../space/orders/types.ts";
 import { Glyph } from "../Glyph.tsx";
+import { useGrow } from "../grow.ts";
 import { tellBox } from "../narrow.ts";
 import { type ModelChoice, answerJson, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
@@ -323,6 +324,7 @@ export function Composer(p: ComposerProps) {
   ) : null;
 
   const placeholder = running ? t(canSteer ? "orders.box.running" : "orders.box.runningQueue") : p.placeholder;
+  useGrow(own, text || placeholder);
   const showStop = running && !text.trim() && !image;
   const alt = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌥" : "Alt";
   const queuedChips = (p.queued ?? []).filter((o) => o.queued);

@@ -1,5 +1,6 @@
 package dev.aispace.android.core
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.nio.ByteBuffer
@@ -250,7 +251,17 @@ sealed class DeskHostMessage {
         val sourceWidth: Int?,
         val sourceHeight: Int?,
         val source: SourceRef?,
+        /** The host takes key events that belong together in one message ([DeskSend.keys]). */
+        val keys: Boolean = false,
+        /** The direct path, where the host offers one. */
+        val direct: DeskDirectOffer? = null,
     ) : DeskHostMessage()
+
+    /** The host's answer to the viewer's offer for the direct path. */
+    data class Rtc(val sdp: String) : DeskHostMessage()
+
+    /** What carries the frames from now on; [reason] when the direct path did not come up or was left. */
+    data class Via(val direct: Boolean, val reason: String?) : DeskHostMessage()
 
     data class Mode(val mode: String, val reason: String?) : DeskHostMessage()
     data class Sources(val displays: List<SourceDisplay>, val windows: List<SourceWindow>?, val windowsNeed: String?, val windowsError: String?) : DeskHostMessage()
@@ -276,7 +287,14 @@ sealed class DeskHostMessage {
                     sourceWidth = o.int("sourceWidth")?.takeIf { it > 0 },
                     sourceHeight = o.int("sourceHeight")?.takeIf { it > 0 },
                     source = SourceRef.of(o),
+                    keys = o.bool("keys") ?: false,
+                    direct = o.obj("udp")?.let { u ->
+                        val servers = u.arr("iceServers")
+                        DeskDirectOffer((0 until (servers?.length() ?: 0)).mapNotNull { servers?.optJSONObject(it)?.str("urls") }, u.bool("input") ?: false)
+                    },
                 )
+                "rtc" -> o.str("sdp")?.takeIf { it.isNotEmpty() }?.let { Rtc(it) }
+                "via" -> Via(o.str("via") == "udp", o.str("reason"))
                 "mode" -> o.str("mode")?.let { Mode(it, o.str("reason")) }
                 "sources" -> Sources(
                     Json.lossy(o.arr("displays"), SourceDisplay),
@@ -309,10 +327,19 @@ object DeskSend {
     /** Pixels, as a browser's wheel: dy > 0 scrolls down. */
     fun wheel(dx: Double, dy: Double): String = JSONObject().put("type", "wheel").put("dx", dx).put("dy", dy).toString()
     fun key(code: String, key: String, down: Boolean): String = JSONObject().put("type", "key").put("code", code).put("key", key).put("down", down).toString()
+
+    /**
+     * Key events that belong together, applied at once: a press and its release cannot drift apart on the
+     * way, which the desktop would take for a key held down. Only to a host that takes `keys`.
+     */
+    fun keys(strokes: List<DeskKeys.Stroke>): String = JSONObject().put("type", "keys")
+        .put("keys", JSONArray().also { a -> for (k in strokes) a.put(JSONObject().put("code", k.code).put("key", k.key).put("down", k.down)) })
+        .toString()
     fun text(text: String): String = JSONObject().put("type", "text").put("text", text).toString()
     fun lock(): String = """{"type":"lock"}"""
     fun visible(visible: Boolean): String = JSONObject().put("type", "visible").put("visible", visible).toString()
     fun bye(): String = """{"type":"bye"}"""
+    fun rtc(sdp: String): String = JSONObject().put("type", "rtc").put("sdp", sdp).toString()
     fun ping(): String = """{"type":"ping"}"""
     fun sources(): String = """{"type":"sources"}"""
     fun source(ref: SourceRef): String = when (ref) {
@@ -366,6 +393,10 @@ data class DeskInfo(
     val answered: Boolean = false,
     /** The viewer closed it. */
     val left: Boolean = false,
+    /** Nothing was heard of the host for some seconds ([DeskRules.stale]): the picture is not called live. */
+    val stale: Boolean = false,
+    /** The frames come on the direct path. */
+    val direct: Boolean = false,
 ) {
     enum class State { connecting, open, closed }
 
@@ -387,6 +418,8 @@ data class DeskInfo(
         )
         is DeskHostMessage.Sources -> copy(sources = m)
         is DeskHostMessage.Stats -> copy(fps = m.fps, kbps = m.kbps, delayMs = m.delayMs, held = m.held, targetKbps = m.targetKbps ?: targetKbps)
+        is DeskHostMessage.Via -> copy(direct = m.direct)
+        is DeskHostMessage.Rtc -> this
         is DeskHostMessage.Closed -> copy(note = m.reason, answered = true)
         is DeskHostMessage.Error -> copy(note = m.error, answered = true)
     }

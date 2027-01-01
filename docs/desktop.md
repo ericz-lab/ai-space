@@ -188,7 +188,7 @@ The panel's Remote Desktop window (and the desktop client, which shows the same 
 
 - **What the host offers it**: the quality presets (`qualities` in the status, chosen when a session opens; the toolbar also lists the session's own when the host did not, such as `full` asked for on a Linux host before its first session), the sources (`sources`), pasting text as typing (`text`), locking the host's screen (`lock`), and the screen's lock state and whether this host unlocks (`locked`, `unlock` in the status), so the viewer can say before opening whether a locked screen will be unlocked or the session refused.
 
-The iPhone and Android apps each have their own viewer with native decoding (VideoToolbox, `MediaCodec`), touch and trackpad pointer modes and a key row ([mobile/ios/README.md](../mobile/ios/README.md), [mobile/android/README.md](../mobile/android/README.md)). The iPhone's asks after 2 seconds of silence (`ping`), says after 4 that the picture is not live, gives the connection up after 8, and reopens the session for as long as it is on show; with its new ticket it ends the dropped one (`DELETE`), whose place the host would otherwise hold until it notices. Later: clipboard both ways.
+The iPhone and Android apps each have their own viewer with native decoding (VideoToolbox, `MediaCodec`), touch and trackpad pointer modes and a key row ([mobile/ios/README.md](../mobile/ios/README.md), [mobile/android/README.md](../mobile/android/README.md)). Both ask after 2 seconds of silence (`ping`), say after 4 that the picture is not live, give the connection up after 8, and reopen the session for as long as it is on show; with the new ticket they end the dropped one (`DELETE`), whose place the host would otherwise hold until it notices. Later: clipboard both ways.
 
 ## The socket
 
@@ -364,7 +364,7 @@ ICE pairs the viewer's candidates with the host's, and the path is one of these 
 
 Through a hub nothing changes for the hub: the offer, the answer and `via` are text frames on the bridged socket. The UDP path, if any, goes between the viewer's browser and the peer, around the hub. Verified on 2026-12-27 from the iPhone app in the Simulator to a Linux host on the same network (a stand-in picture, the socket slowed to 700 ms a round trip): 30 fps at 33 ms on the path, through the host's `ufw`.
 
-**The iPhone app** has no WebRTC library: `Live/DesktopDirectLink.swift` opens both channels in a hidden web view, WebKit's own WebRTC, and hands the chunks to the app, which decodes them as it does the socket's. iOS asks once for the local network. The Android app does not have the path yet.
+**The iPhone app** has no WebRTC library: `Live/DesktopDirectLink.swift` opens both channels in a hidden web view, WebKit's own WebRTC, and hands the chunks to the app, which decodes them as it does the socket's. iOS asks once for the local network. The Android app has the same in the system WebView (`live/DesktopDirectLink.kt`), switched off until it has been tried on a phone: its sessions stay on the socket.
 
 ### Trust
 
@@ -375,7 +375,7 @@ Through a hub nothing changes for the hub: the offer, the answer and `via` are t
 
 ### Not built
 
-A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the Android app.
+A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the path switched on in the Android app.
 
 ## Configuration
 

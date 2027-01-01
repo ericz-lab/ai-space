@@ -332,4 +332,30 @@ struct GatewayTests {
         #expect(s.sent.last?.body["audio"] as? String == "UklGRg==")
         #expect(store.heard == "Heard: “hello” (210 ms)")
     }
+
+    @Test func anotherChangeOnThePageKeepsASpeechOrderBeingEdited() async throws {
+        let s = ScriptedSpace()
+        let path = "/api/model/gateway/speech"
+        s.gets[path] = Self.speech
+        s.answers[path] = Array(repeating: (200, #"{"after":{"asr":[],"tts":["voice-studio","zp"],"live":[]}}"#), count: 2)
+        let store = GatewaySpeechStore(api: s.api, fetch: s.fetch, send: s.send, sleep: { _ in })
+        await store.refresh()
+        let order = store.draft
+        store.draft.move(.tts, 0, by: 1)
+        let edited = store.draft
+        // A provider was added above, and the page reads the speech list again.
+        await store.refresh()
+        #expect(store.draft == edited && store.changed)
+        await store.settled()
+        #expect(store.after?.tts == ["voice-studio", "zp"])
+        store.cancel()
+        await store.refresh()
+        #expect(store.draft == order && store.after == nil)
+
+        // A saved order is no edit: the page shows what the Space made of it.
+        store.draft = edited
+        await store.settled()
+        await store.save()
+        #expect(store.draft == order && !store.changed)
+    }
 }

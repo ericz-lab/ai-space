@@ -20,10 +20,10 @@ const state = (over: Partial<SettingsState> = {}): SettingsState => ({
   pick: noop,
   ...over,
 });
-const render = (s: SettingsState, lang: "en" | "zh" = "en", directByHost?: boolean, client?: Parameters<typeof Settings>[0]["client"]) =>
+const render = (s: SettingsState, lang: "en" | "zh" = "en", directByHost?: boolean, client?: Parameters<typeof Settings>[0]["client"], phone = false) =>
   renderToStaticMarkup(
     <LangContext.Provider value={lang}>
-    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} {...(directByHost === undefined ? {} : { directByHost })} {...(client ? { client } : {})} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} {...(directByHost === undefined ? {} : { directByHost })} {...(client ? { client } : {})} phone={phone} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
     </LangContext.Provider>,
   );
 const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
@@ -47,6 +47,15 @@ test("General holds the panel's own switches and the hidden widgets' row", () =>
   const html = render(state());
   for (const k of ["settings.hover", "settings.pet", "settings.widgets", "settings.directOpen", "settings.meshOpen", "settings.language", "settings.voiceLanguage"] as const) expect(html).toContain(translate("en", k));
   expect(html).toContain(translate("en", "settings.hiddenWidgets", { n: 1 }));
+});
+
+test("on a phone the shell's General leaves out what does nothing there: the hover details and the desk pet", () => {
+  const html = render(state(), "en", undefined, undefined, true);
+  for (const k of ["settings.hover", "settings.pet", "pet.builtin.claude"] as const) {
+    expect(render(state())).toContain(translate("en", k));
+    expect(html).not.toContain(translate("en", k));
+  }
+  expect(html).toContain(translate("en", "settings.widgets"));
 });
 
 test("a host that checks the direct origin itself hides that switch and its note; the mesh one stays", () => {

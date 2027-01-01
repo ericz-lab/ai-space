@@ -220,7 +220,7 @@
     <string name="terminal_passphrase_ask">%1$s 在打开 shell 前需要口令。口令只保存在内存中。</string>
     <string name="terminal_open_on">在这台机器上打开 shell</string>
     <string name="terminal_none_enabled">这个 Space 没有机器提供终端。在机器的工作区 .env 中设置 SPACE_TERMINAL_ENABLED=1 后才会开启。</string>
-    <string name="terminal_about">shell 以 Space 自己的用户身份在那台机器上运行。连接断开或 App 切到后台后，shell 会继续运行一段时间，回来时自动接上（最多半小时，需要较新的 Space，而且 App 在此期间没有被 Android 结束）：要运行更久的工作请在里面使用 tmux。Space 只记录会话的运行时间，不记录输入和输出。</string>
+    <string name="terminal_about">shell 以 Space 自己的用户身份在那台机器上运行。连接断开或 App 切到后台后，shell 会继续运行一段时间，回来时自动接上（最多半小时，需要较新的 Space）：要运行更久的工作请在里面使用 tmux。Space 只记录会话的运行时间，不记录输入和输出。</string>
     <string name="terminal_offline">离线</string>
     <string name="terminal_on">已开启</string>
     <string name="terminal_off">已关闭</string>
@@ -242,6 +242,7 @@
     <string name="terminal_connection_lost">连接已断开</string>
     <string name="terminal_reconnecting">连接断开，shell 仍在运行，正在重新连接…</string>
     <string name="terminal_retry">重试</string>
+    <string name="terminal_paste_too_long">没有粘贴：终端一次放不下超过 8 MB 的内容，请改用文件。</string>
     <string name="terminal_state_lost">正在重新连接</string>
     <string name="terminal_no_answer">Space 没有应答。</string>
     <string name="terminal_gone_meanwhile">连接断开过，会话在这期间已经结束</string>

@@ -42,6 +42,7 @@ struct ShellAddressTests {
         #expect(ShellAddress.builtin("builtin:orders") == "#/tool/orders")
         #expect(ShellAddress.builtin("inbox") == "#/inbox")
         #expect(ShellAddress.builtin("settings") == "#/settings")
+        #expect(ShellAddress.builtin("tasks") == "#/tool/tasks")
         #expect(ShellAddress.builtin("clock") == nil)
         #expect(ShellAddress.chat(agent: nil, text: nil) == "#/")
         #expect(ShellAddress.chat(agent: "a/b", text: "1 + 1 & 你") == "#chat=a%2Fb&text=1%20%2B%201%20%26%20%E4%BD%A0")
@@ -96,7 +97,18 @@ struct ShellLinksTests {
         #expect(route("aispace://terminal", main: false) == .native(.terminal))
         #expect(route("aispace://spaces", tapped: false) == .page)
         #expect(route("aispace://nothing") == .page)
+        #expect(route("aispace://restart") == .page)
         #expect(route("mailto:a@example.com") == .page)
+    }
+}
+
+extension ShellLinksTests {
+    @Test func theMicrophonesSwitchIsTheShellsPagesAlone() {
+        // The page's button for it is a script's navigation, no link.
+        #expect(route("aispace://microphone", tapped: false) == .microphone)
+        #expect(route("aispace://microphone", main: false) == .page)
+        #expect(route("aispace://microphone", fromSpace: false) == .page)
+        #expect(route("aispace://microphone", inShell: false) == .page)
     }
 }
 

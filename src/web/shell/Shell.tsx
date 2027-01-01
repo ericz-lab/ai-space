@@ -11,9 +11,10 @@ import { type AppInfo, type UsageKind, sendJson } from "../api.ts";
 import type { CatalogChange } from "../AppCatalog.tsx";
 import { AddForm, UninstallForm } from "../AppForms.tsx";
 import { Toast } from "../Controls.tsx";
+import { phoneScreen } from "../by-finger.ts";
 import { pageZoom } from "../zoom.ts";
 import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, useDirectSpaces } from "../direct.ts";
-import { SHELL_PATH } from "../front.ts";
+import { IN_PHONE_APP, SHELL_PATH } from "../front.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Lang, localized, useLang } from "../i18n.ts";
 import { useLauncherBadges } from "../launcher-badges.ts";
@@ -26,7 +27,7 @@ import { imeKey } from "../ime-keys.ts";
 import { letterKey } from "../letter-key.ts";
 import { hostItem } from "../settings-host.ts";
 import { stored } from "../storage.ts";
-import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
+import { textScale, useAccentParam, useAppearance } from "../theme.ts";
 import { acceptsEscape } from "../window-rules.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
@@ -63,6 +64,8 @@ const WIDE = 900;
 const PANES_KEY = "shell-panes";
 /** How wide the pane is, beside an app and beside anything else. */
 const SHARE_KEYS = { app: "shell-pane-share-app", other: "shell-pane-share" };
+/** Read by the Android client (docs/unified-shell.md#edge-to-edge). */
+const INSETS_ATTR = "data-takes-insets";
 const NARROW_KEY = "shell-rail-narrow";
 /** Apps that stay loaded behind the page, so going to a conversation and back loses nothing in them. */
 const KEPT_APPS = 4;
@@ -114,7 +117,14 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const { layout } = iface.now;
   const given = useClientWindow();
   // A phone's page stays the same on its side, where it is as wide as a small computer's.
-  const phone = usePhone(textScale(iface.now.look)) || !!given?.phone;
+  const onPhone = phoneScreen(screen);
+  const phone = usePhone(textScale(iface.now.look)) || !!given?.phone || (IN_PHONE_APP && onPhone);
+  // The Android client lays its web view under the system's bars while this page says that it keeps clear of them.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute(INSETS_ATTR, "");
+    return () => root.removeAttribute(INSETS_ATTR);
+  }, []);
 
   // ---------------------------------------------------------------- where
 
@@ -441,12 +451,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
-  // The browser's bar continues what is under it: a phone's page is the sheet from edge to edge, not the ground.
   const appearance = useAppearance();
-  useEffect(() => {
-    const { solid, background } = appearance.resolved;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", toHex(phone ? solid : background));
-  }, [phone, appearance]);
 
   // Apps stay loaded in the order they were first opened, the one left longest ago dropped.
   const [used, setUsed] = useState<{ id: string; at: number }[]>([]);
@@ -558,6 +563,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                   state: { ...settings, pick: pickSection },
                   onLang,
                   prefs,
+                  phone: phone && onPhone,
                   onTogglePref: (k) => savePrefs({ ...prefs, [k]: !prefs[k] }),
                   pet,
                   onPet: (name) => savePrefs({ ...prefs, petBuiltin: name }),

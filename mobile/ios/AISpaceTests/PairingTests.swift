@@ -166,6 +166,27 @@ struct PairingSessionTests {
         #expect(s.state == .done && space.asked.dropFirst(before).map(\.path) == ["/pair/wait"])
     }
 
+    @Test func comingBackWhileTheCredentialIsKeptAsksNothingAnew() async throws {
+        let space = ScriptedPairing([ScriptedPairing.number, .let_in])
+        let s = try space.session()
+        var keeping: CheckedContinuation<Void, Never>?
+        var kept = 0
+        s.onCredential = { _ in
+            kept += 1
+            await withCheckedContinuation { keeping = $0 }
+            return true
+        }
+        s.start()
+        for _ in 0..<2000 where keeping == nil { try? await Task.sleep(for: .milliseconds(2)) }
+        // To the Space the claim is used up by now.
+        space.steps = [.say(200, #"{"ok":true,"state":"expired"}"#)]
+        s.wake()
+        try? await Task.sleep(for: .milliseconds(30))
+        try #require(keeping).resume()
+        await over(s)
+        #expect(s.state == .done && kept == 1 && space.asked.count == 2)
+    }
+
     @Test func theEndsOfAPairing() async throws {
         let cases: [([ScriptedPairing.Step], PairingState)] = [
             ([.say(410, "{}")], .expired), ([.say(404, "nothing")], .notASpace), ([.untrusted], .untrusted),

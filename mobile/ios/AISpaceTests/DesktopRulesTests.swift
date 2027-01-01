@@ -54,8 +54,30 @@ struct DesktopRulesTests {
         #expect(DeepLink(URL(string: "aispace://spaces")!) == .spaces)
         #expect(DeepLink(URL(string: "aispace://terminal")!) == .terminal)
         #expect(DeepLink(URL(string: "aispace://desktop")!) == .desktop)
+        #expect(DeepLink(URL(string: "aispace://settings")!) == .settings)
+        // The microphone's switch is the shell's page's to ask for, and nothing here starts again.
+        #expect(DeepLink(URL(string: "aispace://microphone")!) == nil)
+        #expect(DeepLink(URL(string: "aispace://restart")!) == nil)
         #expect(DeepLink(URL(string: "aispace://run?cmd=rm")!) == nil)
         #expect(DeepLink(URL(string: "https://chat")!) == nil)
+    }
+
+    /// The same links as the desktop client's (desktop/electron/src/core/desktop.test.ts).
+    @Test func linksOpenThePlacesTheyMayAndNoOther() {
+        func link(_ name: String, _ value: String, _ kind: String = "open") -> DeepLink? {
+            var parts = URLComponents(string: "aispace://\(kind)")!
+            parts.queryItems = [URLQueryItem(name: name, value: value)]
+            return DeepLink(parts.url!)
+        }
+        #expect(link("id", "3f0c-9_A", "talk") == .place("#/talk/3f0c-9_A"))
+        for odd in ["", "a/b", "a b", "../x", "一", "a\n", String(repeating: "a", count: 129)] { #expect(link("id", odd, "talk") == nil, "\(odd)") }
+        #expect(DeepLink(URL(string: "aispace://talk")!) == nil)
+        for place in ["/#/talk/7", "/#/dashboard/home", "/#/work", "/#/work/peer%2F7"] { #expect(link("place", place) == .place(String(place.dropFirst()))) }
+        for odd in ["/#/settings", "/#/talk/", "/#/talk/7/8", "/#/talk/7?x=1", "/#/talk/7#x", "/#/work/a b", "/#/work\n", "#/talk/7", "https://evil.example/#/talk/7", "/#/app/clock"] {
+            #expect(link("place", odd) == nil, "\(odd)")
+        }
+        // An app's name comes first, as on the desktop.
+        #expect(DeepLink(URL(string: "aispace://open?place=/%23/work&app=clock")!) == .open(app: "clock"))
     }
 
     @Test func cookiesFollowDomainPathAndSecurity() {

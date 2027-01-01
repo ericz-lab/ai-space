@@ -236,7 +236,10 @@ final class GatewaySpeechStore: HubStore {
 
     override func load() async throws {
         let fresh = try Hub.decode(GatewaySpeechInfo.self, from: try await fetch("/api/model/gateway/speech"))
+        // An order being edited outlives a change made elsewhere on the page; what it would become is asked again.
+        let editing = changed && draft != fresh.order
         info = fresh
+        if editing { return preview() }
         draft = fresh.order
         after = nil
     }
@@ -282,9 +285,12 @@ final class GatewaySpeechStore: HubStore {
         guard changed, draft.complete, !busy else { return }
         busy = true
         defer { busy = false }
+        let order = draft
         do {
             struct Body: Decodable { var applied: Bool? }
-            let b = try Hub.decode(Body.self, from: try await call("PUT", "/api/model/gateway/speech", draft.json()))
+            let b = try Hub.decode(Body.self, from: try await call("PUT", "/api/model/gateway/speech", order.json()))
+            // No edit any more: what the Space made of it is what the page shows.
+            info?.order = order
             let said = b.applied == true ? String(localized: "Saved providers.yaml; speech uses it now.") : String(localized: "Saved providers.yaml; restart ai-space to use it.")
             await refresh()
             status = said

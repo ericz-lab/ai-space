@@ -1,5 +1,6 @@
 package dev.aispace.android
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -9,9 +10,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import dev.aispace.android.live.AppPaths
 import dev.aispace.android.ui.shell.RootView
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebHost
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 /**
  * The one activity. It draws [RootView] edge to edge, hands `aispace://` links and launcher shortcuts to
@@ -37,6 +45,9 @@ class MainActivity : ComponentActivity(), WebHost.Host {
         done?.invoke(result)
     }
 
+    private var photo: Pair<File, (Uri?) -> Unit>? = null
+    private val camera = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken -> photoDone(taken) }
+
     override val activity: android.app.Activity get() = this
 
     override fun chooseFiles(intent: Intent, done: (Array<Uri>?) -> Unit) {
@@ -49,6 +60,31 @@ class MainActivity : ComponentActivity(), WebHost.Host {
             filesDone = null
             done(null)
         }
+    }
+
+    /** The picture is kept where downloads are: it is the page's from here on, and gone at the next launch. */
+    override fun takePhoto(done: (Uri?) -> Unit) {
+        photoDone(false)
+        // An app that names the camera in its manifest opens the camera app only with the permission.
+        requestPermissions(arrayOf(Manifest.permission.CAMERA)) { answers ->
+            if (answers[Manifest.permission.CAMERA] != true) return@requestPermissions done(null)
+            val name = "photo-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())}.jpg"
+            val file = File(File(AppPaths.downloads, UUID.randomUUID().toString()).apply { mkdirs() }, name)
+            photo = file to done
+            try {
+                camera.launch(FileProvider.getUriForFile(this, "$packageName.files", file))
+            } catch (e: RuntimeException) {
+                photoDone(false)
+            }
+        }
+    }
+
+    private fun photoDone(taken: Boolean) {
+        val (file, done) = photo ?: return
+        photo = null
+        if (taken && file.length() > 0) return done(FileProvider.getUriForFile(this, "$packageName.files", file))
+        file.parentFile?.deleteRecursively()
+        done(null)
     }
 
     override fun requestPermissions(permissions: Array<String>, done: (Map<String, Boolean>) -> Unit) {
@@ -127,6 +163,7 @@ class MainActivity : ComponentActivity(), WebHost.Host {
         WebHost.detach(this)
         filesDone?.invoke(null)
         filesDone = null
+        photoDone(false)
         permissionsDone?.invoke(emptyMap())
         permissionsDone = null
         super.onDestroy()

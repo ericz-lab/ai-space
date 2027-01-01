@@ -57,6 +57,8 @@ A microphone can still be kept by the browser or the system. Every refusal in th
 | The desktop client, the system refuses | the system keeps it from AI Space | Open System Settings, on the Microphone page |
 | The same, back from there and still refused | it takes effect after a restart | Restart |
 | A desktop client from before this | what to turn on, or that the client needs an update | none |
+| The iPhone's or Android's client | the system keeps it from AI Space | Open System Settings, on the app's page there |
+| Such a client from before this | to find AI Space in the system's settings | none |
 | A browser | the icon at the left of the address | none: a page cannot open it |
 
 ## Where a value comes from

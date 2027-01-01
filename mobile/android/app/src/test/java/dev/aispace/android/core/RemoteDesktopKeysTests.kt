@@ -142,4 +142,19 @@ class RemoteDesktopKeysTests {
         assertEquals(0, c.onHost)
         assertEquals(DeskComposer.Out.Typed("a"), c.commit("a"))
     }
+
+    @Test fun keysThatBelongTogetherGoTogether() {
+        val combo = DeskKeys.combo(listOf("ControlLeft", "AltLeft", "Delete"))
+        assertEquals(listOf(combo), DeskKeys.groups(combo))
+        assertTrue(DeskKeys.groups(emptyList()).isEmpty())
+        // A long run is cut where nothing is held.
+        val long = List(100) { DeskKeys.press("KeyA", "A", listOf("ShiftLeft")) }.flatten()
+        val runs = DeskKeys.groups(long)
+        assertEquals(long, runs.flatten())
+        assertEquals(listOf(128, 128, 128, 16), runs.map { it.size })
+        for (run in runs) assertEquals(run.count { it.down }, run.count { !it.down })
+        // A key held through all of it: the host's limit still counts.
+        val held = listOf(DeskKeys.Stroke("ShiftLeft", "", true)) + List(300) { DeskKeys.Stroke("KeyA", "A", it % 2 == 0) }
+        assertEquals(listOf(256, 45), DeskKeys.groups(held).map { it.size })
+    }
 }
