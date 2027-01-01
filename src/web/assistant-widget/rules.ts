@@ -5,7 +5,7 @@
  */
 import { offlineLast } from "../offline-last.ts";
 import { isFields } from "../../space/decode.ts";
-import { GATEWAY_RUNTIME, gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
+import { gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
 import { MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES, CHAT_IMAGE_TYPES } from "../../space/agents/images.ts";
 
 type Fields = Record<string, unknown>;
@@ -111,11 +111,11 @@ export function parseOptions(raw: unknown): AssistantOptions | null {
           return [{ value, runtime: str(g.runtime, value.split("/")[0]), tier: str(g.tier), model: str(g.model), images: g.images === true, ...(typeof g.unavailable === "string" ? { unavailable: g.unavailable } : {}) }];
         })
       : null;
-    // The gateway's own models are picks like any (docs/model-gateway.md#in-a-conversation); Claude Code runs them, and takes images.
+    // The gateway's own models are picks like any (docs/model-gateway.md#in-a-conversation); either harness takes images.
     const gateway = list(obj(f.gateway).models).flatMap((x): ModelOpt[] => {
       const g = obj(x);
       const id = gatewayModelOf(str(g.value));
-      return id ? [{ value: str(g.value), runtime: GATEWAY_RUNTIME, tier: "", model: gatewayModelName(id), images: true, vendor: str(g.vendor) }] : [];
+      return id ? [{ value: str(g.value), runtime: str(g.value).split("/")[0]!, tier: "", model: gatewayModelName(id), images: true, vendor: str(g.vendor) }] : [];
     });
     return [{
       machine: f.machine,

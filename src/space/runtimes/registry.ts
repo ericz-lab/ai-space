@@ -10,7 +10,7 @@ import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { createSpaceHarness } from "./space-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./gateway-env.ts";
-import { GATEWAY_RUNTIME, gatewayModelGone, gatewayPick, type GatewayChoices } from "./gateway-models.ts";
+import { GATEWAY_RUNTIME, HARNESS_RUNTIME, gatewayModelGone, gatewayPick, isGatewayRuntime, type GatewayChoices, type HarnessKind } from "./gateway-models.ts";
 import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type ChatFeatures, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
 /**
@@ -176,9 +176,9 @@ export class RuntimeRegistry {
     if (spec) this.models.set(name, { ...tierDefaults(spec), ...tiers, ...spec.models });
   }
 
-  /** A runtime by name, the one of the gateway's own models (gateway-models.ts) too, which no list here names. */
+  /** A runtime by name, the two of the gateway's own models (gateway-models.ts) too, which no list here names. */
   get(name: string): RuntimeAdapter | undefined {
-    return name === GATEWAY_RUNTIME ? this.gatewayRuntime() : this.byName.get(name);
+    return isGatewayRuntime(name) ? this.gatewayRuntime(name) : this.byName.get(name);
   }
 
   /** Hand over where Claude Code is on this machine when no runtime of runtimes.yaml names one: the gateway's own models run in it. */
@@ -201,12 +201,19 @@ export class RuntimeRegistry {
   }
 
   /**
-   * The runtime of the gateway's own models: Claude Code through the gateway. There whenever this space
-   * has a gateway, also without a model or a Claude Code, so that what was said on it stays readable.
+   * A runtime of the gateway's own models: Claude Code through the gateway, or ai-space's own harness. Both are there
+   * whenever this space has a gateway, also without a model or a Claude Code, so that what was said on one stays readable.
    */
-  private gatewayRuntime(): RuntimeAdapter | undefined {
+  private gatewayRuntime(name: string): RuntimeAdapter | undefined {
     const gateway = this.deps.gateway;
     if (!gateway) return undefined;
+    if (name === HARNESS_RUNTIME) {
+      let harness = this.ofGateway.get(name);
+      // A configured one's command and sessions are this one's too.
+      const spec = [...this.specs.values()].find((s) => s.kind === "space-harness");
+      if (!harness) this.ofGateway.set(name, (harness = createSpaceHarness({ name, kind: "space-harness", gateway: "space", ...(spec?.bin ? { bin: spec.bin } : {}), ...(spec?.home ? { home: spec.home } : {}) }, { gateway, own: true })));
+      return harness;
+    }
     const bin = this.claudeCommand() ?? [];
     const own = this.ownClaude();
     const key = JSON.stringify([bin, own?.chatArgs, own?.claudeAiPages, own?.transcriptHome]);
@@ -228,8 +235,18 @@ export class RuntimeRegistry {
   gatewayChoices(): GatewayChoices | undefined {
     const models = this.deps.gateway?.chatModels() ?? [];
     if (!models.length) return undefined;
-    if (!this.claudeCommand()) return { models: [], problem: "no-claude" };
-    return { models: models.map(({ id, vendor, refused }) => ({ value: gatewayPick(id), model: id, vendor, ...(refused ? { unavailable: "key-refused" as const } : {}) })) };
+    const claude = this.claudeCommand() !== undefined;
+    const byDefault = claude ? GATEWAY_RUNTIME : HARNESS_RUNTIME;
+    return {
+      models: models.map(({ id, vendor, refused }) => ({ value: gatewayPick(id, byDefault), model: id, vendor, ...(refused ? { unavailable: "key-refused" as const } : {}) })),
+      runs: { ...this.gatewayHarnesses(), [HARNESS_RUNTIME]: "space-harness", [GATEWAY_RUNTIME]: "claude-code" },
+      ...(claude ? {} : { missing: "claude-code" as const }),
+    };
+  }
+
+  /** The configured runtimes that answer through the built-in gateway, with the harness each one is. */
+  private gatewayHarnesses(): Record<string, HarnessKind> {
+    return Object.fromEntries([...this.specs.values()].flatMap((s) => (s.kind === "space-harness" || (s.kind === "claude-code" && s.gateway === "space") ? [[s.name, s.kind]] : [])));
   }
 
   /** Hand over the peers' runtimes. A peer named like a `machines:` entry is refused: a machine is a space or an ssh login, never both. */
@@ -291,7 +308,7 @@ export class RuntimeRegistry {
     }
     const name = model.slice(0, slash);
     const bare = model.slice(slash + 1);
-    if (name === GATEWAY_RUNTIME) return this.gatewayModel(bare);
+    if (isGatewayRuntime(name)) return this.gatewayModel(name, bare);
     if (!RUNTIME_NAME_PATTERN.test(name) || !bare) throw new Error(`invalid model: ${model}`);
     const runtime = this.byName.get(name);
     if (!runtime) throw new Error(`unknown runtime: ${name}`);
@@ -299,10 +316,10 @@ export class RuntimeRegistry {
   }
 
   /** A model of the gateway as a conversation picks it: only one that is offered now, and nothing in its place. */
-  private gatewayModel(id: string): { runtime: RuntimeAdapter; model: string } {
-    const runtime = this.gatewayRuntime();
+  private gatewayModel(name: string, id: string): { runtime: RuntimeAdapter; model: string } {
+    const runtime = this.gatewayRuntime(name);
     const choices = this.gatewayChoices();
-    if (choices?.problem) throw new Error("the model gateway's models run in Claude Code, which is not on this machine");
+    if (name === GATEWAY_RUNTIME && choices?.missing) throw new Error("this conversation runs in Claude Code, which is not on this machine: install it, or start a new conversation");
     if (!runtime || !choices?.models.some((m) => m.model === id)) throw new Error(gatewayModelGone(id));
     return { runtime, model: id };
   }

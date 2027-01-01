@@ -10,7 +10,7 @@ import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import type { AgentView } from "../panel/view.ts";
 import { turnCosts } from "../runtimes/claude-code.ts";
-import { GATEWAY_RUNTIME, gatewayModelGone, gatewayModelOf, gatewayPick, goneGatewayModel } from "../runtimes/gateway-models.ts";
+import { GATEWAY_RUNTIME, HARNESS_RUNTIME, gatewayModelGone, gatewayModelOf, gatewayPick, goneGatewayModel } from "../runtimes/gateway-models.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { removeTemp } from "../testing.ts";
@@ -103,23 +103,38 @@ describe("the list", () => {
     expect(r.tierOptions({ all: true }).some((o) => o.runtime === GATEWAY_RUNTIME)).toBe(false);
     expect(r.spec(GATEWAY_RUNTIME)).toBeUndefined();
     // It holds conversations and nothing else: no app's call, no task.
-    expect(r.get(GATEWAY_RUNTIME)!.capabilities).toEqual({ complete: false, agent: false, chat: true });
+    for (const name of [GATEWAY_RUNTIME, HARNESS_RUNTIME]) {
+      expect(r.spec(name)).toBeUndefined();
+      expect(r.get(name)!.capabilities).toEqual({ complete: false, agent: false, chat: true });
+    }
   });
 
-  test("without Claude Code there is nothing to pick, and why; found on the machine, it is enough", () => {
+  test("either harness runs them: Claude Code first where it is, ai-space's own without it", () => {
+    const both = registry().gatewayChoices()!;
+    expect(both.runs).toEqual({ space_harness: "space-harness", model_gateway: "claude-code" });
+    expect(both.missing).toBeUndefined();
+
     const none = registry([{ name: "codex", kind: "codex-cli", bin: ["codex"] }]);
-    expect(none.gatewayChoices()).toEqual({ models: [], problem: "no-claude" });
-    expect(() => none.resolve(gatewayPick("minimax/MiniMax-M3"))).toThrow(/run in Claude Code, which is not on this machine/);
-    none.setClaude(() => "/usr/local/bin/claude");
     expect(offered(none)).toHaveLength(4);
+    expect(none.gatewayChoices()).toMatchObject({ missing: "claude-code", models: [{ value: "space_harness/anthropic/claude-opus-5-6" }, {}, {}, {}] });
+    expect(none.resolve(gatewayPick("minimax/MiniMax-M3", HARNESS_RUNTIME))).toMatchObject({ runtime: { name: HARNESS_RUNTIME }, model: "minimax/MiniMax-M3" });
+    expect(() => none.resolve(gatewayPick("minimax/MiniMax-M3"))).toThrow(/runs in Claude Code, which is not on this machine/);
+    none.setClaude(() => "/usr/local/bin/claude");
+    expect(none.gatewayChoices()).toMatchObject({ models: [{ value: "model_gateway/anthropic/claude-opus-5-6" }, {}, {}, {}] });
+    expect(none.gatewayChoices()!.missing).toBeUndefined();
     // Configured, and the probe did not find it. Signed out is no matter: the gateway has the key.
     const probed = registry();
     probed.setAvailability(() => ({ state: "missing" }));
-    expect(probed.gatewayChoices()?.problem).toBe("no-claude");
+    expect(probed.gatewayChoices()?.missing).toBe("claude-code");
     probed.setAvailability(() => ({ state: "disabled", reason: "signed-out" }));
-    expect(offered(probed)).toHaveLength(4);
+    expect(probed.gatewayChoices()?.missing).toBeUndefined();
     // On another machine's login is not here.
-    expect(registry([claude({ sshHost: "box" })]).gatewayChoices()?.problem).toBe("no-claude");
+    expect(registry([claude({ sshHost: "box" })]).gatewayChoices()?.missing).toBe("claude-code");
+  });
+
+  test("a runtime of runtimes.yaml that answers through the gateway is named with its harness", () => {
+    const r = registry([claude(), claude({ name: "gw", gateway: "space" }), { name: "space", kind: "space-harness", gateway: "space" }]);
+    expect(r.gatewayChoices()!.runs).toEqual({ gw: "claude-code", space: "space-harness", space_harness: "space-harness", model_gateway: "claude-code" });
   });
 
   test("no gateway, or one with nothing for a conversation: no group and no line about it", () => {
@@ -131,6 +146,7 @@ describe("the list", () => {
 test("a pick names the gateway's model and nothing else", () => {
   expect(gatewayModelOf(gatewayPick("router/deepseek/deepseek-chat"))).toBe("router/deepseek/deepseek-chat");
   for (const other of ["claude/opus", "model_gateway/", "model_gateway/basic", "model_gateway/x/ --flag", "", null, undefined]) expect(gatewayModelOf(other)).toBeUndefined();
+  expect(gatewayModelOf(gatewayPick("minimax/MiniMax-M3", HARNESS_RUNTIME))).toBe("minimax/MiniMax-M3");
   expect(goneGatewayModel(gatewayModelGone("minimax/MiniMax-M3"))).toBe("minimax/MiniMax-M3");
   expect(goneGatewayModel("exited with 1")).toBeUndefined();
 });
@@ -158,6 +174,8 @@ describe("a conversation on one", () => {
     const view = await assistant();
     expect(view.gateway!.models).toHaveLength(4);
     expect(view.defaultModel).toBe("claude/junior");
+    // What the box may offer in a conversation on either harness.
+    expect(Object.keys(view.chat!).sort()).toEqual(["claude", "model_gateway", "space_harness"]);
     expect(view.modelOptions!.every((o) => o.runtime === "claude")).toBe(true);
 
     const first = await chat({ model: gatewayPick("anthropic/claude-opus-5-6") });

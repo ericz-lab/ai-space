@@ -1,7 +1,9 @@
-import type { AgentView } from "../panel/view.ts";
+import type { AgentView, ModelSource } from "../panel/view.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
+import { GATEWAY_RUNTIMES } from "../runtimes/gateway-models.ts";
 import { chatFeatures } from "../runtimes/types.ts";
 import { SPACE_APP } from "../space-app.ts";
+import { ACCOUNTS } from "./run-source.ts";
 
 /**
  * The built-in agents of every Space, the one place they are defined: each one's name within the
@@ -231,13 +233,22 @@ export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: str
 
 /** The runtime/tier values any agent's chat may pick. */
 export function chatOptions(runtimes: RuntimeRegistry): NonNullable<AgentView["modelOptions"]> {
-  return runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
+  return runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, from: modelSource(runtimes, runtime), ...(unavailable ? { unavailable } : {}) }));
+}
+
+/** On what a runtime's models answer, by what it is and never by its name alone. An ACP agent signs in to itself. */
+function modelSource(runtimes: RuntimeRegistry, runtime: string): ModelSource {
+  const spec = runtimes.spec(runtime);
+  if (spec && "gateway" in spec && spec.gateway === "space") return { by: "gateway", name: runtime };
+  if (spec?.kind === "claude-code" && (spec.gatewayUrl || spec.gatewayProblem)) return { by: "api", name: runtime };
+  return { by: "subscription", name: (spec && ACCOUNTS[spec.kind]) ?? runtime };
 }
 
 /** All an agent's chat may pick, as its view carries it: the runtimes' tiers, and the model gateway's own models. */
 export function chatChoices(runtimes: RuntimeRegistry): Pick<AgentView, "modelOptions" | "gateway" | "chat"> {
   const gateway = runtimes.gatewayChoices();
-  return { modelOptions: chatOptions(runtimes), ...(gateway ? { gateway } : {}), chat: Object.fromEntries(runtimes.list().filter((r) => r.capabilities.chat).map((r) => [r.name, chatFeatures(r)])) };
+  const all = [...runtimes.list(), ...(gateway ? Object.values(GATEWAY_RUNTIMES).flatMap((n) => runtimes.get(n) ?? []) : [])];
+  return { modelOptions: chatOptions(runtimes), ...(gateway ? { gateway } : {}), chat: Object.fromEntries(all.filter((r) => r.capabilities.chat).map((r) => [r.name, chatFeatures(r)])) };
 }
 
 /** The runtime a built-in agent chats on when nothing names one: the default model's, else Claude Code, else the first that chats. */

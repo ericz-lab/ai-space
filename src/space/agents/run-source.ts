@@ -1,5 +1,5 @@
 import { type Decoded, object, oneOf, optional, string } from "../decode.ts";
-import { GATEWAY_RUNTIME } from "../runtimes/gateway-models.ts";
+import { isGatewayRuntime } from "../runtimes/gateway-models.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimeKind } from "../runtimes/types.ts";
 
@@ -14,7 +14,7 @@ export const RUN_SOURCE = object({ by: oneOf(["account", "gateway"]), name: opti
 export type RunSource = Decoded<typeof RUN_SOURCE>;
 
 /** Whose account each agent CLI signs in to. */
-const ACCOUNTS: Partial<Record<RuntimeKind, string>> = { "claude-code": "Claude", "codex-cli": "ChatGPT", "deepseek-harness": "DeepSeek", "agy-cli": "Antigravity" };
+export const ACCOUNTS: Partial<Record<RuntimeKind, string>> = { "claude-code": "Claude", "codex-cli": "ChatGPT", "deepseek-harness": "DeepSeek", "agy-cli": "Antigravity" };
 
 /**
  * Undefined where it is not certain: a runtime through another gateway, or a CLI that no probe saw signed in or
@@ -22,7 +22,7 @@ const ACCOUNTS: Partial<Record<RuntimeKind, string>> = { "claude-code": "Claude"
  */
 export function runSource(deps: { runtimes: Pick<RuntimeRegistry, "spec" | "gatewayVendor">; signedIn: (runtime: string) => boolean | undefined }, runtime: string, model: string | null): RunSource | undefined {
   const spec = deps.runtimes.spec(runtime);
-  if (runtime === GATEWAY_RUNTIME || (spec && "gateway" in spec && spec.gateway === "space")) {
+  if (isGatewayRuntime(runtime) || (spec && "gateway" in spec && spec.gateway === "space")) {
     const name = model ? deps.runtimes.gatewayVendor(model) : undefined;
     return { by: "gateway", ...(name ? { name } : {}) };
   }

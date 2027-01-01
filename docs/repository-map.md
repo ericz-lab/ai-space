@@ -930,7 +930,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)
 - `claude-settings.ts` (the `--settings` files that keep the gateway token of a Claude Code process out of its arguments)
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
-- `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
+- `gateway-models.ts` (the model gateway's own models as a conversation's pick: the two derived runtimes' names, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/space/agents/steps.ts`; pure) and `sent-images.ts` (the pictures a person sent, by an id of their bytes)
 - `codex-rollouts.ts` (Codex's saved conversations, plain, compressed, archived or in segments: found and read in one place, docs/runtimes.md#codex-rollouts)

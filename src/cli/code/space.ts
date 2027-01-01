@@ -2,7 +2,6 @@ import { DEVELOPER_AGENT } from "../../space/agents/builtin.ts";
 import { type Decoded, array, boolean, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationState } from "../../space/conversations/types.ts";
 import { LEVELS, type Level, narrower } from "../../space/permissions/types.ts";
-import { GATEWAY_RUNTIME } from "../../space/runtimes/gateway-models.ts";
 import type { Client } from "../client.ts";
 import { ApiError } from "../types.ts";
 import { beforeRun, some, transcript, turnsOf } from "./history.ts";
@@ -75,7 +74,7 @@ export function createCodeSpace(client: Client, deps: { timing?: Partial<Timing>
     const row = (name: string) => agents.find((a) => a.app === "space" && a.name === name && (a.peer ?? null) === machine);
     const agent = machine ? (row("engineer") ?? row("assistant")) : row("developer");
     if (!agent) throw new Error(machine ? `${machine} does not say which models it has.` : "The Space does not say which models it has.");
-    const gateway = (agent.gateway?.models ?? []).filter((m) => !m.unavailable).map(({ value, model }) => ({ value, runtime: GATEWAY_RUNTIME, model }));
+    const gateway = (agent.gateway?.models ?? []).filter((m) => !m.unavailable).map(({ value, model }) => ({ value, runtime: value.slice(0, value.indexOf("/")), model }));
     const models = (agent.modelOptions ?? []).map(({ unavailable, ...m }) => ({ ...m, ...(unavailable ? { unavailable } : {}) }));
     return { models: [...models, ...gateway], defaultModel: agent.defaultModel ?? null, standIn: agent.standIn ?? null };
   }
