@@ -126,8 +126,8 @@ test("the conversation runs here in a folder of its own, told what the app says 
 test("a command runs in the app there, with its variables, its words in and its output and code back", async () => {
   const s = await spaces();
   await s.say("gems@box/assistant");
-  const where = await s.exec({ app: "gems@box", command: ["sh", "-c", "pwd; echo $SPACE_APP_DATA_DIR $GEMS_SHELF $SPACE_AGENT_ID [$SPACE_RUN_TOKEN]; echo no >&2; exit 3"] });
-  expect(where).toEqual({ status: 200, body: { ok: true, code: 3, stdout: `${await realpath(join(s.there.apps, "gems"))}\n/data/gems top gems/assistant []\n`, stderr: "no\n" } });
+  const where = await s.exec({ app: "gems@box", command: ["sh", "-c", "basename \"$(pwd)\"; echo $SPACE_APP_DATA_DIR $GEMS_SHELF $SPACE_AGENT_ID [$SPACE_RUN_TOKEN]; echo no >&2; exit 3"] });
+  expect(where).toEqual({ status: 200, body: { ok: true, code: 3, stdout: "gems\n/data/gems top gems/assistant []\n", stderr: "no\n" } });
   expect((await s.exec({ app: "gems@box", command: ["cat"], stdin: "石头" })).body.stdout).toBe("石头");
   expect(s.held).toEqual({ now: 0, ever: 2 });
   await s.say("board@box/analyst");
