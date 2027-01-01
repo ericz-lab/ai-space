@@ -46,6 +46,8 @@ export type AgentView = {
   stale?: boolean;
   /** The assistant of an app that declares no agent (agents/implicit.ts); listed only when asked for. */
   implicit?: true;
+  /** An agent of a peer's app, run on this machine (agents/away.ts): where the app is; `app` is then `<app>@<peer>`. Listed only when asked for. */
+  away?: { app: string; peer: string };
 };
 
 export type AppView = {

@@ -10,7 +10,8 @@
  *             with what each one asks and the answer to it,
  *             and what a Developer's chat needs before its first turn: the Develop projects, the folders a new one
  *             is chosen from or made in, a session in one; the level a conversation begins with here; and
- *             looking again whether anything here can answer. Of an installed package only where the connection
+ *             looking again whether anything here can answer. And for an app's agent that runs there instead of here, what
+ *             the app tells it and the commands it runs here (agents/away-serve.ts), no more than a turn here may. Of an installed package only where the connection
  *             grants that app as well (serve.ts `talksWith`)
  *   events    the event mirror and bus calls into this Space's apps (`x-space-caller` names the caller)
  *   model     answers and pictures from the runtimes `SPACE_PEER_MODEL` offers, cancelling them, the
@@ -65,6 +66,8 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "POST", path: "/api/peer/agents/:app/:agent/runs/:id/steer", scope: "agents" },
   { method: "POST", path: "/api/peer/agents/:app/:agent/runs/:id/approvals/:rid", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/watch", scope: "agents" },
+  { method: "GET", path: "/api/peer/agents/:app/:agent/brief", scope: "agents" },
+  { method: "POST", path: "/api/peer/agents/:app/:agent/exec", scope: "agents" },
   { method: "GET", path: "/api/peer/conversations", scope: "agents" },
   { method: "PATCH", path: "/api/peer/conversations/:id", scope: "agents" },
   { method: "GET", path: "/api/peer/conversations/:id/asks", scope: "agents" },

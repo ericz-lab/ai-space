@@ -1,3 +1,4 @@
+import { awayOf } from "../agents/away.ts";
 import { type Bus, CallError } from "../bus/bus.ts";
 import { array, decodeValue, fieldsOrNull, number, object, string } from "../decode.ts";
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
@@ -58,6 +59,9 @@ import { SPACE_APP } from "../space-app.ts";
  *   POST /api/peer/agents/:app/:agent/runs/:id/steer = /api/agents/:app/:agent/runs/:id/steer
  *   POST /api/peer/agents/:app/:agent/runs/:id/approvals/:rid = /api/agents/:app/:agent/runs/:id/approvals/:rid
  *   GET  /api/peer/agents/:app/:agent/watch        = /api/agents/:app/:agent/watch
+ *   GET  /api/peer/agents/:app/:agent/brief        what an app here tells its agent that runs on the hub, and
+ *   POST /api/peer/agents/:app/:agent/exec         one command of the app, run here for it (agents/away-serve.ts);
+ *                                                  the snapshot says so with `appCommands: true`
  *   POST /api/peer/agents/cards/state              = /api/agents/cards/state
  *   POST /api/peer/agents/cards/action             = /api/agents/cards/action
  *   GET  /api/peer/conversations                   this machine's conversations (conversations/api.ts), those of the apps this
@@ -116,6 +120,8 @@ export type PeerServeOptions = {
   hasApp?: (app: string) => boolean;
   panel: Routes;
   agents: Routes;
+  /** What an app's agent needs of this Space while it runs on the hub (agents/away-serve.ts), made here alone. */
+  away?: Routes;
   /** The conversation list for a hub (conversations/api.ts `createPeerConversationRoutes`), made with `allowApp` and `hasApp`. */
   conversations?: Routes;
   /** What a conversation asks and its answer (work/api.ts `createPeerWorkRoutes`), made with the same `allowApp`. */
@@ -209,6 +215,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
   const guard = guarded((app) => opts.allowApp?.(app) !== false);
   /** An app's agents: also those of a package the caller's connection may talk with. */
   const talks = (app: string, req: Request): boolean => {
+    // An agent this Space runs for an app of a third one (agents/away.ts) is this Space's owner's alone.
+    if (awayOf(app)) return false;
     if (opts.allowApp?.(app) !== false) return true;
     const connection = requestConnection(req);
     return connection !== undefined && opts.talksWith?.(connection, app) === true;
@@ -334,6 +342,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           desktop: opts.desktop !== undefined,
           pages: opts.pages !== undefined,
           requestIds: true,
+          appCommands: opts.away !== undefined,
           capabilities: (opts.bus?.capabilities() ?? []).filter((c) => opts.allowApp?.(c.app) !== false),
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),
@@ -529,6 +538,12 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     "/api/peer/agents/:app/:agent/runs/:id/steer": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/steer", "POST")) },
     "/api/peer/agents/:app/:agent/runs/:id/approvals/:rid": { POST: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/approvals/:rid", "POST")) },
     "/api/peer/agents/:app/:agent/watch": { GET: talkGuard(mirror(opts.agents, "/api/agents/:app/:agent/watch", "GET")) },
+    ...(opts.away
+      ? {
+          "/api/peer/agents/:app/:agent/brief": { GET: talkGuard(mirror(opts.away, "/api/agents/:app/:agent/brief", "GET")) },
+          "/api/peer/agents/:app/:agent/exec": { POST: talkGuard(mirror(opts.away, "/api/agents/:app/:agent/exec", "POST")) },
+        }
+      : {}),
     ...(opts.terminal
       ? {
           "/api/peer/terminal": { GET: guard(mirror(opts.terminal, "/api/terminal", "GET")) },
