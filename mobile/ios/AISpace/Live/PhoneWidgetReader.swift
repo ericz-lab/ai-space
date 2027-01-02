@@ -76,10 +76,12 @@ final class PhoneWidgetReader {
     }
 
     private func ask(_ space: Connection) async -> Outcome {
+        let before = store.content(space.id)?.born
         do {
             let body = try await get(space)
-            // A sign-out meanwhile took the content away, and it stays away.
-            let taken = try store.save(body, at: now(), for: space.id) { (try? session(space)) != nil }
+            // A sign-out meanwhile took the content away, and it stays away, also when someone signed in again since.
+            let taken = try store.save(body, at: now(), for: space.id, after: before) { (try? session(space)) != nil }
+            if (try? session(space)) == nil { return .signedOut }
             return taken ? .read : .unreachable
         } catch is Unpaired {
             return .unpaired
@@ -132,37 +134,37 @@ final class PhoneWidgetReader {
 
     private func deliver(_ action: String, done: Bool, from pick: PhoneWidgetPick) async {
         guard let space = connections().first(where: { $0.id == pick.space }), (try? session(space)) != nil,
-              let widget = store.content(space.id)?.widget(pick.widget) else { return }
-        guard PhoneWidgetRules.current(action, done: done, in: widget) != nil else {
+              let content = store.content(space.id), let widget = content.widget(pick.widget) else { return }
+        guard let touched = PhoneWidgetRules.current(action, done: done, in: widget) else {
             try? store.makeDue(space.id)
             return
         }
+        /// What came of it goes to the content it was sent from: none of it is left after a sign-out.
+        func say(_ text: String?, isError: Bool) {
+            try? store.note(text.map { PhoneWidgetNote(text: $0, isError: isError, at: now()) }, on: pick.widget, in: space.id, of: content.born)
+        }
         do {
             let path = WidgetRequest.path(app: widget.app, name: widget.name, "action")
-            let (status, data) = try await post(space, path, WidgetRequest.actionBody(action))
+            let (status, data) = try await post(space, path, WidgetRequest.actionBody(touched))
             if (300..<400).contains(status) || status == 401 || (status == 403 && SpaceCheck.refusal(status, data) == nil) {
                 // The look that follows finds the same, and says it.
                 return try store.makeDue(space.id)
             }
             switch WidgetAnswer.decode(status: status, data: data) {
             case .ok(_, let message):
-                try store.replace(widget.id, with: data, at: now(), in: space.id)
-                say(WidgetRequest.message(message), isError: false, on: pick)
+                try store.replace(widget.id, with: data, at: now(), in: space.id, of: content.born)
+                say(WidgetRequest.message(message), isError: false)
             case .failed(let why):
                 let reason = why.hasPrefix("HTTP") ? "" : String(why.prefix(120))
-                say(reason.isEmpty ? String(localized: "Not done") : String(format: String(localized: "Not done: %@"), reason), isError: true, on: pick)
+                say(reason.isEmpty ? String(localized: "Not done") : String(format: String(localized: "Not done: %@"), reason), isError: true)
             }
         } catch let error as URLError where [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
-            say(String(localized: "Not sent: no connection"), isError: true, on: pick)
+            say(String(localized: "Not sent: no connection"), isError: true)
         } catch {
             // It may have arrived: what is shown next is what the Space says then.
             try? store.makeDue(space.id)
-            say(String(localized: "No answer. Check in the app."), isError: true, on: pick)
+            say(String(localized: "No answer. Check in the app."), isError: true)
         }
-    }
-
-    private func say(_ text: String?, isError: Bool, on pick: PhoneWidgetPick) {
-        try? store.note(text.map { PhoneWidgetNote(text: $0, isError: isError, at: now()) }, on: pick.widget, in: pick.space)
     }
 }
 

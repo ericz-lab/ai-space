@@ -33,9 +33,14 @@ struct WidgetCardStoreTests {
 
     @Test func requestsGoToTheSpacesOwnRoutes() {
         #expect(WidgetRequest.path(app: "todo", name: "to day", "action") == "/api/widgets/todo/to%20day/action")
-        #expect(WidgetRequest.actionBody("add") as NSDictionary == ["action": "add"])
+        let add = WidgetAction(id: "add", kind: .input, label: .plain("Add"))
+        #expect(WidgetRequest.actionBody(add) as NSDictionary == ["action": "add"])
+        #expect(WidgetRequest.actionBody(WidgetAction(id: "a", kind: .button, label: .plain("A"))) as NSDictionary == ["action": "a"])
+        // A check says what it is to be, not only that it was touched.
+        #expect(WidgetRequest.actionBody(WidgetAction(id: "a", kind: .check, label: .plain("A"))) as NSDictionary == ["action": "a", "done": true])
+        #expect(WidgetRequest.actionBody(WidgetAction(id: "a", kind: .check, label: .plain("A"), done: true)) as NSDictionary == ["action": "a", "done": false])
         let long = String(repeating: "x", count: 2100)
-        #expect((WidgetRequest.actionBody("add", value: long)["value"] as? String)?.count == 2000)
+        #expect((WidgetRequest.actionBody(add, value: long)["value"] as? String)?.count == 2000)
         #expect(WidgetRequest.message(.plain("")) == nil)
         #expect(WidgetRequest.message(.plain(String(repeating: "m", count: 300)))?.count == 200)
     }
@@ -94,7 +99,7 @@ struct WidgetCardStoreTests {
         await settle()
         await task.value
         #expect(sent.map(\.0) == ["/api/widgets/todo/today/action"])
-        #expect(sent[0].1 == ["action": "done:1"])
+        #expect(sent[0].1 == ["action": "done:1", "done": true])
         #expect(replaced == ["After"] && s.ticked.isEmpty && s.busy == nil)
         #expect(s.note == WidgetCardStore.Note(error: false, text: "Done."))
         await settle()

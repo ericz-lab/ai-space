@@ -5,6 +5,8 @@ import Foundation
 /// with it.
 struct PhoneWidgetStore {
     struct Content {
+        /// Of this file: a sign-out removes it, and what comes after is another.
+        var born: UUID
         /// When the Space was last read.
         var readAt: Date
         /// The person may have changed something since: the next look asks the Space, however new this is.
@@ -21,6 +23,7 @@ struct PhoneWidgetStore {
 
     /// The file, with each widget as the Space sent it: what this version cannot read is kept for the next one.
     private struct File: Codable {
+        var born = UUID()
         var readAt: Date
         var isDue = false
         var kept: [String: Date] = [:]
@@ -32,18 +35,19 @@ struct PhoneWidgetStore {
 
     func content(_ space: UUID) -> Content? {
         guard let file = file(space), let list = try? JSONDecoder().decode(Lossy<CatalogWidget>.self, from: file.widgets) else { return nil }
-        return Content(readAt: file.readAt, isDue: file.isDue, widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes)
+        return Content(born: file.born, readAt: file.readAt, isDue: file.isDue, widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes)
     }
 
     /// Takes an answer of `GET /api/widgets`; false when it is none. `allowed` is asked with the file held, so that
-    /// nothing is written for a Space the person signed out of while the answer was on its way.
+    /// nothing is written for a Space the person signed out of while the answer was on its way. `before`: the content
+    /// there was when it was asked for, which must not have been removed since.
     @discardableResult
-    func save(_ body: Data, at now: Date, for space: UUID, allowed: () -> Bool = { true }) throws -> Bool {
+    func save(_ body: Data, at now: Date, for space: UUID, after before: UUID? = nil, allowed: () -> Bool = { true }) throws -> Bool {
         guard let all = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["widgets"] as? [[String: Any]] else { return false }
         // The Home Screen draws lists; a widget that is a page of its app is none.
         var widgets = all.filter { $0["kind"] as? String == "items" }
         try change(space) { old in
-            guard allowed() else { return nil }
+            guard allowed(), before == nil || old?.born == before else { return nil }
             var kept: [String: Date] = [:]
             if let old {
                 let before = Self.objects(old.widgets)
@@ -53,16 +57,16 @@ struct PhoneWidgetStore {
                     kept[id] = old.kept[id] ?? old.readAt
                 }
             }
-            return File(readAt: now, kept: kept, notes: old?.notes.filter { $0.value.ends > now } ?? [:], widgets: try JSONSerialization.data(withJSONObject: widgets))
+            return File(born: old?.born ?? UUID(), readAt: now, kept: kept, notes: old?.notes.filter { $0.value.ends > now } ?? [:], widgets: try JSONSerialization.data(withJSONObject: widgets))
         }
         return true
     }
 
     /// Puts the card an action answered with (`{ ok, widget, … }`) in place of the one that was there.
-    func replace(_ id: String, with answer: Data, at now: Date, in space: UUID) throws {
+    func replace(_ id: String, with answer: Data, at now: Date, in space: UUID, of born: UUID) throws {
         guard let card = (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["widget"] as? [String: Any], card["id"] as? String == id else { return }
         try change(space) { old in
-            guard var file = old else { return nil }
+            guard var file = old, file.born == born else { return nil }
             var widgets = Self.objects(file.widgets)
             guard let i = widgets.firstIndex(where: { $0["id"] as? String == id }) else { return file }
             guard card["ok"] as? Bool != false else { file.isDue = true; return file }
@@ -74,9 +78,9 @@ struct PhoneWidgetStore {
         }
     }
 
-    func note(_ note: PhoneWidgetNote?, on id: String, in space: UUID) throws {
+    func note(_ note: PhoneWidgetNote?, on id: String, in space: UUID, of born: UUID) throws {
         try change(space) { old in
-            guard var file = old else { return nil }
+            guard var file = old, file.born == born else { return nil }
             file.notes[id] = note
             return file
         }

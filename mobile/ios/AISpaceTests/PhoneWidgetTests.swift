@@ -126,7 +126,7 @@ private final class Desk {
     lazy var reader = PhoneWidgetReader(
         store: store, spaces: { self.spaces }, session: { _ in self.cookies },
         get: { _ in self.reads += 1; return try await self.answer() },
-        post: { _, path, body in self.sent.append("\(path) \(body["action"] ?? "")"); return try await self.reply() },
+        post: { _, path, body in self.sent.append("\(path) \(body["action"] ?? "") \(body["done"] ?? "")"); return try await self.reply() },
         now: { self.time })
     let pick = PhoneWidgetPick(space: space, widget: "space/made-abcd1234")
 
@@ -196,8 +196,39 @@ struct PhoneWidgetReaderTests {
     @Test func nothingIsKeptOfASpaceThatWasSignedOutOfMeanwhile() async {
         let desk = Desk()
         desk.answer = { desk.cookies = nil; return list(todo()) }
+        #expect(await desk.state() == .signedOut(space: "Home"))
+        #expect(desk.store.content(space) == nil)
+        // Out, and in again before the answer came.
+        desk.cookies = []
+        desk.time += 60
+        desk.answer = { list(todo()) }
+        _ = await desk.state()
+        desk.time += 600
+        desk.answer = { try desk.store.remove(space); return list(todo(done: true)) }
         _ = await desk.state()
         #expect(desk.store.content(space) == nil)
+    }
+
+    @Test func aWordAboutATouchDoesNotOutliveTheSignIn() async throws {
+        let desk = Desk()
+        _ = await desk.state()
+        await desk.reader.send("one", done: false, from: desk.pick)
+        #expect(await desk.reader.state(desk.pick).note != nil)
+        try desk.store.remove(space)
+        desk.time += 60
+        _ = await desk.state()
+        #expect(await desk.reader.state(desk.pick).note == nil)
+        // Nor does one whose answer comes after it, whether it is taken or refused.
+        for status in [200, 502] {
+            desk.reply = {
+                try desk.store.remove(space)
+                try desk.store.save(list(todo()), at: desk.time, for: space)
+                return (status, Data(#"{"ok":\#(status == 200),"error":"No","widget":\#(todo(done: true)),"message":"Ticked"}"#.utf8))
+            }
+            await desk.reader.send("one", done: false, from: desk.pick)
+            #expect(desk.store.content(space)?.notes.isEmpty == true && !desk.isTicked)
+        }
+        #expect(desk.sent.count == 3)
     }
 
     @Test func aFailingAppKeepsItsLastWordAndItsAge() async throws {
@@ -219,7 +250,7 @@ struct PhoneWidgetReaderTests {
         async let a: Void = desk.reader.send("one", done: false, from: desk.pick)
         async let b: Void = desk.reader.send("one", done: false, from: desk.pick)
         _ = await (a, b)
-        #expect(desk.sent == ["/api/widgets/space/made-abcd1234/action one"])
+        #expect(desk.sent == ["/api/widgets/space/made-abcd1234/action one true"])
         #expect(desk.isTicked)
         #expect(await desk.reader.state(desk.pick).note?.text == "Ticked")
         #expect(desk.reads == 1)
