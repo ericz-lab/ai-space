@@ -438,11 +438,15 @@ Checked on 2027-01-01 in an iPhone 17 Simulator (iOS 27, Xcode 27), on the Home 
 XCUITest that is not in the repository, against an isolated Server behind a stand-in for an access layer (a
 redirect until its cookie is there): adding and picking, the three sizes in light and dark, English and Chinese
 and at a large text size, old data, a check and a button, a failed and an unsent one, two checks in a row, one
-that was ticked elsewhere, the taps, signing out and in again. The extension took at most 22 MB with 15 widgets
-placed, one of a list of 24. In the Simulator a widget that was just touched is painted anew only at the next
-touch or swipe; a bare test widget does the same there. Not checked: a real device, real Cloudflare Access, the
-built-in sign-in, a paired Space over the relay (its cookie only in the Keychain test), an iPad, and the tinted
-Home Screen.
+that was ticked elsewhere, the taps, signing out and in again. On 2027-01-02 against a real isolated Server with its
+built-in sign-in, on an iPhone and an iPad Simulator: the card's "Add to Home Screen" and the gallery, ticks seen by
+`space widget show` and on the page, ticked elsewhere, updated and deleted from the command line, a Space that hangs or
+never answers a touch, a session ended at the Server, a sign-out, 100 widgets of 30 KB (the most a Space takes), odd
+blocks, the largest text sizes and the tinted Home Screen. With that content and seven places the extension took at
+most 26 MB. A touched widget of the Simulator often shows the picture of one touch before: its accessibility tree and
+its buttons are already the new ones, only its pixels wait for the next touch or swipe; a bare test widget does the
+same there. Not checked: a real device, real Cloudflare Access, and a paired Space over the relay (its cookie only in
+the Keychain test).
 
 ## System image sharing
 
