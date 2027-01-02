@@ -9,6 +9,9 @@
  * `--shots` instead saves the overlay in each of its states, light and dark, English and Chinese,
  * into dist/shots/voice (and Preferences › Voice through dev/screenshots.ts's own run).
  *
+ * `--film` instead says one sentence with a correction, its words coming a second apart as a real recognizer's do,
+ * and saves the card every 200 ms into dist/shots/voice-film: what the person sees while they speak.
+ *
  * Quick Order's box (src/main/features/quick-order.ts `drive`) is driven here too, as it sends to
  * the same capture routes: opened on the stand-in screen (never the real one), words typed, Send
  * clicked on its page, once to another app picked in the box; each run checks what the fake Space's
@@ -33,9 +36,10 @@ await buildElectron();
 const tmp = await mkdtemp(join(tmpdir(), "ai-space-voice-"));
 // Two seconds of a voice-like tone at 48 kHz stereo: the drive brings it to 16 kHz mono as a microphone would.
 const wavFile = join(tmp, "speech.wav");
+const seconds = argv.includes("--film") ? 15 : 2;
 {
   const rate = 48_000;
-  const f = new Float32Array(rate * 2 * 2);
+  const f = new Float32Array(rate * 2 * seconds);
   for (let i = 0; i < f.length / 2; i++) {
     const s = 0.25 * Math.sin((2 * Math.PI * 180 * i) / rate) * (0.6 + 0.4 * Math.sin((2 * Math.PI * 3 * i) / rate));
     f[i * 2] = s;
@@ -49,7 +53,7 @@ const wavFile = join(tmp, "speech.wav");
 }
 
 type Note = { route: string; to: string; via: string; fileType?: string };
-type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean; targets?: number; noOrders?: boolean; heard?: string[]; clicks?: string };
+type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean; targets?: number; noOrders?: boolean; heard?: string[]; clicks?: string; results?: string[][]; hold?: number; film?: string };
 
 async function run(name: string, r: Run): Promise<boolean> {
   if (only && !new RegExp(only).test(name)) return true;
@@ -58,6 +62,7 @@ async function run(name: string, r: Run): Promise<boolean> {
   fake.voice.captureFail = r.captureFail ?? [];
   fake.voice.noTargets = !!r.noTargets;
   if (r.heard) Object.assign(fake.voice, { heard: r.heard, corrections: true });
+  if (r.results) Object.assign(fake.voice, { results: r.results, framesPerPartial: 10, corrections: true });
   if (r.targets) fake.voice.targets = captureTargets(r.targets).filter((t) => !r.noOrders || t.id !== "space/order");
   const userData = await mkdtemp(join(tmpdir(), "ai-space-voice-run-"));
   try {
@@ -74,6 +79,8 @@ async function run(name: string, r: Run): Promise<boolean> {
         `--theme=${r.theme ?? "light"}`,
         ...(r.flow ? [`--voice-drive=${r.flow}`, `--voice-wav=${wavFile}`] : []),
         ...(r.clicks ? [`--voice-click=${r.clicks}`] : []),
+        ...(r.hold ? [`--voice-hold=${r.hold}`] : []),
+        ...(r.film ? [`--voice-film=${r.film}`] : []),
         ...(r.cookie ? [`--voice-cookie=${r.cookie}`] : []),
         ...(r.shots ? [`--voice-shots=${r.shots}`] : []),
         ...(r.quickOrder ? [`--quick-order-drive=${r.quickOrder}`] : []),
@@ -110,6 +117,16 @@ if (argv.includes("--shots")) {
   await mkdir(out, { recursive: true });
   for (const theme of ["light", "dark"]) ok = (await run(`overlay shots ${theme}`, { theme, shots: out })) && ok;
   ok = (await run("overlay shots zh", { lang: "zh", shots: out })) && ok;
+} else if (argv.includes("--film")) {
+  const film = join(HERE, "dist", "shots", "voice-film");
+  await rm(film, { recursive: true, force: true });
+  await mkdir(film, { recursive: true });
+  // As Qwen3-ASR sent them for one recording.
+  const results = [
+    ["嗯，明", "嗯，明天早上八", "嗯，明天早上八点开", "嗯，明天早上八点开个会", "嗯，明天早上八点开个会。"],
+    ["不对，是", "不对，是九点", "不对，是九点，然后呢？", "不对，是九点。然后呢？呃，那个", "不对，是九点。然后呢？呃，那个叫上", "不对，是九点。然后呢？呃，那个叫上小王。"],
+  ];
+  ok = await run("said and corrected, word by word", { flow: "field", lang: "zh", voice: { language: "zh" }, results, hold: 12_500, film });
 } else {
   ok = (await run("hold, talk, let go (live)", { flow: "field" })) && ok;
   ok = (await run("a correction said on the way", { flow: "field", voice: { language: "zh" }, heard: ["明天下午3点开个会，不对，是4点。"] })) && ok;

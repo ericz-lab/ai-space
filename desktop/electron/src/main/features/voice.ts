@@ -20,7 +20,7 @@
  * dev/voice-drive.ts runs it): `--voice-drive=field|note|try|toggle` feeds the key down and up and
  * `--voice-wav=<file>` as the microphone, and prints what would be pasted or sent
  * (`[voice] …`), never pasting (`--voice-hold=<ms>` how long the key is held, `--voice-cookie=
- * <name>=<value>` a cookie put in the Space's session first, `--voice-click=<selector>,…` pressed on a correction's card, `tap` a press too short to count);
+ * <name>=<value>` a cookie put in the Space's session first, `--voice-click=<selector>,…` pressed on a correction's card, `--voice-film=<folder>` a picture of the card every 200 ms, `tap` a press too short to count);
  * `--voice-shots=<dir>` saves the overlay in each of its states. With `--desktop-selftest`
  * (src/main/features/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
  * while the microphone is the WAV and nothing is pasted or put on the clipboard.
@@ -32,7 +32,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
 import type { Result } from "../../shared/ipc.ts";
-import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
+import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, REVIEW_MS, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
 import { keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
 import { helps, PERMISSION_HELP, type PermissionHelp } from "../../shared/permission-helper.ts";
@@ -495,6 +495,19 @@ async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, overlay: Voi
     return ctx.flags.screenshot ? app.exit(1) : undefined;
   }
   const holdMs = Number(argValue("voice-hold") ?? 2000);
+  // `--voice-film=<folder>`: the card every 200 ms, until the words have gone.
+  const film = argValue("voice-film");
+  if (film) {
+    const began = Date.now();
+    void (async () => {
+      while (true) {
+        const at = Date.now() - began;
+        const png = flow.busy === "idle" ? null : await overlay.capture();
+        if (png) await writeFile(join(film, `${String(at).padStart(6, "0")}.png`), png);
+        await sleep(200);
+      }
+    })();
+  }
   const key = which === "note" ? settings.notesKey : settings.dictationKey;
   out(`drive ${which}: key ${key}, hold ${holdMs} ms, WAV ${argValue("voice-wav") ?? "(none)"}`);
   if (which === "tap") {
@@ -553,10 +566,11 @@ async function startShots(ctx: Ctx, overlay: VoiceOverlay, dir: string, words: (
     ["starting", { dest: "field", phase: "starting", space, text: "", levels: [], keyCap: fieldCap }],
     ["listening", { dest: "field", phase: "listening", space, text: said, levels, startedAt, keyCap: fieldCap }],
     ["listening-long", { dest: "field", phase: "listening", space, text: Array(6).fill(said).join(zh ? "，" : ", "), levels, startedAt: Date.now() - 84_000, keyCap: fieldCap }],
+    ["listening-corrected", { dest: "field", phase: "listening", space, text: said, live: fixed, levels, startedAt, keyCap: fieldCap }],
     ["transcribing", { dest: "field", phase: "transcribing", space, text: said, levels, startedAt, keyCap: fieldCap }],
-    ["review", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: fixed, checking: false, held: true, round: 1 } }],
-    ["review-off", { dest: "note", phase: "review", space, app: app2, text: "", levels: [], shot: true, review: { doc: toggleMark(fixed, 0), checking: false, held: true, round: 1 } }],
-    ["review-checking", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: { text: zh ? "周末去上海，不对，北京。" : "Ask Tom, sorry, I mean Anna.", marks: [] }, checking: true, held: false, round: 1 } }],
+    ["review", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: fixed, checking: false, held: true, round: 1, ms: REVIEW_MS } }],
+    ["review-off", { dest: "note", phase: "review", space, app: app2, text: "", levels: [], shot: true, review: { doc: toggleMark(fixed, 0), checking: false, held: true, round: 1, ms: REVIEW_MS } }],
+    ["review-checking", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: { text: zh ? "周末去上海，不对，北京。" : "Ask Tom, sorry, I mean Anna.", marks: [] }, checking: true, held: false, round: 1, ms: REVIEW_MS } }],
     ["note-listening", { dest: "note", phase: "listening", space, app: app2, text: said, levels, startedAt, shot: true, keyCap: noteCap }],
     ["note-sending", { dest: "note", phase: "sending", space, app: app2, text: said, levels, startedAt, shot: true }],
     ["note-kept", { dest: "note", phase: "kept", space, app: app2, text: said, levels: [], label: zh ? "口谕 #12" : "Order #12", shot: true }],

@@ -116,9 +116,13 @@ export type Review = {
   held: boolean;
   /** Counts up each time the wait starts again. */
   round: number;
+  /** How long it waits. */
+  ms: number;
 };
-/** How long a corrected text shows before it goes, and how long a model may take to find more. */
+/** How long a corrected text shows before it goes: shorter when the corrections were on show while the person spoke. */
 export const REVIEW_MS = 3000;
+export const SEEN_MS = 1500;
+/** How long a model may take to find more. */
 export const CHECK_MS = 7000;
 /** What the person does on the card. */
 export type ReviewAct = { kind: "toggle"; mark: number } | { kind: "hold"; on: boolean } | { kind: "go" } | { kind: "asSaid" };
@@ -149,6 +153,8 @@ export type OverlayState = {
   app?: string;
   /** The live transcript (the note's words once kept). */
   text: string;
+  /** It with the corrections said so far made, while the person speaks and until all the words are in. */
+  live?: Doc;
   /** When the microphone opened (ms since the epoch). */
   startedAt?: number;
   /** How long the recording may be. */
@@ -189,6 +195,8 @@ export type OverlayView = {
   footer?: string;
   /** The meter becomes a running line. */
   progress: boolean;
+  /** The words as they come, with the corrections drawn into them. */
+  live?: Piece[];
   /** The corrections, drawn into the words, with what can be done about them. */
   review?: { pieces: Piece[]; off: { mark: number; label: string; old: string; now: string }[]; undo: string; go: string; asSaid?: string; checking: boolean; held: boolean; round: number; ms: number };
 };
@@ -270,7 +278,7 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
   if (s.phase === "note") return { ...base, tone: "warn", words: s.message ?? "", placeholder: false, dim: false, progress: false };
   if (s.phase === "kept") return { ...base, tone: "ok", badge: w.kept(s.app ?? "", s.label, !!s.shot), words: tailUnits(s.text), placeholder: false, dim: false, progress: false };
   if (s.phase === "review" && s.review) {
-    const { doc, checking, held, round } = s.review;
+    const { doc, checking, held, round, ms } = s.review;
     const on = doc.marks.some((m) => m.on);
     return {
       ...base,
@@ -289,7 +297,7 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
         checking,
         held,
         round,
-        ms: REVIEW_MS,
+        ms,
       },
     };
   }
@@ -314,6 +322,7 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
     tone: note ? "note" : "field",
     words: words || w.speakNow,
     placeholder: !words,
+    ...(s.live?.text ? { live: pieces(s.live) } : {}),
     dim: !live,
     ...(live && s.keyCap && !s.toggle ? { keyCap: s.keyCap } : {}),
     footer,
