@@ -20,7 +20,7 @@
  * dev/voice-drive.ts runs it): `--voice-drive=field|note|try|toggle` feeds the key down and up and
  * `--voice-wav=<file>` as the microphone, and prints what would be pasted or sent
  * (`[voice] …`), never pasting (`--voice-hold=<ms>` how long the key is held, `--voice-cookie=
- * <name>=<value>` a cookie put in the Space's session first, `tap` a press too short to count);
+ * <name>=<value>` a cookie put in the Space's session first, `--voice-click=<selector>,…` pressed on a correction's card, `tap` a press too short to count);
  * `--voice-shots=<dir>` saves the overlay in each of its states. With `--desktop-selftest`
  * (src/main/features/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
  * while the microphone is the WAV and nothing is pasted or put on the clipboard.
@@ -450,7 +450,7 @@ export const voiceFeature: Feature = {
     });
 
     if (driveShots) return void startShots(ctx, overlay, driveShots, words, out);
-    if (driveFlow) return void startDrive(ctx, hook, flow, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
+    if (driveFlow) return void startDrive(ctx, hook, flow, overlay, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
     if (selftest) out(`keys: session ${session}, ${portal ? "the portal's shortcuts" : hookDry ? "fed by the drive (no native hook)" : "the native hook"}; notes ${settings.notes ? `on (${settings.notesKey})` : "off"}`);
 
     if (selftest) selftestHooks.voice = { feed: (code, down) => hook.feed(code, down), busy: () => flow.busy, listening: () => flow.listening, mechanism: () => (portal ? "portal" : hookDry ? "drive" : "hook") };
@@ -473,7 +473,7 @@ async function whenReady(ctx: Ctx, ms = 15_000): Promise<boolean> {
   return false;
 }
 
-async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, s: VoiceSettings, which: string, out: (l: string) => void, toggle: () => void, setSettings: (s: VoiceSettings) => void): Promise<void> {
+async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, overlay: VoiceOverlay, s: VoiceSettings, which: string, out: (l: string) => void, toggle: () => void, setSettings: (s: VoiceSettings) => void): Promise<void> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const settings = { ...s, dictation: true, notes: true, notesKey: s.notesKey === s.dictationKey ? holdKeys(ctx.platform, "notes").find((k) => k !== s.dictationKey)! : s.notesKey };
   setSettings(settings);
@@ -515,6 +515,19 @@ async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, s: VoiceSett
     hook.feed(HOOK_CODE[key], true);
     await sleep(holdMs);
     hook.feed(HOOK_CODE[key], false);
+  }
+  // `--voice-click=<selector>,…`: pressed one after the other on the card of a correction.
+  const clicks = argValue("voice-click")?.split(",") ?? [];
+  const review = Date.now() + 10_000;
+  while (clicks.length && flow.busy !== "review" && Date.now() < review) await sleep(50);
+  for (const c of clicks) {
+    await sleep(400);
+    out(`click ${c}: ${await overlay.click(c)}`);
+  }
+  if (clicks.length) {
+    await sleep(3600);
+    out(`the pointer still on the card: ${flow.busy}`);
+    if (flow.busy === "review") await overlay.click(".vo-go");
   }
   const end = Date.now() + 20_000;
   while (flow.busy !== "idle" && Date.now() < end) await sleep(100);

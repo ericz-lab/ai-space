@@ -182,6 +182,17 @@ export class VoiceOverlay {
     return (await this.win.webContents.capturePage()).toPNG();
   }
 
+  /** The pointer moved onto a part of the card, and pressed there (the developer drive): false when it is not drawn. */
+  async click(selector: string): Promise<boolean> {
+    const wc = this.win?.webContents;
+    if (!wc) return false;
+    const at: { x: number; y: number } | null = await wc.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null; })()`);
+    if (!at) return false;
+    wc.sendInputEvent({ type: "mouseMove", ...at });
+    for (const type of ["mouseDown", "mouseUp"] as const) wc.sendInputEvent({ type, ...at, button: "left", clickCount: 1 });
+    return true;
+  }
+
   dispose(): void {
     this.win?.destroy();
   }

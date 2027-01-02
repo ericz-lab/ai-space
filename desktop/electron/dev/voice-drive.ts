@@ -49,7 +49,7 @@ const wavFile = join(tmp, "speech.wav");
 }
 
 type Note = { route: string; to: string; via: string; fileType?: string };
-type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean; targets?: number; noOrders?: boolean; heard?: string[] };
+type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean; targets?: number; noOrders?: boolean; heard?: string[]; clicks?: string };
 
 async function run(name: string, r: Run): Promise<boolean> {
   if (only && !new RegExp(only).test(name)) return true;
@@ -73,6 +73,7 @@ async function run(name: string, r: Run): Promise<boolean> {
         `--lang=${r.lang ?? "en"}`,
         `--theme=${r.theme ?? "light"}`,
         ...(r.flow ? [`--voice-drive=${r.flow}`, `--voice-wav=${wavFile}`] : []),
+        ...(r.clicks ? [`--voice-click=${r.clicks}`] : []),
         ...(r.cookie ? [`--voice-cookie=${r.cookie}`] : []),
         ...(r.shots ? [`--voice-shots=${r.shots}`] : []),
         ...(r.quickOrder ? [`--quick-order-drive=${r.quickOrder}`] : []),
@@ -112,6 +113,8 @@ if (argv.includes("--shots")) {
 } else {
   ok = (await run("hold, talk, let go (live)", { flow: "field" })) && ok;
   ok = (await run("a correction said on the way", { flow: "field", voice: { language: "zh" }, heard: ["明天下午3点开个会，不对，是4点。"] })) && ok;
+  ok = (await run("a correction taken back with a click", { flow: "field", voice: { language: "zh" }, heard: ["明天下午3点开个会，不对，是4点。"], clicks: ".vo-struck s" })) && ok;
+  ok = (await run("a correction taken back, and made after all", { flow: "field", voice: { language: "zh" }, heard: ["明天下午3点开个会，不对，是4点。"], clicks: ".vo-struck s,.vo-off button" })) && ok;
   ok = (await run("a tap does nothing", { flow: "tap" })) && ok;
   ok = (await run("no live socket: the clip", { flow: "field", speech: "clip" })) && ok;
   ok = (await run("speech not set up on the Space", { flow: "field", speech: "none" })) && ok;
