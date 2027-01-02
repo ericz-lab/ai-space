@@ -71,6 +71,8 @@ final class PhoneWidgetReader {
         reading[space.id] = task
         let outcome = await task.value
         reading[space.id] = nil
+        // A touch ended it: the Space did not fail.
+        if task.isCancelled { return outcome }
         failed[space.id] = outcome == .read ? nil : (outcome, now())
         return outcome
     }
@@ -100,7 +102,7 @@ final class PhoneWidgetReader {
         guard let space = saved.first(where: { $0.id == pick.space }) else { return (.spaceGone, nil, false) }
         if (try? session(space)) != nil, let kept = store.content(space.id), kept.isJustTouched(pick.widget, now()), let widget = kept.widget(pick.widget) {
             let (state, note) = shown(widget, in: kept)
-            return (state, note, kept.isDue)
+            return (state, note, !kept.isNew(now()))
         }
         let (outcome, content) = await content(space)
         switch outcome {
@@ -152,6 +154,9 @@ final class PhoneWidgetReader {
         guard let touched = PhoneWidgetRules.current(action, done: done, in: widget) else { return settle() }
         // Before it goes: iOS may end this process while it waits, and the next one is to ask what became of it.
         try? store.send(pick.widget, at: now(), in: space.id, of: content.born)
+        // iOS makes the timelines of a widget one after the other: one that waits for a slow read keeps back the one
+        // that draws the tick, for an answer from before the touch.
+        reading[space.id]?.cancel()
         do {
             let path = WidgetRequest.path(app: widget.app, name: widget.name, "action")
             let (status, data) = try await post(space, path, WidgetRequest.actionBody(touched))

@@ -389,6 +389,25 @@ struct PhoneWidgetReaderTests {
         #expect(!desk.isTicked)
     }
 
+    @Test func aTouchWaitsForNoReadThatHangs() async throws {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.time += 600
+        desk.answer = { try await Task.sleep(for: .seconds(30)); return list(todo()) }
+        async let waiting = desk.state()
+        while desk.reads < 2 { await Task.yield() }
+        await desk.reader.send("one", done: false, from: desk.pick)
+        guard case .card = await waiting else { return #expect(Bool(false)) }
+        #expect(desk.isTicked)
+        let drawn = await desk.reader.state(desk.pick)
+        #expect(drawn.isUnasked && desk.reads == 2)
+        // The Space did not fail, and is asked a minute later.
+        desk.time += 60
+        desk.answer = { list(todo(done: true)) }
+        #expect(await !desk.reader.state(desk.pick).isUnasked)
+        #expect(desk.reads == 3)
+    }
+
     @Test func nothingIsSentWithoutASignIn() async {
         let desk = Desk()
         _ = await desk.state()
