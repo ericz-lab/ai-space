@@ -5,7 +5,8 @@ import java.net.URI
 /**
  * The hostnames that belong to one Space: the panel's origin, the page origin of every app
  * that runs a service there or on a peer, and, when the Space routes app hostnames itself,
- * every HTTPS host under its domain (docs/router.md). Pages on these stay in the app and share
+ * every HTTPS host under its domain (docs/router.md). A Space on this phone has its installed apps at
+ * `<app>.localhost`, on the port of its package gateway. Pages on these stay in the app and share
  * the Space's web session. Anything else is another site, a link app's page included (a tile
  * that points at documentation or a repository elsewhere): it opens in the browser, where the
  * operator's own logins for that site are.
@@ -15,12 +16,15 @@ class SpaceHosts private constructor(
     val domain: String?,
     /** The Space's own address at a relay, whose apps are each one name below it on the same port. */
     private val entry: URI? = null,
+    /** Whether the Space is on this phone. */
+    private val local: Boolean = false,
 ) {
 
     fun contains(url: URI): Boolean {
         val origin = origin(url) ?: return false
         if (origin in origins) return true
         entry?.let { return isApp(url, it) }
+        if (isLocalApp(url)) return true
         val domain = domain ?: return false
         if (Urls.scheme(url) != "https") return false
         val host = Urls.host(url) ?: return false
@@ -29,7 +33,11 @@ class SpaceHosts private constructor(
         return host == domain || host.endsWith(".$domain")
     }
 
-    override fun equals(other: Any?) = other is SpaceHosts && other.origins == origins && other.domain == domain && other.entry == entry
+    /** Whether an address is at a host the Space on this phone gives an installed app (src/space/packages/gateway.ts). */
+    private fun isLocalApp(url: URI): Boolean = local && Urls.scheme(url) == "http" && url.rawUserInfo == null &&
+        Urls.host(url)?.let { it.endsWith(".localhost") && TicketHosts.isAppName(it.removeSuffix(".localhost")) } == true
+
+    override fun equals(other: Any?) = other is SpaceHosts && other.origins == origins && other.domain == domain && other.entry == entry && other.local == local
     override fun hashCode() = origins.hashCode() * 31 + (domain?.hashCode() ?: 0)
     override fun toString() = "SpaceHosts(origins=$origins, domain=$domain)"
 
@@ -42,7 +50,8 @@ class SpaceHosts private constructor(
             val kept = if (!d.isNullOrEmpty() && Urls.scheme(space) == "https" && host != null &&
                 (host == d || host.endsWith(".$d"))
             ) d else null
-            return SpaceHosts(origins, kept)
+            val local = Urls.scheme(space) == "http" && host != null && ConnectionRules.isLoopback(host)
+            return SpaceHosts(origins, kept, local = local)
         }
 
         /**

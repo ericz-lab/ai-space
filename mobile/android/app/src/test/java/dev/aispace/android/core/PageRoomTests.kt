@@ -47,6 +47,7 @@ class PageRoomTests {
     }
 
     @Test fun `a failure says whose it is`() {
+        assertEquals(PageFault.stopped, PageFault.of(isOffline = true, isPaired = false, verifiesSpace = false, isBeside = true))
         assertEquals(PageFault.offline, PageFault.of(isOffline = true, isPaired = true, verifiesSpace = true))
         assertEquals(PageFault.computer, PageFault.of(isOffline = false, isPaired = true, verifiesSpace = true))
         assertEquals(PageFault.space, PageFault.of(isOffline = false, isPaired = false, verifiesSpace = true))

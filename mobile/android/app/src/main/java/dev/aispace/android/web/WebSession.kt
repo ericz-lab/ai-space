@@ -100,6 +100,8 @@ class WebSession(
     background: Int? = null,
     /** The way of a paired Space, null for one saved by its address: what the page needs over any network. */
     private val remote: Remote? = null,
+    /** A page of something else that runs on this phone ([LocalPages][dev.aispace.android.core.LocalPages]); [profile] is then not the Space's. */
+    val isBeside: Boolean = false,
     /** The Space's hostnames as of now; read on every navigation, so a refreshed catalogue applies at once. */
     val hosts: () -> SpaceHosts,
 ) {
@@ -973,7 +975,8 @@ class WebSession(
                 shouldDownload = false,
                 fromConnectionPage = showsSpacePage,
             )
-            return when (MobileNavigation.decide(navigation, list, space)) {
+            // What runs beside the Space has no page of the Space in its own storage.
+            return when (MobileNavigation.decide(navigation, list, if (isBeside) home else space)) {
                 NavigationDecision.allow -> false
                 NavigationDecision.download, NavigationDecision.cancel -> true
                 NavigationDecision.openExternally -> {
@@ -1171,7 +1174,7 @@ class WebSession(
             val wanted = request.resources.filter {
                 it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
             }
-            if (origin == null || wanted.isEmpty() || destroyed) return request.deny()
+            if (origin == null || wanted.isEmpty() || destroyed || isBeside) return request.deny()
             if (hosts().contains(origin)) return grant(request, wanted)
             if (wanted != listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return request.deny()
             scope.launch { if (isOpenedApp(origin)) grant(request, wanted) else request.deny() }

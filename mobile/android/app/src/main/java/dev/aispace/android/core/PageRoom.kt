@@ -46,6 +46,8 @@ object PageTone {
 
 /** What a page that did not load says for itself. */
 enum class PageFault {
+    /** What ran on this phone beside the Space does not any more ([LocalPages]); no network has a part in it. */
+    stopped,
     /** Not the Space's fault, and nothing to do about there. */
     offline,
     /** The computer of a Space reached by a code. */
@@ -56,7 +58,8 @@ enum class PageFault {
     page;
 
     companion object {
-        fun of(isOffline: Boolean, isPaired: Boolean, verifiesSpace: Boolean): PageFault = when {
+        fun of(isOffline: Boolean, isPaired: Boolean, verifiesSpace: Boolean, isBeside: Boolean = false): PageFault = when {
+            isBeside -> stopped
             isOffline -> offline
             isPaired -> computer
             verifiesSpace -> space
