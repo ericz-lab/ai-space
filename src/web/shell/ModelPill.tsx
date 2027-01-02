@@ -66,7 +66,7 @@ const readHarness = (): HarnessKind | null => {
 /** The harness the next API model runs on: the one in force, else the person's last, else the machine's own first choice. */
 export function harnessNow(now: string, gateway: GatewayChoices, last: HarnessKind | null): HarnessKind {
   const there = (k: HarnessKind | null | undefined) => (k && k !== gateway.missing ? k : undefined);
-  return there(harnessOf(now, gateway)) ?? there(last) ?? harnessOf(gateway.models[0]?.value ?? "", gateway) ?? "space-harness";
+  return there(harnessOf(now, gateway)) ?? there(last) ?? harnessOf((gateway.models.find((m) => !m.only) ?? gateway.models[0])?.value ?? "", gateway) ?? "space-harness";
 }
 
 /** A gateway's model nobody picked, on the harness the person had last; anything else as it is. */

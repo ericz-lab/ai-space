@@ -173,6 +173,8 @@ test("a model that only ai-space's own harness can run stays on it, and is not f
   expect(items("space_harness/anthropic/claude-opus-5-6", "space_harness").at(-1)!.disabled).toBe(false);
   expect(items(gpt).find((i) => i.key === "harness")!.sub!.items.map((i) => [i.says, !!i.disabled, !!i.selected])).toEqual([["talk.runBuiltIn", false, true], ["talk.runNotThis", true, false]]);
   expect(onLastHarness(gpt, of, "claude-code")).toBe(gpt);
+  // Listed first, it does not choose the harness of the others.
+  expect(harnessNow("", { ...of, models: of.models.toReversed() }, null)).toBe("claude-code");
   expect(whyNot("model_gateway/oa/gpt-6-sol", [], of)).toBe("models.savedMissing");
   expect(whyNot(gpt, [], of)).toBeNull();
 });
