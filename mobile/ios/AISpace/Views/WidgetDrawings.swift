@@ -248,6 +248,8 @@ struct GaugeScale: View {
 struct TanksView: View {
     let block: WidgetBlock
     var small = false
+    /// Of a tank that stands above its words.
+    var height: CGFloat = 63
 
     var body: some View {
         HStack(alignment: .bottom, spacing: small ? 10 : 8) {
@@ -265,7 +267,7 @@ struct TanksView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     VStack(spacing: 2) {
-                        TankShape(tank: tank).frame(width: 48, height: 63)
+                        TankShape(tank: tank).frame(width: height * 48 / 63, height: height)
                         Text(verbatim: name).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                         Text(verbatim: value ?? WidgetBlock.noData).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value == nil ? Color.secondary : Theme.text).lineLimit(1)
                     }

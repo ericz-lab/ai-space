@@ -47,6 +47,8 @@ targets:
       - target: SwiftTerm
       - target: ShareExtension
         embed: true
+      - target: WidgetExtension
+        embed: true
     settings:
       base:
         PRODUCT_NAME: AISpace
@@ -89,6 +91,52 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+    attributes:
+      SystemCapabilities:
+        com.apple.ApplicationGroups.iOS:
+          enabled: 1
+  # The Home Screen widget. Like the share extension it compiles the shared sources it needs, and no more.
+  WidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WidgetExtension
+        excludes: [Info.plist, WidgetExtension.entitlements]
+      - path: AISpace/Core/CatalogWidget.swift
+      - path: AISpace/Core/PhoneWidget.swift
+      - path: AISpace/Core/PhoneWidgetStore.swift
+      - path: AISpace/Core/ScreenshotRules.swift
+      - path: AISpace/Core/SharedCaptureStore.swift
+      - path: AISpace/Core/ThemePrefs.swift
+      - path: AISpace/Core/WidgetBlocks.swift
+      - path: AISpace/Core/WidgetInteract.swift
+      - path: AISpace/Core/WidgetLayout.swift
+      - path: AISpace/Live/PhoneWidgetIntent.swift
+      - path: AISpace/Live/PhoneWidgetReader.swift
+      - path: AISpace/Live/ShareAccess.swift
+      - path: AISpace/Views/PhoneWidgetView.swift
+      - path: AISpace/Views/ThemeTokens.swift
+      - path: AISpace/Views/WidgetDrawings.swift
+      - path: AISpace/Resources
+        includes: ["**/*.strings"]
+        buildPhase: resources
+      - path: AISpace/Shared/Connection.swift
+      - path: AISpace/Shared/DesktopRules.swift
+      - path: AISpace/Shared/SpaceAPI.swift
+      - path: AISpace/Shared/SpaceModels.swift
+      - path: AISpace/Shared/SpaceCheck.swift
+      - path: AISpace/Shared/ChatImage.swift
+      - path: AISpace/Shared/ChatStream.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ai-space.ios.widgets
+        INFOPLIST_FILE: WidgetExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: WidgetExtension/WidgetExtension.entitlements
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
