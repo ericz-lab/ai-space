@@ -133,6 +133,8 @@ class SpaceApi(
     private val isRemote: Boolean = false,
     /** How long each try of a remote read waits, in milliseconds (tests shorten it). */
     private val readEnds: LongArray = WeakNetwork.readEnds,
+    /** A write that may have arrived is never sent again: always so for a remote Space, and for an action that undoes itself when it comes twice. */
+    private val sendsOnce: Boolean = isRemote,
 ) {
     /** The Space's origin, `scheme://host[:port]/`. */
     val base: URI = ConnectionRules.origin(base) ?: base
@@ -453,7 +455,7 @@ class SpaceApi(
     /** OkHttp sends a request again by itself when its connection breaks; one that may have arrived must not be. */
     private fun once(request: Request): Request {
         val body = request.body ?: return request
-        if (!isRemote) return request
+        if (!sendsOnce) return request
         return request.newBuilder().method(request.method, object : RequestBody() {
             override fun contentType() = body.contentType()
             override fun contentLength() = body.contentLength()
