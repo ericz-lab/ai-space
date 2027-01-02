@@ -26,7 +26,7 @@ struct PhoneWidgetStore {
     private struct File: Codable {
         var born = UUID()
         var readAt: Date
-        /// Since when the Space is to be asked again.
+        /// Since when the Space is to be asked again: a read from before that is no answer to it.
         var due: Date?
         /// Touches on their way; one that is still here when its process has ended has no answer.
         var sent: [String: Date] = [:]
@@ -45,27 +45,30 @@ struct PhoneWidgetStore {
 
     /// Takes an answer of `GET /api/widgets`; false when it is none. `allowed` is asked with the file held, so that
     /// nothing is written for a Space the person signed out of while the answer was on its way. `before`: the content
-    /// there was when it was asked for, which must not have been removed since.
+    /// there was when it was asked for, which must not have been removed since. `asked`: when that was; what a touch
+    /// brought after it is newer.
     @discardableResult
-    func save(_ body: Data, at now: Date, for space: UUID, after before: UUID? = nil, allowed: () -> Bool = { true }) throws -> Bool {
+    func save(_ body: Data, at now: Date, asked: Date? = nil, for space: UUID, after before: UUID? = nil, allowed: () -> Bool = { true }) throws -> Bool {
         guard let all = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["widgets"] as? [[String: Any]] else { return false }
         // The Home Screen draws lists; a widget that is a page of its app is none.
         var widgets = all.filter { $0["kind"] as? String == "items" }
         try change(space) { old in
             guard allowed(), before == nil || old?.born == before else { return nil }
             guard let old else { return File(readAt: now, widgets: try JSONSerialization.data(withJSONObject: widgets)) }
+            let asked = asked ?? now
             var file = old
             file.readAt = now
             file.kept = [:]
             let last = Self.objects(old.widgets)
             for (i, w) in widgets.enumerated() {
                 guard let id = w["id"] as? String else { continue }
-                guard w["ok"] as? Bool == false, let before = last.first(where: { $0["id"] as? String == id }), before["ok"] as? Bool != false else { continue }
+                let isTouched = old.kept[id].map { $0 > asked } ?? false
+                guard isTouched || w["ok"] as? Bool == false, let before = last.first(where: { $0["id"] as? String == id }), before["ok"] as? Bool != false else { continue }
                 widgets[i] = before
                 file.kept[id] = old.kept[id] ?? old.readAt
             }
-            file.due = nil
-            file.sent = [:]
+            if let due = old.due, due <= asked { file.due = nil }
+            file.sent = old.sent.filter { $0.value > asked }
             file.notes = old.notes.filter { $0.value.ends > now }
             file.widgets = try JSONSerialization.data(withJSONObject: widgets)
             return file

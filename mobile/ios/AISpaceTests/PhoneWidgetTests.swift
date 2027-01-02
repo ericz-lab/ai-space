@@ -336,6 +336,36 @@ struct PhoneWidgetReaderTests {
         #expect(desk.reads == 2 && desk.isTicked)
     }
 
+    @Test func aReadFromBeforeATouchDoesNotUndoIt() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.time += 600
+        desk.answer = {
+            let old = list(todo())
+            desk.time += 2
+            await desk.reader.send("one", done: false, from: desk.pick)
+            desk.time += 2
+            return old
+        }
+        _ = await desk.state()
+        #expect(desk.isTicked)
+
+        // Nor does it settle a touch that brought no answer.
+        desk.time += 600
+        desk.reply = { throw URLError(.timedOut) }
+        desk.answer = {
+            desk.time += 2
+            await desk.reader.send("one", done: true, from: desk.pick)
+            desk.time += 2
+            return list(todo(done: true))
+        }
+        _ = await desk.state()
+        desk.time += 60
+        desk.answer = { list(todo()) }
+        _ = await desk.state()
+        #expect(!desk.isTicked)
+    }
+
     @Test func nothingIsSentWithoutASignIn() async {
         let desk = Desk()
         _ = await desk.state()

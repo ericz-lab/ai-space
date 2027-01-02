@@ -76,11 +76,11 @@ final class PhoneWidgetReader {
     }
 
     private func ask(_ space: Connection) async -> Outcome {
-        let before = store.content(space.id)?.born
+        let before = store.content(space.id)?.born, asked = now()
         do {
             let body = try await get(space)
             // A sign-out meanwhile took the content away, and it stays away, also when someone signed in again since.
-            let taken = try store.save(body, at: now(), for: space.id, after: before) { (try? session(space)) != nil }
+            let taken = try store.save(body, at: now(), asked: asked, for: space.id, after: before) { (try? session(space)) != nil }
             if (try? session(space)) == nil { return .signedOut }
             return taken ? .read : .unreachable
         } catch is Unpaired {
