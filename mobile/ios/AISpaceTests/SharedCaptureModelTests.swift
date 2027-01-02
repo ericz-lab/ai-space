@@ -163,5 +163,14 @@ import AppKit
         try ShareAccess.clear(first)
         #expect(try ShareAccess.cookies(for: first).isEmpty)
     }
+
+    @Test func theSignInOfASpaceWithoutTLSIsSentToIt() throws {
+        let home = Connection(name: "Home", url: URL(string: "http://192.168.1.20:8700")!)
+        defer { try? ShareAccess.clear(home) }
+        let cookie = try #require(HTTPCookie(properties: [.name: "session", .value: "fixture", .domain: "192.168.1.20", .path: "/"]))
+        try ShareAccess.publish([cookie], for: home)
+        let restored = try ShareAccess.cookies(for: home)
+        #expect(Cookies.matching(restored, for: home.url.appendingPathComponent("api/capture/image")).map(\.name) == ["session"])
+    }
     #endif
 }

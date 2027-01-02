@@ -32,11 +32,12 @@ enum ShareAccess {
                 HTTPCookiePropertyKey.value.rawValue: cookie.value,
                 HTTPCookiePropertyKey.domain.rawValue: cookie.domain,
                 HTTPCookiePropertyKey.path.rawValue: cookie.path,
-                HTTPCookiePropertyKey.secure.rawValue: cookie.isSecure ? "TRUE" : "FALSE",
                 HTTPCookiePropertyKey.version.rawValue: String(cookie.version)
             ]
             if let expires = cookie.expiresDate { values[HTTPCookiePropertyKey.expires.rawValue] = expires }
             if cookie.isHTTPOnly { values["HttpOnly"] = "TRUE" }
+            // Any value at all, "FALSE" too, keeps a cookie from a Space at home that is reached without TLS.
+            if cookie.isSecure { values[HTTPCookiePropertyKey.secure.rawValue] = "TRUE" }
             return values
         }
         let data = try PropertyListSerialization.data(fromPropertyList: properties, format: .binary, options: 0)
