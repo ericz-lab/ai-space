@@ -21,7 +21,7 @@ const machine: MachineCell = { machine: "", runtime: "claude", kind: "claude-cod
 const permissions: PermissionsView = { ok: true, space: { ...DEFAULT_POLICY, from: { level: SPACE, children: SPACE, apps: SPACE, machines: SPACE } }, exceptions: [], choices: [], machines: [] };
 const inventory: { machines: MachineInventory[] } = { machines: [{ machine: "", via: "local", reachable: true, clis: [cli] }] };
 const gateway: GatewayInfo = { file: "gateway.yaml", exists: false, answers: false, providers: [], groups: {}, tiers: {}, models: [], imageModels: [], textModels: [], asrModels: [], ttsModels: [], presets: [], runtimes: [], offer: { claude: false } };
-const gatewaySpeech: GatewaySpeechInfo = { file: "providers.yaml", exists: false, source: "builtin", custom: [], order: { asr: [], tts: [] }, providers: [] };
+const gatewaySpeech: GatewaySpeechInfo = { file: "providers.yaml", exists: false, source: "builtin", custom: [], order: { asr: [], tts: [], live: [] }, providers: [] };
 const feedback: FeedbackView = {
   settings: { enabled: true, appsDefault: true, apps: {}, mode: "later", machine: "", model: "claude:advanced", effort: "high", errors: false } as FeedbackView["settings"],
   apps: [],
