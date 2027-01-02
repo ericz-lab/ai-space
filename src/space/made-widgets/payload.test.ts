@@ -81,6 +81,9 @@ describe("a made widget's content", () => {
       [{ items: Array.from({ length: 21 }, () => ({ text: "x" })) }, "items holds at most 20"],
       [{ ...status({}), asOf: "today" }, "asOf must be an instant"],
       [{ ...status({}), staleAfter: "1h" }, "staleAfter must be a number of seconds"],
+      // JSON's 1e999 is Infinity here, and would be kept as null.
+      [{ ...status({}), staleAfter: JSON.parse("1e999") as unknown }, "staleAfter must be a number of seconds"],
+      [{ ...status({}), staleAfter: 1e306 }, "staleAfter must be a number of seconds"],
       [{ items: [{ text: "x" }], note: "x".repeat(MAX_PAYLOAD_BYTES) }, "the content must be at most 32 KiB"],
     ];
     for (const [payload, message] of cases) expect(why(payload)).toContain(message);

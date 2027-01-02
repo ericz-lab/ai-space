@@ -225,7 +225,7 @@ export function checkPayload(content: unknown): MadePayload {
   if (given(raw.views)) out.views = views(raw.views);
   if (!out.items && !out.blocks?.length && !out.views) refuse("the content needs blocks, views or items");
   if (given(raw.asOf)) out.asOf = isInstant(raw.asOf) ? raw.asOf : refuse("asOf must be an instant with its offset or Z, such as 2026-12-08T09:00:00+09:00: when the data was read");
-  if (given(raw.staleAfter)) out.staleAfter = typeof raw.staleAfter === "number" && raw.staleAfter > 0 ? raw.staleAfter : refuse("staleAfter must be a number of seconds above 0");
+  if (given(raw.staleAfter)) out.staleAfter = typeof raw.staleAfter === "number" && raw.staleAfter > 0 && Number.isFinite(raw.staleAfter * 1000) ? raw.staleAfter : refuse("staleAfter must be a number of seconds above 0");
   return out;
 }
 

@@ -150,7 +150,7 @@ describe("made widgets", () => {
   test("a check in two views is one check; views give the card its blocks", async () => {
     const { make, service } = made();
     const block = list({ id: "a" }).blocks;
-    const id = await make({ views: [{ id: "today", label: "Today", blocks: block }, { id: "all", label: "All", blocks: [...block, ...list({ id: "b" }).blocks] }], asOf: "2026-12-07T10:00:00+09:00", staleAfter: 60 });
+    const id = await make({ views: [{ id: "today", label: "Today", blocks: block }, { id: "all", label: "All", blocks: [...block, ...list({ id: "b" }).blocks] }], asOf: "2026-12-07T10:00:00+09:00", staleAfter: 60.0004 });
     service.act(id, "a");
     const [w] = service.views();
     if (!w?.ok) throw new Error("not ok");

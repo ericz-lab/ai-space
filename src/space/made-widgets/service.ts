@@ -166,7 +166,7 @@ function view(row: MadeRow): WidgetView {
     ...(blocks ? { blocks } : {}),
     ...(p.views ? { views: p.views } : {}),
     asOf: p.asOf ?? new Date(row.kept.at).toISOString(),
-    ...(p.staleAfter ? { staleAfterMs: p.staleAfter * 1000 } : {}),
+    ...(p.staleAfter ? { staleAfterMs: Math.round(p.staleAfter * 1000) } : {}),
   };
 }
 
