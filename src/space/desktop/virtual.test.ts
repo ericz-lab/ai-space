@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type LinuxProbeAnswer, linuxProbe } from "./helper.ts";
-import { REAL_SESSION_ERROR, VIRTUAL_UNIT, type VirtualRun, virtualScreen } from "./virtual.ts";
+import { REAL_SESSION_ERROR, VIRTUAL_UNIT, type VirtualRun, seatEnv, virtualScreen } from "./virtual.ts";
 
 // systemctl, busctl and systemd-run scripted: the unit's state, who owns Mutter's name, and what a start does.
 function systemd(o: { active?: boolean; pid?: number; owner?: number | null; startCode?: number; startOut?: string; ownsAfterPolls?: number; dies?: boolean } = {}) {
@@ -35,6 +35,21 @@ function systemd(o: { active?: boolean; pid?: number; owner?: number | null; sta
 }
 const SIZE = { width: 1920, height: 1080 };
 const fast = { size: SIZE, waitMs: 100, pollMs: 10, xwayland: true, sleep: (ms: number) => Bun.sleep(ms) };
+
+describe("the display of the person logged in", () => {
+  const env = (out: string, code = 0): VirtualRun => async () => ({ code, out });
+
+  test("comes from the user's systemd over the Server's own environment, which may predate the login", async () => {
+    const r = await seatEnv("x11", { PATH: "/bin", DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0" }, env("HOME=/home/eric\nDISPLAY=:1\nXAUTHORITY=/run/user/1000/gdm/Xauthority\nXDG_SESSION_TYPE=x11\n"));
+    expect(r).toEqual({ PATH: "/bin", DISPLAY: ":1", XAUTHORITY: "/run/user/1000/gdm/Xauthority", XDG_SESSION_TYPE: "x11" });
+    const w = await seatEnv("wayland", { PATH: "/bin" }, env("DISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\n"));
+    expect(w).toEqual({ PATH: "/bin", DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "wayland" });
+  });
+
+  test("without an answer the Server's own stands", async () => {
+    expect(await seatEnv("x11", { DISPLAY: ":0" }, env("", 1))).toEqual({ DISPLAY: ":0", XDG_SESSION_TYPE: "x11" });
+  });
+});
 
 describe("the virtual screen", () => {
   test("a unit already up and owning Mutter's name is reused, nothing started", async () => {

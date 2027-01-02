@@ -49,11 +49,14 @@ describe("a machine's state", () => {
   test("a locked screen says whether the host unlocks it, and still connects", () => {
     expect(machineState(m(), st({ locked: true, unlock: true }))).toBe("lockedAuto");
     expect(machineState(m(), st({ locked: true }))).toBe("lockedManual");
+    expect(machineState(m(), st({ locked: true, lockShown: true }))).toBe("lockedShown");
+    expect(machineState(m(), st({ locked: true, lockShown: true, unlock: true }))).toBe("lockedAuto");
     expect(machineState(m(), st({ locked: false }))).toBe("ready");
     expect(machineState(m(), st({ locked: null }))).toBe("ready");
     // A peer whose status did not answer: the machine list's word stands.
     expect(machineState(m({ peer: "box" }))).toBe("ready");
     expect(connectable("lockedManual")).toBe(true);
+    expect(connectable("lockedShown")).toBe(true);
     expect(connectable("off")).toBe(false);
     expect(connectable("unsupported")).toBe(false);
   });

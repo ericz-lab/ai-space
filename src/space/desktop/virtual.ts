@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { parseProps } from "./screen-lock.ts";
+import { parseProps, type SeatType } from "./screen-lock.ts";
 
 /**
  * The virtual screen (docs/desktop.md#a-virtual-desktop): on a Linux machine where nobody is logged in
@@ -12,9 +12,10 @@ import { parseProps } from "./screen-lock.ts";
  * session and outlive an ai-space restart or deploy. `ensure()` reuses the unit when it is up, starts it
  * otherwise and waits (bounded) for `org.gnome.Mutter.RemoteDesktop` on the session bus.
  *
- * It never attaches to a person's own session: the name must be owned by our unit's main process. When
- * someone else owns it (a real GNOME session of this user), no second shell is started and `ensure()`
- * says to turn the setting off.
+ * It never attaches to a person's own session: the name must be owned by our unit's main process. While a
+ * person is logged in at the machine the service shows that session instead and does not come here
+ * (service.ts); when logind tells of none and someone else owns the name all the same, no second shell is
+ * started and `ensure()` says so. `seatEnv()` is where that person's display is.
  *
  * Every command goes through `run`, injectable as in screen-lock.ts, so the logic is tested without Linux.
  */
@@ -42,7 +43,27 @@ const START_WAIT_MS = 15_000;
 const POLL_MS = 250;
 
 export const REAL_SESSION_ERROR =
-  "this machine has a real GNOME session for this user (org.gnome.Mutter.RemoteDesktop is on the session bus and not ai-space's virtual screen); turn SPACE_DESKTOP_VIRTUAL off to share that screen instead";
+  "another GNOME session of this user is running that is not one at this machine's own screen (org.gnome.Mutter.RemoteDesktop is on the session bus and not ai-space's virtual screen); end it, or turn SPACE_DESKTOP_VIRTUAL off";
+
+/** What a program needs to reach a person's display; a login hands them to the user's systemd. */
+const SEAT_VARS = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"] as const;
+
+/**
+ * `base` with the display of the person logged in now, as the user's systemd has it: a Server started at
+ * boot, before anyone logged in, has none in its own environment, and one from an earlier login may be gone.
+ */
+export async function seatEnv(type: SeatType, base: Record<string, string | undefined>, run: VirtualRun = spawnRun): Promise<Record<string, string | undefined>> {
+  const r = await run(["systemctl", "--user", "show-environment"]);
+  const env = { ...base };
+  if (r.code === 0) {
+    const now = parseProps(r.out);
+    for (const k of SEAT_VARS) if (now[k]) env[k] = now[k];
+  }
+  env.XDG_SESSION_TYPE = type;
+  // The helper takes a Wayland display as a sign of Wayland.
+  if (type === "x11") delete env.WAYLAND_DISPLAY;
+  return env;
+}
 
 export type VirtualScreenOptions = {
   size: { width: number; height: number };

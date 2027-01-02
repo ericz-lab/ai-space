@@ -49,6 +49,8 @@ struct DesktopModelsTests {
         st = DeskStatus()
         st.locked = true
         #expect(DesktopRules.state(ok, st) == .lockedManual)
+        st.lockShown = true
+        #expect(DesktopRules.state(ok, st) == .ready)
         st.unlock = true
         #expect(DesktopRules.state(ok, st) == .lockedAuto)
         #expect(DeskMachineState.lockedManual.connectable && !DeskMachineState.off.connectable)

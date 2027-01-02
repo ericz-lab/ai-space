@@ -9,9 +9,9 @@ import { type DesktopPath, HEADER_BYTES, type HostMessage, type KeyStroke, KIND_
 import { MAX_SDP, type UdpEvents, type UdpLink, answerUdp } from "./udp.ts";
 import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { HELPER_APP_NAME } from "./macos.ts";
-import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "./screen-lock.ts";
+import { type ScreenLock, type SeatType, screenLockFor } from "./screen-lock.ts";
 import type { DesktopRecord, DesktopStore } from "./store.ts";
-import { type VirtualScreen, virtualScreen } from "./virtual.ts";
+import { type VirtualScreen, seatEnv, virtualScreen } from "./virtual.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
@@ -38,9 +38,10 @@ import { type Fields, fieldsOrNull } from "../decode.ts";
  * windows the host offers (`SPACE_DESKTOP_SOURCES`, docs/desktop.md#sources): its `sources` and
  * `source` messages are checked here and passed on, the helper's answers bounded on the way back.
  *
- * With `SPACE_DESKTOP_VIRTUAL` (Linux) the screen is a headless GNOME Shell's virtual monitor, started on
- * the first session that needs it and left running (virtual.ts); it has no lock, so nothing is unlocked
- * or locked around its sessions (docs/desktop.md#a-virtual-desktop).
+ * With `SPACE_DESKTOP_VIRTUAL` (Linux) each session looks at who is there: a person logged in at the
+ * machine has their own screen shown, as without the setting; with nobody the screen is a headless GNOME
+ * Shell's virtual monitor, started on the first session that needs it and left running (virtual.ts). That
+ * one has no lock, so nothing is unlocked or locked around its sessions (docs/desktop.md#a-virtual-desktop).
  */
 
 export type { DesktopPath } from "./protocol.ts";
@@ -66,6 +67,8 @@ export type DesktopStatus = {
   locked: boolean | null;
   /** A session unlocks a locked screen (SPACE_DESKTOP_UNLOCK). */
   unlock: boolean;
+  /** A session shows the lock screen and the viewer types the password there (X11); false where a locked screen cannot be shown. */
+  lockShown: boolean;
   /** The viewer's "lock and disconnect" locks this host's screen (Linux); elsewhere it is not offered. */
   lockable: boolean;
   qualities: Quality[];
@@ -87,6 +90,8 @@ type Session = {
   rate: RateState;
   /** This session unlocked the screen. */
   unlocked: boolean;
+  /** It shows the virtual screen, which has no lock. */
+  virtual?: boolean;
   /** The viewer said `bye`: its socket's close is a deliberate leave, not a drop. */
   bye: boolean;
   /** The viewer's page is hidden: the helper runs at HIDDEN_FPS. */
@@ -152,10 +157,12 @@ export type DesktopServiceOptions = {
   probe?: HostProbe | Promise<HostProbe>;
   /** The helper command (tests start a fake). */
   helperArgv?: string[];
-  /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. A virtual screen has none, whatever is given. */
+  /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. */
   screen?: ScreenLock;
   /** The virtual screen (tests inject a fake); default: the headless GNOME Shell unit, when `config.virtual`. */
   virtual?: VirtualScreen;
+  /** The environment that reaches the display of the person logged in (tests inject a fake); default `seatEnv` (virtual.ts). */
+  seatEnv?: typeof seatEnv;
   /** The host's system for the status (tests); default `process.platform`. */
   platform?: string;
   ticketTtlMs?: number;
@@ -229,21 +236,22 @@ export class DesktopService {
   private readonly screen: ScreenLock;
   /** The last reading of the screen lock and when it was taken. */
   private lockReading: { at: number; locked: boolean | null } | undefined;
-  /** A session of ours unlocked the screen and it has not been locked since: the last session out locks it. */
+  /** The display server of the person logged in at the machine, from the same reading; undefined = nobody, or unknown. */
+  private seat: SeatType | undefined;
+  /** A session of ours unlocked the screen, or opened on its lock screen for the viewer to, and it has not been locked since: the last session out locks it. */
   private weUnlocked = false;
   /** The lock waiting out the grace after the last session dropped. */
   private relockTimer: ReturnType<typeof setTimeout> | undefined;
   /** The screen's own size: from the probe (macOS) or the last session's helper. */
   private screenSize: { width: number; height: number } | undefined;
-  /** The virtual screen sessions show (SPACE_DESKTOP_VIRTUAL); undefined = the machine's own screen. */
+  /** The virtual screen sessions show while nobody is logged in (SPACE_DESKTOP_VIRTUAL); undefined = always the machine's own screen. */
   private readonly virtual: VirtualScreen | undefined;
 
   constructor(private readonly opts: DesktopServiceOptions) {
     this.tickets = new TicketBook({ ttlMs: opts.ticketTtlMs ?? DESKTOP_TICKET_TTL_MS, now: () => this.now() });
     // Unlike the terminal's, a lock is not logged (kept as it was).
     this.gate = new PassphraseGate({ expected: () => this.opts.config.passphrase, tries: PASSPHRASE_TRIES, lockMs: PASSPHRASE_LOCK_MS, now: () => this.now() });
-    // A virtual screen has no lock: none is read, unlocked or locked, whatever SPACE_DESKTOP_UNLOCK says.
-    this.screen = opts.config.virtual ? NO_SCREEN_LOCK : (opts.screen ?? screenLockFor(opts.platform ?? process.platform));
+    this.screen = opts.screen ?? screenLockFor(opts.platform ?? process.platform);
     this.virtual = opts.config.virtual ? (opts.virtual ?? virtualScreen({ size: opts.config.virtualSize })) : undefined;
     if (!opts.config.enabled) return;
     if (opts.probe && !(opts.probe instanceof Promise)) this.setProbe(opts.probe);
@@ -280,10 +288,13 @@ export class DesktopService {
   status(): DesktopStatus {
     const c = this.opts.config;
     const p = this.probed;
+    const virtual = this.showsVirtual();
+    // What the probe found is the virtual screen; a person logged in has their own.
+    const source = p?.source === "virtual" && !virtual ? (this.seat === "x11" ? "x11" : "portal") : p?.source;
     return {
       enabled: this.enabled,
       probing: c.enabled && !p,
-      ...(p?.source ? { source: p.source } : {}),
+      ...(source ? { source } : {}),
       ...(p?.encoder && c.modes.includes("video") ? { encoder: p.encoder } : {}),
       modes: this.offered(),
       missing: p?.missing ?? [],
@@ -295,8 +306,9 @@ export class DesktopService {
       platform: this.opts.platform ?? process.platform,
       supported: hostSupported(this.opts.platform ?? process.platform),
       locked: this.lockReading?.locked ?? null,
-      unlock: c.unlock && !this.virtual,
-      lockable: this.screen.canLock,
+      unlock: c.unlock && !virtual,
+      lockShown: this.lockShown(),
+      lockable: this.screen.canLock && !virtual,
       qualities: qualitiesFor(this.screenSize?.width, c),
       ...(this.offeredSources().length ? { sources: this.offeredSources() } : {}),
       // The probe's answer; on a Mac that has not probed (the desktop is off) the program this version asks for.
@@ -434,7 +446,18 @@ export class DesktopService {
     if (this.lockReading && now - this.lockReading.at < LOCK_CACHE_MS) return this.lockReading.locked;
     const st = await this.screen.state().catch(() => null);
     this.lockReading = { at: this.now(), locked: st ? st.locked : null };
+    this.seat = st?.type;
     return this.lockReading.locked;
+  }
+
+  /** A session now would show the virtual screen: the setting is on and, by the last reading, nobody is logged in at the machine. */
+  private showsVirtual(): boolean {
+    return this.virtual !== undefined && !this.seat;
+  }
+
+  /** An X server shows its lock screen and takes input there (linux_x11.py); a viewer that only watches could not get past it. */
+  private lockShown(): boolean {
+    return this.seat === "x11" && !this.opts.config.viewOnly;
   }
 
   // ---------------------------------------------------------------- internals
@@ -492,7 +515,13 @@ export class DesktopService {
     this.lockReading = undefined;
     const locked = await this.screenLocked();
     if (s.ended) return;
-    if (locked === true) {
+    const seat = this.seat;
+    const virtual = this.showsVirtual() ? this.virtual : undefined;
+    if (locked === true && !c.unlock && this.lockShown()) {
+      // The password typed there is the viewer's own unlocking: the last session out leaves the screen locked as it was.
+      this.weUnlocked = true;
+      this.log(`session ${s.id} shows the lock screen`);
+    } else if (locked === true) {
       if (!c.unlock) {
         send(ws, { type: "error", error: "the screen on this machine is locked; unlock it there, or turn on SPACE_DESKTOP_UNLOCK" });
         this.end(s, REASON_LOCKED);
@@ -516,9 +545,10 @@ export class DesktopService {
         return;
       }
     }
-    if (this.virtual) {
+    if (virtual) {
+      s.virtual = true;
       // The virtual screen comes up on the first session that needs it and stays up after (virtual.ts).
-      const v = await this.virtual.ensure();
+      const v = await virtual.ensure();
       if (s.ended) return;
       if (!v.ok) {
         this.log(`session ${s.id}: no virtual screen: ${v.error}`);
@@ -528,6 +558,9 @@ export class DesktopService {
       }
       if (v.started) this.log(`session ${s.id} started the virtual screen (${c.virtualSize.width}x${c.virtualSize.height})`);
     }
+    const env = this.opts.env ?? process.env;
+    const reach = seat ? await (this.opts.seatEnv ?? seatEnv)(seat, env) : env;
+    if (s.ended) return;
     const helperOpts: HelperOptions = {
       ...(this.opts.helperArgv ? { argv: this.opts.helperArgv } : {}),
       tokenFile: join(this.opts.dataDir, "desktop", "portal-token"),
@@ -539,8 +572,8 @@ export class DesktopService {
       bitrateKbps: s.rate.targetKbps,
       viewOnly: c.viewOnly,
       ...(s.capture ? { capture: s.capture } : {}),
-      ...(this.virtual ? { virtual: true } : {}),
-      env: this.opts.env ?? process.env,
+      ...(virtual ? { virtual: true } : {}),
+      env: reach,
       onFrame: (branch, key, time, data) => this.frame(s, branch, key, time, data),
       onEvent: (e) => this.helperEvent(s, e),
       onExit: (code, detail) => this.end(s, detail ? `helper: ${detail}` : `helper exited (${code ?? "signal"})`),
@@ -745,7 +778,7 @@ export class DesktopService {
         return;
       case "lock":
         // Where nothing can lock the screen, ending the session as "locked by the viewer" would be a lie.
-        if (this.opts.config.viewOnly || !this.screen.canLock) return;
+        if (this.opts.config.viewOnly || !this.screen.canLock || s.virtual) return;
         // Locked on purpose: nothing for the last session's end to lock again.
         this.weUnlocked = false;
         this.lockReading = undefined;
