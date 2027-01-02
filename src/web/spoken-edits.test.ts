@@ -23,6 +23,15 @@ describe("what is plainly a correction", () => {
     ["先改标题，再改颜色，算了，后半句不要了。", "先改标题[，再改颜色]。"],
     ["先改标题。再改颜色。刚才那句话不要了。加个按钮。", "先改标题。[再改颜色]加个按钮。"],
     ["打开 AI spec，是 A I S P A C E。", "打开 [AI spec]aispace。"],
+    // As the recognizer wrote them (Qwen3-ASR).
+    ["明天下午三点开会，说错了，应该是周五下午四点。", "[明天下午三点]周五下午四点开会。"],
+    ["约小王周四下午见，不是小王，是小李。", "约[小王]小李周四下午见。"],
+    ["把这个功能加到 AI Space 里，是 AI 空格 SPACE。", "把这个功能加到 AI Space 里[，是 AI 空格 SPACE]。"],
+    ["把这个功能加到 AI spec 里，是 AI 空格 SPACE。", "把这个功能加到 [AI spec]ai space 里。"],
+    ["帮我看一下 Kubernetes 的配置，拼写是 K U B E R N E T E S。", "帮我看一下 Kubernetes 的配置[，拼写是 K U B E R N E T E S]。"],
+    ["这个用 coder 来写，q o d e r coder。", "这个用 [coder]qoder 来写。"],
+    ["帮我订一张去上海的票，顺便把周报也发了。算了，后半句不要。", "帮我订一张去上海的票[，顺便把周报也发了]。"],
+    ["明天3点见，不对，下午4点。", "明天[3点]下午4点见。"],
     ["let's meet at 3 pm, no, 4 pm.", "let's meet at [3 pm]4 pm."],
     ["send it to Bob on Monday, sorry, Tuesday", "send it to Bob on [Monday]Tuesday"],
     ["Add a button. Make it red. Scratch that. Add a menu.", "Add a button. [Make it red]Add a menu."],
@@ -59,6 +68,9 @@ describe("what is not one", () => {
     "这不是问题，是特性。",
     "我觉得这个不行，不对，我们再看看。",
     "他3点来，是4点走。",
+    "他说：“这个方案不对，是上个月的版本。”",
+    "这个按钮不好看，不是按钮，是图标画得不好。",
+    "明天下午3点开会，不对，周五4点。",
     "算了，明天再说。",
     "There is no 4 pm meeting, I think.",
     "Is it A or B?",
@@ -73,7 +85,7 @@ describe("what is not one", () => {
 
 describe("the person's own words back", () => {
   test("off and on again, as it was", () => {
-    for (const said of ["明天下午3点开个会，不对，是4点。", "先改标题，再改颜色，算了，后半句不要了。", "打开 AI spec，是 A I S P A C E。"]) {
+    for (const said of ["明天下午3点开个会，不对，是4点。", "先改标题，再改颜色，算了，后半句不要了。", "打开 AI spec，是 A I S P A C E。", "看 Kubernetes，拼写是 K U B E R N E T E S。"]) {
       const d = made(said);
       const off = toggle(d, 0);
       expect(off.text).toBe(said);

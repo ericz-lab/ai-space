@@ -10,7 +10,12 @@ import { addTerm } from "./begin.ts";
  */
 
 /** What decides where a letter stands. */
-const SAME = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontFeatureSettings", "fontVariantNumeric", "letterSpacing", "wordSpacing", "lineHeight", "textIndent", "textAlign", "tabSize", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+const SAME = [
+  "font-family", "font-size", "font-weight", "font-style", "font-feature-settings", "font-variant", "font-kerning", "font-optical-sizing", "text-rendering",
+  "letter-spacing", "word-spacing", "line-height", "text-indent", "text-align", "tab-size", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  // A field keeps the room around Chinese punctuation that other text gives up.
+  "text-spacing-trim", "text-autospace", "line-break", "word-break",
+];
 
 export function SpokenLayer({ box, layer, doc }: { box: RefObject<HTMLTextAreaElement | null>; layer: RefObject<HTMLDivElement | null>; doc: Doc }) {
   const drawn = doc.marks.some((m) => m.on);
@@ -19,7 +24,7 @@ export function SpokenLayer({ box, layer, doc }: { box: RefObject<HTMLTextAreaEl
     if (!field || !over) return;
     const fit = () => {
       const style = getComputedStyle(field);
-      for (const k of SAME) over.style[k] = style[k];
+      for (const k of SAME) over.style.setProperty(k, style.getPropertyValue(k));
       Object.assign(over.style, { left: `${field.offsetLeft + field.clientLeft}px`, top: `${field.offsetTop + field.clientTop}px`, width: `${field.clientWidth}px`, height: `${field.clientHeight}px` });
       over.scrollTop = field.scrollTop;
     };

@@ -191,13 +191,14 @@ const AGAIN = new RegExp(
 /** A number, in digits or in characters; the day of "周三" is none. */
 const N = "(?:\\d+|(?<!周|星期|礼拜)[零〇一二两三四五六七八九十百千万]+)";
 const PART = "(?:凌晨|早上|上午|中午|下午|傍晚|晚上)";
+const DAY = `(?:大后天|后天|明天|今天|昨天|前天|(?:下下|下|上|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天]|(?:${N}月)?${N}[号日])`;
+const HOUR = `(?:${N}(?:点(?:钟|半|整|[一二三]刻|${N}分?)?|[:：]\\d\\d))`;
+/** A day, a part of it and an hour, as many of them as are said: one of the three stands for its own kind. */
+const WHEN = new RegExp(`(?<day>${DAY})?\\s*(?<part>${PART})?\\s*(?<hour>${HOUR})?`, "gu");
+const WHEN_PARTS = ["day", "part", "hour"] as const;
 /** Words of a kind: one said after "no" stands for the last of its kind before. */
 const KNOWN: RegExp[] = [
-  new RegExp(`${N}(?:点(?:钟|半|整|[一二三]刻|${N}分?)?|[:：]\\d\\d)|\\d{1,2}(?:[:.]\\d\\d)?\\s*(?:a\\.?m\\.?|p\\.?m\\.?|o'clock)`, "giu"),
-  new RegExp(PART, "gu"),
-  new RegExp(`(?:${N}月)?${N}[号日]`, "gu"),
-  /(?:下下|下|上|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天]/gu,
-  /大后天|后天|明天|今天|昨天|前天/gu,
+  /\d{1,2}(?:[:.]\d\d)?\s*(?:a\.?m\.?|p\.?m\.?|o'clock)/giu,
   /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/giu,
   /\b(?:today|tomorrow|yesterday)\b/giu,
 ];
@@ -207,6 +208,44 @@ const BACK = 80;
 
 const matches = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => ({ at: m.index, text: m[0], groups: m }));
 const startsWith = (re: RegExp, text: string) => matches(re, text).find((m) => m.at === 0);
+
+type When = { at: number; text: string; parts: Partial<Record<(typeof WHEN_PARTS)[number], { at: number; text: string }>> };
+/** The times in a text, each with its parts where they stand. */
+function times(text: string): When[] {
+  return matches(WHEN, text).filter((m) => m.text.trim()).map((m) => {
+    const parts: When["parts"] = {};
+    let at = m.at;
+    for (const k of WHEN_PARTS) {
+      const said = m.groups.groups?.[k];
+      if (!said) continue;
+      at = text.indexOf(said, at);
+      parts[k] = { at, text: said };
+      at += said.length;
+    }
+    return { at: m.at, text: m.text.trimEnd(), parts };
+  });
+}
+/** A time said at the start of `clause`, for the last one before that has the same parts: only the parts that differ. `all`: the whole of it. */
+function time(past: string, clause: string): { at: number; old: string; now: string; all: string } | null {
+  const now = times(clause).find((w) => w.at === 0);
+  if (!now) return null;
+  const said = WHEN_PARTS.filter((k) => now.parts[k]);
+  const old = times(past).findLast((w) => said.some((k) => w.parts[k]));
+  if (!old) return null;
+  let keys = WHEN_PARTS.slice(WHEN_PARTS.indexOf(said[0]!), WHEN_PARTS.indexOf(said.at(-1)!) + 1);
+  // "Friday at 4" says nothing of the afternoon that was said before.
+  if (keys.some((k) => old.parts[k] && !now.parts[k])) return null;
+  const same = (k: (typeof WHEN_PARTS)[number]) => old.parts[k]?.text === now.parts[k]?.text;
+  while (keys.length && same(keys[0]!)) keys = keys.slice(1);
+  while (keys.length && same(keys.at(-1)!)) keys = keys.slice(0, -1);
+  const span = (w: When, text: string) => {
+    const has = keys.flatMap((k) => w.parts[k] ?? []);
+    return has.length ? { at: has[0]!.at, text: text.slice(has[0]!.at, has.at(-1)!.at + has.at(-1)!.text.length) } : null;
+  };
+  const a = span(old, past);
+  const b = span(now, clause);
+  return a && b ? { at: a.at, old: a.text, now: b.text, all: now.text } : null;
+}
 
 type Token = { text: string; at: number; to: number };
 const TOKEN = /[\p{sc=Han}]|(?:(?!\p{sc=Han})[\p{L}\p{M}\p{N}])+(?:['’.-](?:(?!\p{sc=Han})[\p{L}\p{M}\p{N}])+)*/gu;
@@ -230,13 +269,8 @@ function instead(text: string, before: number, start: number): { at: number; old
     const old = now && matches(re, past).at(-1);
     if (old && old.text !== now.text && rest(old, now.text)) return { at: from + old.at, old: old.text, now: now.text, to };
   }
-  // "in the morning" before the hour belongs to it: the hour after it is looked at with it.
-  const part = clause.match(new RegExp(`^${PART}`, "u"))?.[0];
-  if (part) {
-    const hour = startsWith(KNOWN[0]!, clause.slice(part.length));
-    const old = hour && matches(new RegExp(`(?:${PART})?(?:${KNOWN[0]!.source})`, "giu"), past).at(-1);
-    if (old && rest(old, part + hour.text) && old.text !== part + hour.text) return { at: from + old.at, old: old.text, now: part + hour.text, to };
-  }
+  const when = time(past, clause);
+  if (when && rest({ at: when.at, text: when.old }, when.all)) return { at: from + when.at, old: when.old, now: when.now, to };
   const count = startsWith(COUNT, clause);
   if (count) {
     const [, number, unit] = count.groups;
@@ -305,7 +339,14 @@ function takenBack(text: string, from: number): Found | null {
 }
 
 const LETTER = "(?<![A-Za-z])[A-Za-z](?![A-Za-z])";
-const SPELLED = new RegExp(`(?:^|[${STOP}\\s])[${STOP}\\s]*(?:(?:是|就是|应该是|拼写是|拼作|拼成|拼出来是|写作|spelled|spelled as|that's)\\s*)?[，,：:\\s]*(${LETTER}(?:(?:[\\s,，、.·-]*|\\s*(?:空格|横杠|减号)\\s*)${LETTER}){2,})(?:\\s*(?:这样拼|这么拼))?`, "gu");
+const ASKS = "(?:(?:是|就是|应该是|拼写是|拼作|拼成|拼出来是|写作|spelled|spelled as|that's)\\s*)";
+const JOIN = "\\s*(?:空格|横杠|减号|连字符)\\s*";
+const SPELLED = [
+  new RegExp(`(?:^|[${STOP}\\s])[${STOP}\\s]*${ASKS}?[，,：:\\s]*(${LETTER}(?:(?:[\\s,，、.·-]*|${JOIN})${LETTER}){2,})(?:\\s*(?:这样拼|这么拼))?`, "giu"),
+  // Recognizers run letters together: "AI 空格 SPACE". Only where a word says that they are letters.
+  new RegExp(`(?:^|[${STOP}\\s])[${STOP}\\s]*${ASKS}?[，,：:\\s]*([A-Za-z]+(?:[\\s,，、.·-]+[A-Za-z]+)*${JOIN}[A-Za-z]+(?:(?:[\\s,，、.·-]+|${JOIN})[A-Za-z]+)*)`, "giu"),
+  new RegExp(`(?:^|[${STOP}\\s])[${STOP}\\s]*(?:拼写是|拼作|拼成|拼出来是|spelled|spelled as)\\s*[，,：:\\s]*([A-Za-z]+(?:[\\s-]+[A-Za-z]+)*)(?=[${STOP}.\\s]|$)`, "giu"),
+];
 
 /** How many letters differ. */
 function distance(a: string, b: string): number {
@@ -321,9 +362,10 @@ const letters = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** Letters one by one after a word that sounds like them. */
 function spelled(text: string, from: number): Found | null {
-  for (const m of matches(SPELLED, text)) {
-    if (m.at + m.text.length <= from || m.at + 1 < from) continue;
-    let now = m.groups[1]!.replace(/\s*空格\s*/gu, "\u0000").replace(/\s*(?:横杠|减号)\s*/gu, "\u0001").replace(/[\s,，、.·-]+/gu, "").replace(/\u0000/g, " ").replace(/\u0001/g, "-");
+  const all = SPELLED.flatMap((re) => matches(re, text)).sort((a, b) => a.at - b.at || b.text.length - a.text.length);
+  for (const m of all) {
+    if (m.at + 1 < from) continue;
+    let now = m.groups[1]!.trim().split(/(\s*(?:空格|横杠|减号|连字符)\s*)/u).map((x, i) => (i % 2 ? (x.includes("空格") ? " " : "-") : x.replace(/[\s,，、.·-]+/gu, ""))).join("");
     const before = text.slice(0, m.at);
     const words = matches(/[A-Za-z][A-Za-z0-9]*/g, before.slice(-BACK)).slice(-4);
     const base = Math.max(0, before.length - BACK);
@@ -338,10 +380,15 @@ function spelled(text: string, from: number): Found | null {
       }
     }
     if (!best || best.d > Math.max(1, Math.floor(letters(now).length * 0.45))) continue;
+    let to = m.at + m.text.length;
+    // Often the word is said once more behind its letters.
+    const more = text.slice(to).match(/^[\s,，]*([A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)?)(?=[^A-Za-z0-9]|$)/)?.[0];
+    if (more && [letters(best.old), letters(now)].includes(letters(more))) to += more.length;
+    // It was written right already: the letters are only said, not meant to be read.
+    if (best.d === 0) return { kind: "delete", at: m.at, old: text.slice(m.at, to), now: "", from: to, to };
     // Letters are often written as capitals; the word they spell is none for that.
     if (now.length > 4 && now === now.toUpperCase() && best.old !== best.old.toUpperCase()) now = now.toLowerCase();
-    if (now === best.old) continue;
-    return { kind: "spell", at: best.at, old: best.old, now, from: m.at, to: m.at + m.text.length };
+    return { kind: "spell", at: best.at, old: best.old, now, from: m.at, to };
   }
   return null;
 }
@@ -356,7 +403,8 @@ function named(text: string, from: number): Found | null {
     const now = bare(m.groups[2]!);
     const at = text.lastIndexOf(old, m.at - old.length);
     if (!old || !now || old === now || at < 0 || at + old.length > m.at) continue;
-    const alike = KNOWN.some((re) => startsWith(re, old)?.text === old && startsWith(re, now)?.text === now);
+    // The very word said before, and one about as long for it.
+    const alike = old.length > 1 && now.length <= old.length + 2;
     if (m.sure || alike) return { kind: "replace", at, old, now, from: m.at, to: m.at + m.text.length - (m.groups[2]!.length - now.length) };
   }
   return null;
@@ -401,6 +449,10 @@ function tidy(text: string, f: Found): Found {
   return { ...f, from, to: f.to + close };
 }
 
+/** The words that ask for it, or that only go, are some the person has back. */
+const isOwn = (doc: Doc, f: Found) =>
+  doc.marks.some((m) => !m.on && (m.asks.some((a) => f.from < a.at + a.said.length && f.to > a.at) || (f.from === f.to && f.at < m.at + m.old.length && f.at + f.old.length > m.at)));
+
 /**
  * A text with the corrections said in it made. `from`: only what is asked for from here on, which is the part that was
  * spoken. `named`: those a model found. `later`: as many characters at the end may still change, and ask for nothing yet.
@@ -410,7 +462,7 @@ export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc
   let at = from;
   for (let n = 0; n < 40; n++) {
     const text = now.text;
-    const inOwn = (f: Found) => now.marks.some((m) => !m.on && m.asks.some((a) => f.from < a.at + a.said.length && f.to > a.at));
+    const inOwn = (f: Found) => isOwn(now, f);
     const all = [named(text, at), takenBack(text, at), again(text, at), spelled(text, at), ...named_.map((s) => find(text, s, at))].filter((f): f is Found => !!f);
     const open = all.map((f) => tidy(text, f)).filter((f) => f.from < text.length - later || !later).sort((a, b) => a.from - b.from || b.to - a.to);
     const next = open.find((f) => !inOwn(f));
@@ -431,7 +483,7 @@ export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc
 export const correctNamed = (doc: Doc, said: Said[]): Doc =>
   said.reduce((d, s) => {
     const f = find(d.text, s);
-    return f && !d.marks.some((m) => !m.on && m.asks.some((a) => f.from < a.at + a.said.length && f.to > a.at)) ? apply(d, tidy(d.text, f)) : d;
+    return f && !isOwn(d, f) ? apply(d, tidy(d.text, f)) : d;
   }, doc);
 
 const HINTS = [
@@ -450,7 +502,7 @@ const HINTS = [
 export function unsure(doc: Doc, from = 0): boolean {
   let text = doc.text;
   // What the person has back as they said it is no question.
-  for (const m of doc.marks) if (!m.on) for (const a of m.asks) text = text.slice(0, a.at) + " ".repeat(a.said.length) + text.slice(a.at + a.said.length);
+  for (const m of doc.marks) if (!m.on) for (const a of [...m.asks, ...(m.asks.some((x) => x.said) ? [] : [{ at: m.at, said: m.old }])]) text = text.slice(0, a.at) + " ".repeat(a.said.length) + text.slice(a.at + a.said.length);
   const spoken = text.slice(from);
   return spoken.trim().length > 3 && HINTS.some((h) => h.test(spoken));
 }

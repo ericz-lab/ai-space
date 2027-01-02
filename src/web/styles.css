@@ -4181,7 +4181,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-composer.waits textarea { color: var(--muted); }
 /* Corrections said into a box (SpokenMarks.tsx): the lines through its words, and each one under it. */
 .spoken-layer { position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
-.spoken-layer s { border-radius: 4px; background: color-mix(in srgb, var(--solid) 50%, transparent); text-decoration: line-through 1.5px var(--text); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.spoken-layer s { border-radius: 4px; background: color-mix(in srgb, var(--solid) 50%, transparent); text-decoration: line-through 1.5px var(--muted); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .spoken-layer mark { border-radius: 4px; background: var(--fill-on); color: transparent; }
 .spoken-note { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 6px 4px 0; font-size: 12px; line-height: 18px; color: var(--muted); }
 .spoken-note button { display: inline-flex; gap: 5px; max-width: 100%; min-height: 24px; align-items: center; padding: 2px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font: inherit; cursor: pointer; }
