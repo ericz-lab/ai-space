@@ -1850,6 +1850,62 @@ cases:
       - text: "In view: Note 3"
       - shot: moved
 
+  - id: shell-app-talk-again
+    title: A conversation begun in an app opens again with the app on the left and itself on the right
+    tags: [shell, apps, chat]
+    apps: [reader]
+    timeout: 12000
+    steps:
+      - goto: "/#/app/reader"
+      - click: role=button[name="New conversation with Reader"]
+      - type: { into: '.sh-pane textarea', text: open me again }
+      - click: '.sh-pane .chat-send'
+      - text: "open me again [pid"
+      - click: role=button[name="Next note"]
+      - click: role=link[name^="open me again"]
+      - js: /^#\/talk\/.+/.test(location.hash) && (sessionStorage.talk = location.hash) !== ""
+      - js: >-
+          (window.__left = () => {
+            const app = document.querySelector('.sh-main .sh-kept:not([hidden]) .sh-app'), talk = document.querySelector('.sh-pane .tk.compact');
+            return !!app && !!talk && !document.querySelector('.sh-main .tk') && app.getBoundingClientRect().right <= talk.getBoundingClientRect().left + 1 && app.offsetWidth > talk.offsetWidth;
+          }) && window.__left()
+      - see: '.sh-rail .sh-row-main.talk[aria-current="page"]'
+      - text: "open me again [pid"
+      # The app's page is the one the person left.
+      - text: "In view: Note 2"
+      - shot: again
+      - reload: true
+      - see: .sh-main .sh-app
+      - see: .sh-pane .tk.compact
+      - text: "open me again [pid"
+      # Without what this browser keeps of it, too.
+      - js: (localStorage.removeItem('shell-panes'), true)
+      - reload: true
+      - see: .sh-main .sh-app
+      - see: .sh-pane .tk.compact
+      # As the page itself, which is kept; its app beside it changes the two back.
+      - click: '.sh-pane .tk-paneacts .tk-icon'
+      - click: text="Open in the middle"
+      - gone: .sh-pane
+      - see: .sh-main .tk
+      - reload: true
+      - see: .sh-main .tk
+      - gone: .sh-pane
+      - click: .sh-main .tk-appbtn
+      - see: .sh-main .sh-app
+      - see: .sh-pane .tk.compact
+      # Closed, the app is what stays.
+      - js: (document.querySelector('.sh-pane-head > .sh-head-actions > button:last-child').click(), true)
+      - gone: .sh-pane
+      - js: location.hash === '#/app/reader'
+      # A phone has room for one: the conversation.
+      - viewport: 375
+      - js: (location.hash = sessionStorage.talk, true)
+      - see: .sh-main .tk
+      - gone: .sh-pane
+      - text: "open me again [pid"
+      - shot: phone
+
   - id: shell-pane-head
     title: The pane's own controls stay in sight at every width, however many the app in it brings, and those are all reached
     tags: [shell, apps, phone]

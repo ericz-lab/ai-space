@@ -28,10 +28,13 @@ import { letterKey } from "../letter-key.ts";
 import { hostItem } from "../settings-host.ts";
 import { stored } from "../storage.ts";
 import { textScale, useAccentParam, useAppearance } from "../theme.ts";
+import { Loading } from "../States.tsx";
 import { acceptsEscape } from "../window-rules.ts";
+import { appOfTalk } from "./app-front.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import ClientPlace from "./ClientPlace.tsx";
+import { useFraming } from "./client-frames.ts";
 import { PLACE_ATTR, clientSection, useGivenSettings } from "./client-settings.ts";
 import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
 import ConnectionLine from "./ConnectionLine.tsx";
@@ -51,7 +54,7 @@ import { type PaneTab, type Route, parseRoute, routeHash } from "./route.ts";
 import Search from "./Search.tsx";
 import ShellPet from "./ShellPet.tsx";
 import { useShellData } from "./shell-data.ts";
-import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, saysStay, somethingWaits, withBegun, withPane, withTab } from "./shell-rules.ts";
+import { type Led, NO_PANE, type PaneState, type Panes, alonePane, besideApp, namesChat, oldAddress, paneKey, panes as panesOf, saysStay, somethingWaits, talkPane, withBegun, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -227,7 +230,23 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   // ---------------------------------------------------------------- the right pane
 
   const [panes, setPanes] = useState(savedPanes);
-  const page = route.at === "app" ? "app" : "other", usualShare = page === "app" ? PANE.app : PANE.share;
+  const panesRef = useRef(panes);
+  panesRef.current = panes;
+  // Apps stay loaded in the order they were first opened, the one left longest ago dropped.
+  const [used, setUsed] = useState<{ id: string; at: number }[]>([]);
+  const talk = route.at === "talk" ? conversations.find((c) => c.id === route.id) : undefined;
+  const framing = useFraming();
+  const key = paneKey(route);
+  const ofApp = talk && appOfTalk(apps, talk);
+  // An app that stops answering keeps its place while it is open.
+  const fits = !!ofApp && !phone && framing(ofApp, linkOf(ofApp)) === "frame" && (!ofApp.stale || used.some((x) => x.id === ofApp.id));
+  const pane = talk ? talkPane(panes[key], talk.id, ofApp?.id ?? null, fits) : (panes[key] ?? NO_PANE);
+  /** The app a conversation stands beside: the page is the app's, the address and the rail's row the conversation's. */
+  const host = talk && ofApp && fits && besideApp(pane, talk.id) ? ofApp.id : null;
+  const appId = route.at === "app" ? route.id : (host ?? "");
+  const shownPane = useRef({ key, pane, host });
+  shownPane.current = { key, pane, host };
+  const page = appId ? "app" : "other", usualShare = page === "app" ? PANE.app : PANE.share;
   const [shares, setShares] = useState<{ app?: number; other?: number }>({});
   const share = shares[page] ?? clampShare(Number(stored.get(SHARE_KEYS[page]) ?? usualShare));
   const setShare = (n: number) => {
@@ -236,38 +255,52 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   };
   // A phone shows the pane over the page only once something was opened there, not each time the conversation is.
   const [over, setOver] = useState(false);
-  const key = paneKey(route);
-  const pane = panes[key] ?? NO_PANE;
-  const savePane = useCallback((k: string, change: (p: PaneState) => PaneState) => {
+  /** `none`: that nothing stands beside it is kept too, as of a conversation that would open beside its app. */
+  const savePane = useCallback((k: string, change: (p: PaneState) => PaneState, none = false) => {
     setPanes((all) => {
-      const next = withPane(all, k, change(all[k] ?? NO_PANE));
+      const next = withPane(all, k, change(all[k] ?? NO_PANE), none);
       stored.setJson(PANES_KEY, next);
       return next;
     });
   }, []);
   const openTab = useCallback((tab: PaneTab) => {
-    savePane(paneKey(routeRef.current), (p) => withTab(p, tab));
+    const now = shownPane.current, at = paneKey(routeRef.current);
+    if (now.key === at && now.host && tab.kind === "start") {
+      // Another conversation with the app is the app's, not a part of this one.
+      savePane(paneKey({ at: "app", id: now.host }), (p) => withTab(p, tab));
+      go({ at: "app", id: now.host });
+    } else savePane(at, (p) => withTab(now.key === at && !panesRef.current[at] ? now.pane : p, tab));
     setOver(true);
   }, []);
   const putBeside = useCallback((conversation: string, tabs: PaneTab[]) => savePane(conversation, (p) => tabs.reduce(withTab, p)), []);
-  // What stands beside a new conversation stays beside it once it has an id: one that was not in the list as the person began.
-  const known = useRef<Set<string> | null>(null);
+  /** The start's conversation got its id: it stays the page, and what stood beside it stays there. */
+  const grownHere = useRef("");
+  const grown = (id: string) => {
+    const beside = panesRef.current.start ?? NO_PANE;
+    grownHere.current = beside.tabs.length ? id : "";
+    savePane(id, () => beside, true);
+    go({ at: "talk", id });
+  };
   const before = useRef(route);
-  useEffect(() => {
-    if (route.at === "start" && !known.current && data.listed) known.current = new Set(conversations.map((c) => c.id));
-  }, [route, conversations, data.listed]);
   useEffect(() => {
     const from = before.current;
     before.current = route;
     if (from.at === route.at && key === paneKey(from)) return;
-    if (from.at === "start") {
-      const beside = panes.start;
-      if (beside && route.at === "talk" && known.current && !known.current.has(route.id)) savePane(key, () => beside);
-      else setOver(false);
-      if (beside) savePane("start", () => NO_PANE);
-      known.current = null;
-    } else setOver(false);
+    if (from.at === "start" && panesRef.current.start) savePane("start", () => NO_PANE);
+    if (from.at !== "start" || key !== grownHere.current) setOver(false);
+    grownHere.current = "";
   }, [route]);
+  const showAlone = (id: string) => {
+    const c = conversations.find((x) => x.id === id);
+    savePane(id, (p) => alonePane(p, id, (c && appOfTalk(apps, c)?.id) ?? null), true);
+    go({ at: "talk", id });
+  };
+  /** The pane as the person left it; without the conversation the page is the app's alone. */
+  const changePane = (p: PaneState) => {
+    if (!host || !talk || besideApp(p, talk.id)) return savePane(key, () => p, !!ofApp);
+    savePane(paneKey({ at: "app", id: host }), (q) => (p.tabs.length ? alonePane(q, talk.id, null) : NO_PANE));
+    go({ at: "app", id: host });
+  };
 
   // ---------------------------------------------------------------- the old panel's switches
 
@@ -297,12 +330,12 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     return () => root.removeAttribute(PLACE_ATTR);
   }, [!clientSettings]);
   // The page may draw before the client has named them: a moment's empty page, never another section.
-  const [clientLate, setClientLate] = useState(false);
+  const [late, setLate] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setClientLate(true), 2_000);
+    const timer = setTimeout(() => setLate(true), 2_000);
     return () => clearTimeout(timer);
   }, []);
-  const clientAwaited = !clientSettings && !clientLate && inDesktopClient() && clientSection(settings.picked) !== null;
+  const clientAwaited = !clientSettings && !late && inDesktopClient() && clientSection(settings.picked) !== null;
   const showHiddenWidgets = () => {
     const ids = badges.hiddenWidgets;
     badges.setHiddenWidgets([]);
@@ -388,10 +421,10 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     reload();
     void badges.pullStoreUpdates();
   };
-  /** A new conversation beside an app got its id: its tab is that conversation, which opened as a page has the app beside it. */
+  /** A new conversation beside an app got its id: its tab is that conversation, which opens beside the app again. */
   const begun = (at: string, tab: PaneTab & { kind: "start" }, id: string) => {
     savePane(at, (p) => withBegun(p, tab, id));
-    savePane(id, () => ({ tabs: [{ kind: "app", id: tab.id }], at: 0 }));
+    savePane(id, () => ({ tabs: [{ kind: "talk", id }], at: 0 }));
   };
   const newDashboard = async () => {
     const made = await data.addDashboard(t("shell.dashboardName"));
@@ -401,7 +434,6 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const talkAbout = (app: AppInfo) => openTab({ kind: "start", id: app.id });
 
   // An opened conversation is read once the page is seen; once per turn, so a Server that refuses it is not asked again and again.
-  const talk = route.at === "talk" ? conversations.find((c) => c.id === route.id) : undefined;
   const readAt = useRef("");
   const turn = talk && (talk.unread || talk.state === "done") ? `${talk.id} ${talk.lastActiveAt}` : "";
   useEffect(() => {
@@ -453,9 +485,6 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   }, [title]);
   const appearance = useAppearance();
 
-  // Apps stay loaded in the order they were first opened, the one left longest ago dropped.
-  const [used, setUsed] = useState<{ id: string; at: number }[]>([]);
-  const appId = route.at === "app" ? route.id : "";
   useEffect(() => {
     if (!appId) return;
     setUsed((all) => {
@@ -481,8 +510,10 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, outside: data.outside, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, outside: data.outside, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, showAlone, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
   const waits = somethingWaits(conversations);
+  // The conversations may be here before the apps: a moment's wait, so that it is not drawn as the page and then beside its app.
+  const appComing = !late && !phone && !loaded && !apps.length && !!talk?.app && talk.app !== "space" && !(panes[key] && !panes[key].tabs.length);
   // The drawer's page keeps the client's bar: its head has no room for both. On a phone the client has no bar, and its page needs none.
   const client = phone || iface.plain ? null : given;
   const drawsTop = client !== null || !!given?.phone;
@@ -541,8 +572,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
               </div>
             )}
             <main className="sh-main" inert={phone && paneShown}>
-              {route.at === "start" && <Talk key="start" id={null} {...(route.agent ? { agent: route.agent } : {})} {...(route.machine ? { machine: route.machine } : {})} />}
-              {route.at === "talk" && <Talk key={route.id} id={route.id} />}
+              {route.at === "start" && <Talk key="start" id={null} onBegun={grown} {...(route.agent ? { agent: route.agent } : {})} {...(route.machine ? { machine: route.machine } : {})} />}
+              {route.at === "talk" && !host && (appComing ? <Loading /> : <Talk key={route.id} id={route.id} />)}
               {route.at === "dashboard" && <Dashboard key={route.id} id={route.id} />}
               {route.at === "work" && <Work id={route.id} />}
               {route.at === "all" && <All entries={list} badges={counts} onOpen={open} onPin={togglePin} entryMenu={entryMenu} openMenu={openMenu} onNewApp={() => setAdding(true)} onNewDashboard={() => void newDashboard()} />}
@@ -582,7 +613,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                 }}
               />
             </main>
-            {paneShown && <Pane key={key} pane={pane} share={share} usual={usualShare} onShare={setShare} onPane={(p) => savePane(key, () => p)} onBegun={(tab, id) => begun(key, tab, id)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : savePane(key, () => NO_PANE))} />}
+            {paneShown && <Pane key={key} pane={pane} share={share} usual={usualShare} onShare={setShare} onPane={changePane} onBegun={(tab, id) => begun(key, tab, id)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : changePane(NO_PANE))} />}
             <ConnectionLine away={talk?.machine && data.machines.some((m) => m.name === talk.machine && !m.online) ? talk.machine : null} />
           </div>
           {phone && drawer && (
@@ -649,7 +680,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
         {archived && <Toast action={{ label: t("shell.undo"), onClick: () => (void patch(archived, { archived: false }), setArchived(null)) }}>{t("shell.archived")}</Toast>}
         {data.failed && !archived && <Toast>{t("shell.notSaved", { error: data.failed })}</Toast>}
         {!archived && !data.failed && <ChangeNotice />}
-        {!prefs.noPet && !phone && besideTalk && <ShellPet name={pet} page={key} />}
+        {!prefs.noPet && !phone && besideTalk && !host && <ShellPet name={pet} page={key} />}
       </ShellContext.Provider>
     </DirectContext.Provider>
   );
