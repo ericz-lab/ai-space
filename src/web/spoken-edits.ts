@@ -189,7 +189,7 @@ const AGAIN = new RegExp(
 );
 
 /** A number, in digits or in characters; the day of "周三" is none. */
-const N = "(?:\\d+|(?<!周|星期|礼拜)[零〇一二两三四五六七八九十百千万]+)";
+const N = "(?:\\d+|[零〇一二两三四五六七八九十百千万]+)";
 const PART = "(?:凌晨|早上|上午|中午|下午|傍晚|晚上)";
 const DAY = `(?:大后天|后天|明天|今天|昨天|前天|(?:下下|下|上|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天]|(?:${N}月)?${N}[号日])`;
 const HOUR = `(?:${N}(?:点(?:钟|半|整|[一二三]刻|${N}分?)?|[:：]\\d\\d))`;
@@ -274,7 +274,7 @@ function instead(text: string, before: number, start: number): { at: number; old
   const count = startsWith(COUNT, clause);
   if (count) {
     const [, number, unit] = count.groups;
-    const all = matches(COUNT, past);
+    const all = matches(COUNT, past).filter((m) => !/(?:周|星期|礼拜)$/u.test(past.slice(0, m.at))); // the five of "week five", Friday, counts nothing
     const same = unit ? all.filter((m) => m.groups[2]?.toLowerCase() === unit.toLowerCase()) : all.length === 1 ? all : [];
     const old = same.at(-1);
     if (old && old.groups[1] !== number) {
@@ -338,7 +338,7 @@ function takenBack(text: string, from: number): Found | null {
   return { kind: "delete", at: at + lead, old: old.slice(lead), now: "", from: found.at, to: found.at + found.text.length };
 }
 
-const LETTER = "(?<![A-Za-z])[A-Za-z](?![A-Za-z])";
+const LETTER = "[A-Za-z](?![A-Za-z])";
 const ASKS = "(?:(?:是|就是|应该是|拼写是|拼作|拼成|拼出来是|写作|spelled|spelled as|that's)\\s*)";
 const JOIN = "\\s*(?:空格|横杠|减号|连字符)\\s*";
 const SPELLED = [
@@ -492,7 +492,7 @@ const HINTS = [
   /(?:改成|改为|换成|替换成)/u,
   /(?:算了|不要了?|删掉|删了|去掉|不算)(?=[，。,.！!\s]|$)/u,
   /拼写|拼作|拼成|字母/u,
-  new RegExp(`${LETTER}(?:[\\s,，、.·-]+${LETTER}){2,}`, "u"),
+  new RegExp(`(?:^|[^A-Za-z])${LETTER}(?:[\\s,，、.·-]+${LETTER}){2,}`, "u"),
   // "the Wei of Weida": which character it is.
   /([\p{sc=Han}])[\p{sc=Han}]?的\1|[\p{sc=Han}]([\p{sc=Han}])的\2/u,
   /弓长张|立早章|木子李|双木林|口天吴|耳东陈|草头黄|三横王|言午许|人可何|古月胡/u,

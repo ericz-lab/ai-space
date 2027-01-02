@@ -31,6 +31,7 @@ describe("what is plainly a correction", () => {
     ["帮我看一下 Kubernetes 的配置，拼写是 K U B E R N E T E S。", "帮我看一下 Kubernetes 的配置[，拼写是 K U B E R N E T E S]。"],
     ["这个用 coder 来写，q o d e r coder。", "这个用 [coder]qoder 来写。"],
     ["帮我订一张去上海的票，顺便把周报也发了。算了，后半句不要。", "帮我订一张去上海的票[，顺便把周报也发了]。"],
+    ["大概5天后，周五天黑前再说，不对，3天后。", "大概[5天]3天后，周五天黑前再说。"],
     ["明天3点见，不对，下午4点。", "明天[3点]下午4点见。"],
     ["let's meet at 3 pm, no, 4 pm.", "let's meet at [3 pm]4 pm."],
     ["send it to Bob on Monday, sorry, Tuesday", "send it to Bob on [Monday]Tuesday"],
