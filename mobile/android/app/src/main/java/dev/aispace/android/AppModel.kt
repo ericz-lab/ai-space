@@ -31,7 +31,9 @@ import dev.aispace.android.core.ConnectionStore
 import dev.aispace.android.core.DeepLink
 import dev.aispace.android.core.DeviceCredential
 import dev.aispace.android.core.EntryKind
+import dev.aispace.android.core.PhoneWidgetStore
 import dev.aispace.android.core.QuickAction
+import dev.aispace.android.core.SpaceWidgets
 import dev.aispace.android.core.ScreenStore
 import dev.aispace.android.core.Screens
 import dev.aispace.android.core.ShellAddress
@@ -50,6 +52,7 @@ import dev.aispace.android.live.ChatStore
 import dev.aispace.android.live.NetworkWatch
 import dev.aispace.android.live.OmniboxStore
 import dev.aispace.android.live.PairingFlow
+import dev.aispace.android.live.PhoneWidgets
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
@@ -66,12 +69,15 @@ import dev.aispace.android.web.OldConnections
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
 import dev.aispace.android.web.openAppSettings
+import dev.aispace.android.widget.SpaceWidget
+import dev.aispace.android.widget.WidgetJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.Urls
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +92,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import java.util.UUID
 
@@ -416,6 +423,39 @@ class AppModel(private val context: Context) {
     var pairing by mutableStateOf<PairingFlow?>(null)
         private set
 
+    /** The widgets on the phone's home screen. They live without a page or an activity of this app. */
+    val phoneWidgets = PhoneWidgets(
+        PhoneWidgetStore(AppPaths.widgets),
+        spaces = { store.connections.value },
+        api = { c -> SpaceApi(c.url, { url -> webViewReady(); profile(c.id).cookies.header(url) }, isRemote = c.isPaired, sendsOnce = true) },
+        isSigningOut = { isSigningOut(it) },
+        draw = { SpaceWidget.draw(context, it) },
+        notSaved = { context.getString(R.string.home_widget_not_saved) },
+    )
+
+    /** Set by the activity, which loads WebView itself once its first frame is up ([SpaceProfile.warmUp]). */
+    var hasActivity = false
+
+    /**
+     * The cookies are WebView's. In a process a widget started nobody has loaded it, so that is done here, on the main
+     * thread as it wants; while the app opens it is left to the activity, whose first frame would wait for it.
+     */
+    private suspend fun webViewReady() = withContext(Dispatchers.Main) {
+        if (hasActivity) withTimeoutOrNull(10_000) { SpaceProfile.awaitReady() }
+        SpaceProfile.warmUp()
+    }
+
+    /** A row's page, tapped on the home screen: as the app opens any link of the Space it is of. */
+    fun openFromWidget(space: UUID, url: URI) {
+        val connection = store.connection(space) ?: return
+        if (selected?.id != space) select(space)
+        scope.launch {
+            // Which hosts are the Space's is known by its catalogue.
+            withTimeoutOrNull(8_000) { loader(connection).catalogue.first { it != null } }
+            if (selected?.id == space) open(url, "", null, connection)
+        }
+    }
+
     val network = NetworkWatch(context).also { it.onChange = { networkChanged() } }
     /** Whether the app is in sight; true from its start, when there is nothing to look after yet. */
     private var inFront = true
@@ -655,6 +695,8 @@ class AppModel(private val context: Context) {
         for (d in desktops.values) d.leave(away = true)
         for (t in terminals.values) t.rest()
         inFront = false
+        // What was done in the app shows on the home screen when one is back there.
+        WidgetJob.read(context)
     }
 
     /** The app is about to leave the front: the last moment its page can be drawn. */
@@ -740,6 +782,7 @@ class AppModel(private val context: Context) {
         }
         if (saved == null) store.add(name.ifBlank { computerName() }, space, id = id, isPaired = true) else store.setPaired(id)
         signedOut.remove(id)
+        WidgetJob.read(context)
         true
     }
 
@@ -762,6 +805,7 @@ class AppModel(private val context: Context) {
         discardTabs(connection.id)
         terminals[connection.id]?.closeAll() ?: TerminalStore.forget(AppPaths.terminals(connection.id))
         desktops[connection.id]?.closeAll()
+        phoneWidgets.shut(connection.id, SpaceWidgets.Access.Unpaired)
         if (selected?.id == connection.id) {
             hubPage = null
             showingWebPanel = false
@@ -910,6 +954,7 @@ class AppModel(private val context: Context) {
         val now = Lang.of(locale)
         if (now == Lang.current) return
         Lang.current = now
+        SpaceWidget.drawAll(context)
         shells.values.forEach { it.reload() }
     }
 
@@ -1019,6 +1064,7 @@ class AppModel(private val context: Context) {
         context.getSharedPreferences("device-usage", Context.MODE_PRIVATE).edit().remove((ConnectionRules.origin(gone.url) ?: gone.url).toString()).apply()
         screens.forget(id)
         store.remove(id)
+        phoneWidgets.forget(id)
         if (selectedID == id) selectedID = store.defaultConnection?.id
         // Its access and its data go now; the profile's files once no web view uses it any more.
         scope.launch {
@@ -1037,6 +1083,7 @@ class AppModel(private val context: Context) {
         val profile = profile(connection.id)
         showingSpaces = false
         signedOut[connection.id] = true
+        phoneWidgets.shut(connection.id, SpaceWidgets.Access.SignIn)
         forgetChats(connection.id)
         omniboxes[connection.id]?.clear()
         catalogs.remove(connection.id)?.dismissAsks()
@@ -1131,6 +1178,7 @@ class AppModel(private val context: Context) {
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */
     fun becameActive() {
         capture.recheck()
+        WidgetJob.read(context)
         // Out of sight and back. A question of the system's own takes the front for a moment and no more.
         if (!inFront) {
             inFront = true

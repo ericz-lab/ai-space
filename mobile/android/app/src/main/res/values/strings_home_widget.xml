@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widgets on the phone's home screen, choosing one, and adding one from the Space's page. -->
+<resources>
+    <string name="home_widget_name" translatable="false">ai-space</string>
+    <string name="home_widget_description">Shows a widget of your Space: a figure, a list, things to tick.</string>
+    <string name="home_widget_choose">Tap to choose a widget.</string>
+    <string name="home_widget_loading">Loading…</string>
+    <string name="home_widget_sign_in">Signed out. Tap to sign in.</string>
+    <string name="home_widget_unpaired">This phone is no longer connected to the Space. Tap to connect it again.</string>
+    <string name="home_widget_space_removed">This Space was removed from the phone.</string>
+    <string name="home_widget_gone">The Space no longer has this widget.</string>
+    <string name="home_widget_away">The Space does not answer.</string>
+    <string name="home_widget_empty">Nothing to show right now.</string>
+    <string name="home_widget_no_data">No data</string>
+    <string name="home_widget_from">From %1$s</string>
+    <string name="home_widget_old">Out of date</string>
+    <string name="home_widget_more">%1$d more</string>
+    <string name="home_widget_not_saved">Not saved. Please try again.</string>
+    <string name="home_widget_offline">Not saved: this phone is offline.</string>
+    <string name="home_widget_ticked">%1$s, done</string>
+    <string name="home_widget_not_ticked">%1$s, not done</string>
+    <string name="home_widget_setup_title">Choose a widget</string>
+    <string name="home_widget_setup_none">This Space has no widgets yet. In a conversation, ask for one: “Make me a widget that shows …”</string>
+    <string name="home_widget_setup_no_space">Open ai-space and connect to a Space first.</string>
+    <string name="home_widget_setup_sign_in">Signed out. Sign in from ai-space first.</string>
+    <string name="home_widget_setup_open">Open ai-space</string>
+    <string name="home_widget_setup_chosen">Chosen</string>
+    <string name="home_widget_add_title">Add “%1$s” to your home screen</string>
+    <string name="home_widget_add_intro">This home screen cannot be asked to add a widget. It takes three steps by hand:</string>
+    <string name="home_widget_add_step_1">1. Touch and hold an empty spot on the home screen, then tap Widgets.</string>
+    <string name="home_widget_add_step_2">2. Find ai-space and drag its widget to the home screen.</string>
+    <string name="home_widget_add_step_3">3. Choose “%1$s”.</string>
+    <string name="home_widget_add_failed">The widget could not be added</string>
+    <string name="home_widget_add_gone">The Space has no widget of this kind for a home screen.</string>
+    <string name="home_widget_sample_title">Todo</string>
+    <string name="home_widget_sample_label">Today</string>
+    <string name="home_widget_sample_value">2 left</string>
+    <string name="home_widget_sample_1">Water the plants</string>
+    <string name="home_widget_sample_2">Call Mum</string>
+    <string name="home_widget_sample_3">Book the train</string>
+</resources>

@@ -28,7 +28,7 @@ enum class PhoneWidgetSize {
  */
 data class WidgetPlan(
     val size: PhoneWidgetSize,
-    /** The first block beside the rows instead of over them: a low, wide widget. */
+    /** The first block beside the rows instead of over them: a wide, medium one. */
     val isBeside: Boolean = false,
     /** Drawn large; null when everything is a row. */
     val hero: WidgetBlock? = null,
@@ -55,7 +55,7 @@ data class WidgetPlan(
         /** The system's text size, within what a widget of a fixed size can hold. */
         fun textScale(system: Float): Float = system.coerceIn(0.9f, 1.3f)
 
-        fun header(hasAgeLine: Boolean, k: Float): Float = 20 * k + 4 + if (hasAgeLine) 15 * k else 0f
+        fun header(hasAgeLine: Boolean, k: Float): Float = 20 * k + 6 + if (hasAgeLine) 15 * k else 0f
 
         /** Whether the age takes a line of its own: a narrow widget has no room for it beside the title. */
         fun hasAgeLine(size: PhoneWidgetSize, width: Int): Boolean = size == PhoneWidgetSize.small && width < 230
@@ -64,10 +64,10 @@ data class WidgetPlan(
 
         /** A row's height. One with a control is tall enough for a finger. */
         fun row(b: WidgetBlock, k: Float): Float = when (b.type) {
-            WidgetBlock.Kind.trend -> 22 * k + 24
-            WidgetBlock.Kind.progress -> 22 * k + 12
-            WidgetBlock.Kind.gauge -> 22 * k + 18
-            WidgetBlock.Kind.tanks -> 22 * k + 36 * k
+            WidgetBlock.Kind.trend -> 24 * k + 26
+            WidgetBlock.Kind.progress -> 24 * k + 16
+            WidgetBlock.Kind.gauge -> 24 * k + 22
+            WidgetBlock.Kind.tanks -> 24 * k + 36 * k + 6
             else -> 26 * k
         }.let { if (hasControl(b)) max(it, 36f) else it }
 
@@ -86,47 +86,50 @@ data class WidgetPlan(
             else -> 0..0
         }
 
-        private fun caption(b: WidgetBlock): Boolean = b.caption != null || b.type == WidgetBlock.Kind.status && b.time != null
+        private fun caption(b: WidgetBlock): Boolean = b.caption != null || b.type == WidgetBlock.Kind.status && b.time != null || b.type == WidgetBlock.Kind.metric && b.delta != null
 
-        /** [hasNote]: a line at the foot says how an action went. [scale]: of [textScale]. */
+        /**
+         * [hasNote]: a line at the foot says how an action went. It takes the place of the one that says how many more
+         * there are, so that the row just tapped does not go. [scale]: of [textScale].
+         */
         fun of(widget: CatalogWidget, width: Int, height: Int, scale: Float = 1f, hasAge: Boolean = false, hasNote: Boolean = false): WidgetPlan {
             val size = PhoneWidgetSize.of(width, height)
             val k = scale
             val inner = width - 2 * PAD
-            val room = height - 2 * PAD - header(hasAge && hasAgeLine(size, width), k) - if (hasNote) 18 * k else 0f
+            val room = height - 2 * PAD - header(hasAge && hasAgeLine(size, width), k)
             val more = 18 * k
+            val note = if (hasNote) more else 0f
             val blocks = WidgetFace.blocks(widget)
             if (blocks.isEmpty()) {
                 val lines = if (size == PhoneWidgetSize.small) 2 else 1
-                val each = if (lines == 2) 40 * k else 26 * k
                 val all = widget.items.orEmpty()
-                val fit = count(all.map { each }, room, more)
+                val fit = count(all.map { if (lines == 1) 26 * k else if (isLong(it.text, inner / (14 * k))) 40 * k else 24 * k }, room, more, hasNote)
                 return WidgetPlan(size, items = all.take(fit), itemLines = lines, more = all.size - fit, rowWidth = inner)
             }
             val first = blocks.first()
             // A list of things to tick has no figure to draw large: its first is a row like the others.
             if (first.action?.kind == WidgetAction.Kind.check && widget.peer == null) {
-                val fit = count(blocks.map { row(it, k) }, room, more)
+                val fit = count(blocks.map { row(it, k) }, room, more, hasNote)
                 return WidgetPlan(size, rows = blocks.take(fit), more = blocks.size - fit, rowWidth = inner)
             }
             val rest = blocks.drop(1)
             val range = chartRange(first)
             if (size == PhoneWidgetSize.small || rest.isEmpty()) {
-                return alone(WidgetPlan(size, hero = first, heroWidth = inner, more = if (size == PhoneWidgetSize.small) 0 else rest.size), room, k)
+                return alone(WidgetPlan(size, hero = first, heroWidth = inner, more = if (size == PhoneWidgetSize.small) 0 else rest.size), room - note, k)
             }
-            if (size == PhoneWidgetSize.medium && height < 210 && width >= 270) {
+            if (size == PhoneWidgetSize.medium && width >= 270) {
                 val heroWidth = floor((inner - COLUMN_GAP) * HERO_SHARE).toInt()
-                val fit = count(rest.map { row(it, k) }, room, more)
+                val fit = count(rest.map { row(it, k) }, room, more, hasNote)
                 return alone(
                     WidgetPlan(size, isBeside = true, hero = first, heroWidth = heroWidth, rows = rest.take(fit), more = rest.size - fit, rowWidth = inner - COLUMN_GAP - heroWidth),
-                    room, k,
+                    room - note, k,
                 )
             }
             var left = room - hero(first, k) - range.first - 8
             val hasCaption = caption(first) && left - 16 * k >= row(rest.first(), k)
             if (hasCaption) left -= 16 * k
-            val fit = count(rest.map { row(it, k) }, left, more)
-            left -= rest.take(fit).sumOf { row(it, k).toDouble() }.toFloat() + if (fit < rest.size) more else 0f
+            val fit = count(rest.map { row(it, k) }, left, more, hasNote)
+            left -= rest.take(fit).sumOf { row(it, k).toDouble() }.toFloat() + if (hasNote || fit < rest.size) more else 0f
             return WidgetPlan(
                 size, hero = first, hasCaption = hasCaption, chart = if (range.first == 0) 0 else min(range.last.toFloat(), range.first + max(0f, left)).toInt(),
                 rows = rest.take(fit), more = rest.size - fit, heroWidth = inner, rowWidth = inner,
@@ -144,10 +147,13 @@ data class WidgetPlan(
             return plan.copy(hasCaption = hasCaption, chart = chart)
         }
 
-        /** How many of [heights] fit in [room], keeping the line that says how many do not. At least one: an empty widget says nothing. */
-        private fun count(heights: List<Float>, room: Float, more: Float): Int {
+        /** Whether a text may need more than one line of [ems]. Guessed wide, since a cut row is worse than a free line. */
+        private fun isLong(text: String, ems: Float): Boolean = text.sumOf { if (it.code >= 0x2E80) 1.0 else 0.6 } > ems
+
+        /** How many of [heights] fit in [room], keeping the line that says how many do not, or the one at the foot. At least one: an empty widget says nothing. */
+        private fun count(heights: List<Float>, room: Float, more: Float, hasNote: Boolean): Int {
             if (heights.isEmpty()) return 0
-            if (heights.size <= MAX_ROWS && heights.sum() <= room) return heights.size
+            if (!hasNote && heights.size <= MAX_ROWS && heights.sum() <= room) return heights.size
             var used = more
             var n = 0
             for (h in heights.take(MAX_ROWS)) {

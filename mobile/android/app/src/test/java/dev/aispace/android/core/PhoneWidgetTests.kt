@@ -234,10 +234,15 @@ class PhoneWidgetTests {
         val checks = List(11) { check("t$it", "Row $it") }
         for (h in 90..500 step 7) for (scale in listOf(0.9f, 1f, 1.3f)) for (hasNote in listOf(false, true)) {
             val p = plan(checks, 320, h, scale, hasNote = hasNote)
-            val used = 2 * WidgetPlan.PAD + WidgetPlan.header(false, scale) + p.rows.sumOf { WidgetPlan.row(it, scale).toDouble() } + (if (p.more > 0) 18 * scale else 0f) + (if (hasNote) 18 * scale else 0f)
+            val used = 2 * WidgetPlan.PAD + WidgetPlan.header(false, scale) + p.rows.sumOf { WidgetPlan.row(it, scale).toDouble() } + (if (hasNote || p.more > 0) 18 * scale else 0f)
             assertTrue("$h × $scale: $used", p.rows.size == 1 || used <= h)
             assertNull(p.hero)
         }
+    }
+
+    @Test fun aNoteDoesNotPushTheTappedRowOut() {
+        val checks = List(11) { check("t$it", "Row $it") }
+        assertEquals(plan(checks, 320, 220).rows.size, plan(checks, 320, 220, hasNote = true).rows.size)
     }
 
     @Test fun aWidgetWithoutBlocksIsItsList() {
@@ -246,6 +251,14 @@ class PhoneWidgetTests {
         assertNull(p.hero)
         assertEquals(9, p.items.size + p.more)
         assertTrue(p.items.size >= 3)
+    }
+
+    @Test fun aSmallListHasRoomForMoreShortItems() {
+        fun small(text: String): Int {
+            val items = JSONArray(List(9) { JSONObject().put("text", text) })
+            return WidgetPlan.of(widget(row("todo/a", ""","items":$items""", null)), 170, 216).items.size
+        }
+        assertTrue(small("给植物浇水") > small("给房东打电话说暖气的事情，周五以前"))
     }
 
     @Test fun theTextSizeIsFollowedWithinReason() {

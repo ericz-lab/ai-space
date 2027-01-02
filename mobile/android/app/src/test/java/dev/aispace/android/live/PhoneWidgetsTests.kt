@@ -101,6 +101,18 @@ class PhoneWidgetsTests {
         assertEquals(WidgetNote(false, "Well done"), shown().note)
     }
 
+    @Test fun aDoubleTapIsOne() = runBlocking {
+        widgets.read()
+        widgets.tap(1, "t1")
+        widgets.send()
+        now = now.plusMillis(300)
+        assertFalse(widgets.tap(1, "t1"))
+        assertTrue(isTicked())
+        now = now.plusSeconds(1)
+        assertTrue(widgets.tap(1, "t1"))
+        assertFalse(isTicked())
+    }
+
     @Test fun aRefusedOneIsPutBackWithTheReason() = runBlocking {
         widgets.read()
         onAction = { MockResponse().setResponseCode(502).setBody("""{"ok":false,"error":"The list is locked"}""") }

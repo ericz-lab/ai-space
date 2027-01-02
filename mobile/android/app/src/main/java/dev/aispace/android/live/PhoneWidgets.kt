@@ -159,9 +159,14 @@ class PhoneWidgets(
 
     // Acting
 
+    /** When each control was last tapped: the second tap of a double one would undo the first. */
+    private val tapped = ConcurrentHashMap<String, Instant>()
+
     /** A control was tapped: drawn as done at once. False when there is nothing to send. */
     fun tap(id: Int, action: String): Boolean {
         val p = store.placements[id] ?: return false
+        val last = tapped.put("${p.space} ${p.widget} $action", now())
+        if (last != null && Duration.between(last, now()).abs() < DOUBLE_TAP) return false
         if (store.change(p.space) { it.tap(p.widget, action, now()) } == null) return false
         turn(p.space)
         draw(p.space)
@@ -240,5 +245,9 @@ class PhoneWidgets(
 
     private fun fail(space: Connection, tick: WidgetTick, why: String? = null) {
         store.change(space.id) { it.failed(tick, why?.takeIf { w -> w.isNotBlank() }?.take(200) ?: notSaved()) }
+    }
+
+    companion object {
+        private val DOUBLE_TAP: Duration = Duration.ofMillis(800)
     }
 }
