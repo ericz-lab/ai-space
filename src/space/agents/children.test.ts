@@ -232,8 +232,11 @@ describe("what a conversation may start", () => {
     expect(await start(c.turn, "todo/assistant")).toMatchObject({ status: 403, reason: "depth" });
     const told = (t: Turn) => [t.prompt.includes("space delegate start <role or agent>"), t.tools.includes("Bash(space delegate:*)")];
     expect([a, b.turn, c.turn].map(told)).toEqual([[true, true], [true, true], [false, false]]);
-    // Every one of them may show the person a dashboard or a component, and is told so once.
-    for (const t of [a, b.turn, c.turn]) expect(t.prompt.split("`space component`")).toHaveLength(2);
+    // Every one of them may show the person a dashboard, a component or a widget of its own, and is told so once.
+    for (const t of [a, b.turn, c.turn]) {
+      expect(["`space component`", "`space widget create`"].map((c) => t.prompt.split(c).length)).toEqual([2, 2]);
+      expect(t.tools).toContain("Bash(space widget:*)");
+    }
     // The person writes to that last one directly: it is still two levels down.
     c.turn.end("ok");
     const again = await says("notes/assistant", { sessionId: c.turn.session });

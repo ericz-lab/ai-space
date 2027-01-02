@@ -60,6 +60,8 @@
 
     <string name="shell_trying_again">The Space does not answer. Trying again…</string>
     <string name="shell_slow">This takes longer than usual: the connection is slow, or the Space is busy.</string>
+    <string name="shell_stopped">This page is not running</string>
+    <string name="shell_stopped_hint">It was started on this phone outside the Space\'s apps, and has stopped since. Ask in the conversation to start it again, or to install it as an app.</string>
     <string name="shell_offline">This device is offline</string>
     <string name="shell_offline_hint">The page loads by itself once there is a network.</string>
     <string name="shell_no_answer">The Space does not answer</string>

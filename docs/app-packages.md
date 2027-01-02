@@ -275,7 +275,7 @@ The new shell shows a package's page in a frame: as a page, in the right pane an
 
 | | Ordinary session | Framed session |
 | --- | --- | --- |
-| Cookie | `__space_package_session`, `SameSite=Strict` | `__Host-space-package-frame-<embedder>`, one per panel origin: `Strict` when the panel and the app are on one site, else `SameSite=None; Partitioned`, which exists only under that panel's site; always `Secure` and `HttpOnly` |
+| Cookie | `__space_package_session`, `SameSite=Strict` | `__Host-space-package-frame-<embedder>` (`__space-package-frame-<embedder>` on `*.localhost`, where a phone's WebView refuses the prefix over http), one per panel origin: `Strict` when the panel and the app are on one site, else `SameSite=None; Partitioned`, which exists only under that panel's site; always `Secure` and `HttpOnly` |
 | Counts for | any request of the app's origin and an address opened in a tab | requests the app's own page starts, and a frame's page; not an address typed or linked in a tab |
 | Framing | the ticket's page refuses it; the app's pages carry the app's own policy | every answer carries `frame-ancestors 'self' <panel origin>`; the app's own `X-Frame-Options` and `frame-ancestors` are taken out, the rest of its policy stays |
 | Term | 12 hours | 12 hours, renewed while the shell is open |

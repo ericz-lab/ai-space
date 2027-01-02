@@ -42,7 +42,7 @@ for p in "$profiles"/*.mobileprovision; do
   [[ -e "$p" ]] || continue
   plist="$(security cms -D -i "$p" 2>/dev/null)" || continue
   appid="$(plutil -extract Entitlements.application-identifier raw -o - - <<<"$plist" 2>/dev/null || true)"
-  [[ "$appid" == "$team.dev.ai-space.ios" || "$appid" == "$team.dev.ai-space.ios.share" ]] || continue
+  [[ "$appid" == "$team.dev.ai-space.ios" || "$appid" == "$team.dev.ai-space.ios.share" || "$appid" == "$team.dev.ai-space.ios.widgets" ]] || continue
   exp="$(plutil -extract ExpirationDate raw -o - - <<<"$plist")"
   (( $(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$exp" +%s) < soon )) && rm -f "$p" && echo "renewing $appid (expires $exp)"
 done

@@ -37,11 +37,13 @@ struct WidgetAction: Decodable, Hashable {
     var label: BlockText
     var placeholder: BlockText?
     var confirm: BlockText?
+    /// A check that is ticked already.
+    var done: Bool
 
-    private enum CodingKeys: String, CodingKey { case id, kind, label, placeholder, confirm }
+    private enum CodingKeys: String, CodingKey { case id, kind, label, placeholder, confirm, done }
 
-    init(id: String, kind: Kind, label: BlockText, placeholder: BlockText? = nil, confirm: BlockText? = nil) {
-        (self.id, self.kind, self.label, self.placeholder, self.confirm) = (id, kind, label, placeholder, confirm)
+    init(id: String, kind: Kind, label: BlockText, placeholder: BlockText? = nil, confirm: BlockText? = nil, done: Bool = false) {
+        (self.id, self.kind, self.label, self.placeholder, self.confirm, self.done) = (id, kind, label, placeholder, confirm, done)
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +55,7 @@ struct WidgetAction: Decodable, Hashable {
         label = try c.decode(BlockText.self, forKey: .label)
         placeholder = kind == .input ? try? c.decode(BlockText.self, forKey: .placeholder) : nil
         confirm = try? c.decode(BlockText.self, forKey: .confirm)
+        done = kind == .check && (try? c.decode(Bool.self, forKey: .done)) == true
     }
 
     /// 1 to 128 of `[A-Za-z0-9._:-]`, as the Space checks it.
@@ -245,10 +248,14 @@ enum WidgetRequest {
         "/api/widgets/\(SpacePath.escape(app))/\(SpacePath.escape(name))/\(what)"
     }
 
-    /// `{action}` or `{action, value}`; an input's value is cut to the longest the Space takes.
-    static func actionBody(_ id: String, value: String? = nil) -> [String: Any] {
-        guard let value else { return ["action": id] }
-        return ["action": id, "value": String(value.prefix(WidgetAction.maxValue))]
+    /// `{action}`, with an input's `value`, cut to the longest the Space takes, or with `done` for a check: the state
+    /// the person wants, the opposite of the one they saw, so that an old card does not undo a tick made elsewhere.
+    /// A Space from before that turns the check over, whatever it was.
+    static func actionBody(_ a: WidgetAction, value: String? = nil) -> [String: Any] {
+        var body: [String: Any] = ["action": a.id]
+        if let value { body["value"] = String(value.prefix(WidgetAction.maxValue)) }
+        if a.kind == .check { body["done"] = !a.done }
+        return body
     }
 
     /// The message an action answered with, at most 200 characters; nil when empty.

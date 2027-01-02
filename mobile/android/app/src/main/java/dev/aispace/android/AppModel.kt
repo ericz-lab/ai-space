@@ -19,6 +19,7 @@ import dev.aispace.android.core.AgentGroups
 import dev.aispace.android.core.CatalogueCache
 import dev.aispace.android.core.CatalogueEntry
 import dev.aispace.android.core.CreatedApp
+import dev.aispace.android.core.LocalPages
 import dev.aispace.android.core.StoreRules
 import dev.aispace.android.live.AppAdmin
 import dev.aispace.android.live.CatalogChange
@@ -31,7 +32,9 @@ import dev.aispace.android.core.ConnectionStore
 import dev.aispace.android.core.DeepLink
 import dev.aispace.android.core.DeviceCredential
 import dev.aispace.android.core.EntryKind
+import dev.aispace.android.core.PhoneWidgetStore
 import dev.aispace.android.core.QuickAction
+import dev.aispace.android.core.SpaceWidgets
 import dev.aispace.android.core.ScreenStore
 import dev.aispace.android.core.Screens
 import dev.aispace.android.core.ShellAddress
@@ -50,6 +53,7 @@ import dev.aispace.android.live.ChatStore
 import dev.aispace.android.live.NetworkWatch
 import dev.aispace.android.live.OmniboxStore
 import dev.aispace.android.live.PairingFlow
+import dev.aispace.android.live.PhoneWidgets
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
@@ -66,12 +70,15 @@ import dev.aispace.android.web.OldConnections
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
 import dev.aispace.android.web.openAppSettings
+import dev.aispace.android.widget.SpaceWidget
+import dev.aispace.android.widget.WidgetJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.Urls
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +93,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import java.util.UUID
 
@@ -135,6 +143,13 @@ sealed class HubPage {
     data class Orders(val open: String? = null) : HubPage()
     /** The agents to talk to, or one agent's conversation by its catalogue key. */
     data class Chat(val agent: String?) : HubPage()
+}
+
+/** What the app says when it was asked to put a widget on the home screen and the system's dialog did not come. */
+sealed class WidgetAdding {
+    data class ByHand(val title: String) : WidgetAdding()
+    data object Gone : WidgetAdding()
+    data object NoAnswer : WidgetAdding()
 }
 
 /** An app's page on show over the tabs. */
@@ -416,6 +431,63 @@ class AppModel(private val context: Context) {
     var pairing by mutableStateOf<PairingFlow?>(null)
         private set
 
+    /** The widgets on the phone's home screen. They live without a page or an activity of this app. */
+    val phoneWidgets = PhoneWidgets(
+        PhoneWidgetStore(AppPaths.widgets),
+        spaces = { store.connections.value },
+        api = { c -> SpaceApi(c.url, { url -> webViewReady(); profile(c.id).cookies.header(url) }, isRemote = c.isPaired, sendsOnce = true) },
+        isSigningOut = { isSigningOut(it) },
+        draw = { SpaceWidget.draw(context, it) },
+        notSaved = { context.getString(R.string.home_widget_not_saved) },
+    )
+
+    /** Set by the activity, which loads WebView itself once its first frame is up ([SpaceProfile.warmUp]). */
+    var hasActivity = false
+
+    /**
+     * The cookies are WebView's. In a process a widget started nobody has loaded it, so that is done here, on the main
+     * thread as it wants; while the app opens it is left to the activity, whose first frame would wait for it.
+     */
+    private suspend fun webViewReady() = withContext(Dispatchers.Main) {
+        if (hasActivity) withTimeoutOrNull(10_000) { SpaceProfile.awaitReady() }
+        SpaceProfile.warmUp()
+    }
+
+    /** The steps to add a widget by hand, or why it cannot be added, over the page. */
+    var addingWidget by mutableStateOf<WidgetAdding?>(null)
+    private var isAddingWidget = false
+
+    /** A tap on the shell's page: the system's own dialog with the widget in it, or the steps where the launcher has none. */
+    fun addWidget(connection: Connection, id: String) {
+        if (isAddingWidget) return
+        isAddingWidget = true
+        scope.launch {
+            try {
+                val listed = phoneWidgets.list(connection)
+                val widget = (listed as? PhoneWidgets.Listed.Widgets)?.widgets?.firstOrNull { it.id == id }
+                addingWidget = when {
+                    listed !is PhoneWidgets.Listed.Widgets -> WidgetAdding.NoAnswer
+                    widget == null -> WidgetAdding.Gone
+                    SpaceWidget.pin(context, connection, widget) -> null
+                    else -> WidgetAdding.ByHand(widget.displayTitle())
+                }
+            } finally {
+                isAddingWidget = false
+            }
+        }
+    }
+
+    /** A row's page, tapped on the home screen: as the app opens any link of the Space it is of. */
+    fun openFromWidget(space: UUID, url: URI) {
+        val connection = store.connection(space) ?: return
+        if (selected?.id != space) select(space)
+        scope.launch {
+            // Which hosts are the Space's is known by its catalogue.
+            withTimeoutOrNull(8_000) { loader(connection).catalogue.first { it != null } }
+            if (selected?.id == space) open(url, "", null, connection)
+        }
+    }
+
     val network = NetworkWatch(context).also { it.onChange = { networkChanged() } }
     /** Whether the app is in sight; true from its start, when there is nothing to look after yet. */
     private var inFront = true
@@ -426,7 +498,7 @@ class AppModel(private val context: Context) {
         selectedID = store.defaultConnection?.id
         // The web profiles of Spaces removed in an earlier launch: WebView keeps a profile it has loaded
         // in this process, so their files go before any profile is loaded, once the first frame is up.
-        SpaceProfile.schedule(context) { store.connections.value.map { it.id } }
+        SpaceProfile.schedule(context) { store.connections.value.flatMap { listOf(it.id, LocalPages.profile(it.id)) } }
         screens.records.onEach { publishQuickActions() }.launchIn(scope)
     }
 
@@ -632,7 +704,7 @@ class AppModel(private val context: Context) {
     /** The Space's shells open on this phone, kept while the app runs as the chats are. */
     fun terminal(connection: Connection): TerminalStore =
         terminals.getOrPut(connection.id) {
-            TerminalStore(loader(connection).api, scope, AppPaths.terminals(connection.id)).also { it.openLink = { url -> openInBrowser(url) } }
+            TerminalStore(loader(connection).api, scope, AppPaths.terminals(connection.id)).also { it.openLink = { url -> leave(url, connection) } }
         }
 
     /**
@@ -655,6 +727,8 @@ class AppModel(private val context: Context) {
         for (d in desktops.values) d.leave(away = true)
         for (t in terminals.values) t.rest()
         inFront = false
+        // What was done in the app shows on the home screen when one is back there.
+        WidgetJob.read(context)
     }
 
     /** The app is about to leave the front: the last moment its page can be drawn. */
@@ -675,7 +749,7 @@ class AppModel(private val context: Context) {
     fun panel(connection: Connection): WebSession {
         panels[connection.id]?.let { if (it.space == connection.url) return it }
         val s = WebSession(context, connection.url, null, profile(connection.id), remote = remote(connection)) { hosts(connection) }
-        s.openExternally = { openInBrowser(it) }
+        s.openExternally = { leave(it, connection) }
         // Signing in on the panel is what lets the native catalogue in: refresh it right away.
         s.onStateChange = { state ->
             if (state == SpaceState.Unpaired) unpaired(connection)
@@ -740,6 +814,7 @@ class AppModel(private val context: Context) {
         }
         if (saved == null) store.add(name.ifBlank { computerName() }, space, id = id, isPaired = true) else store.setPaired(id)
         signedOut.remove(id)
+        WidgetJob.read(context)
         true
     }
 
@@ -762,6 +837,7 @@ class AppModel(private val context: Context) {
         discardTabs(connection.id)
         terminals[connection.id]?.closeAll() ?: TerminalStore.forget(AppPaths.terminals(connection.id))
         desktops[connection.id]?.closeAll()
+        phoneWidgets.shut(connection.id, SpaceWidgets.Access.Unpaired)
         if (selected?.id == connection.id) {
             hubPage = null
             showingWebPanel = false
@@ -886,8 +962,9 @@ class AppModel(private val context: Context) {
             context, connection.url, ShellAddress.home(connection.url), profile(connection.id),
             isShell = true, background = if (prefs.contains(ground)) prefs.getInt(ground, 0) else null, remote = remote(connection),
         ) { hosts(connection) }
-        s.openExternally = { openInBrowser(it) }
+        s.openExternally = { leave(it, connection) }
         s.openTab = { openTab(it, connection) }
+        s.addWidget = { addWidget(connection, it) }
         s.openLink = { url -> if (MicAccess.isSwitch(url)) openAppSettings(context) else DeepLink.parse(url)?.let { handle(it) } }
         // A sign-in finished in the shell counts for the native calls too.
         s.onStateChange = { state ->
@@ -910,6 +987,7 @@ class AppModel(private val context: Context) {
         val now = Lang.of(locale)
         if (now == Lang.current) return
         Lang.current = now
+        SpaceWidget.drawAll(context)
         shells.values.forEach { it.reload() }
     }
 
@@ -1019,12 +1097,15 @@ class AppModel(private val context: Context) {
         context.getSharedPreferences("device-usage", Context.MODE_PRIVATE).edit().remove((ConnectionRules.origin(gone.url) ?: gone.url).toString()).apply()
         screens.forget(id)
         store.remove(id)
+        phoneWidgets.forget(id)
         if (selectedID == id) selectedID = store.defaultConnection?.id
         // Its access and its data go now; the profile's files once no web view uses it any more.
         scope.launch {
             profile.empty(gone.url)
             delay(1000)
             SpaceProfile.delete(context, id)
+            profiles.remove(LocalPages.profile(id))
+            SpaceProfile.delete(context, LocalPages.profile(id))
         }
         publishQuickActions()
     }
@@ -1037,6 +1118,7 @@ class AppModel(private val context: Context) {
         val profile = profile(connection.id)
         showingSpaces = false
         signedOut[connection.id] = true
+        phoneWidgets.shut(connection.id, SpaceWidgets.Access.SignIn)
         forgetChats(connection.id)
         omniboxes[connection.id]?.clear()
         catalogs.remove(connection.id)?.dismissAsks()
@@ -1058,6 +1140,7 @@ class AppModel(private val context: Context) {
             // The built-in sign-in's session ends on the Space too, while its cookie is still here.
             loader?.api?.let { AccountStore.logOut(it) }
             profile.clear()
+            profiles[LocalPages.profile(connection.id)]?.clear() ?: SpaceProfile.delete(context, LocalPages.profile(connection.id))
             // Again, for a refresh that started while the cookies were still there.
             loader?.forget()
             settings[connection.id]?.forget()
@@ -1131,6 +1214,7 @@ class AppModel(private val context: Context) {
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */
     fun becameActive() {
         capture.recheck()
+        WidgetJob.read(context)
         // Out of sight and back. A question of the system's own takes the front for a moment and no more.
         if (!inFront) {
             inFront = true
@@ -1298,16 +1382,29 @@ class AppModel(private val context: Context) {
         if (shellSupport(connection) == ShellSupport.Yes) {
             ShellAddress.fragment(url, connection.url)?.let { return showShell(connection, it) }
         }
-        if (!hosts(connection).contains(url)) {
-            openInBrowser(url)
-            return
-        }
+        if (!hosts(connection).contains(url)) return leave(url, connection)
         appTabs.firstOrNull { it.connection == connection.id && it.key == key && it.session.home == url }?.let {
             showTab(it.id)
             return
         }
-        val session = WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) }
-        session.openExternally = { openInBrowser(it) }
+        addTab(title, key, connection, WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) })
+    }
+
+    /**
+     * An address that is none of the Space's. Of a Space on this phone, what runs beside it opens here, in a tab
+     * that knows nothing of the Space's sign-in; any other address is the browser's. So is a page beside it where
+     * WebView has one profile for everything, which would hand it that sign-in.
+     */
+    private fun leave(url: URI, connection: Connection) {
+        LocalPages.own(url, connection.url)?.takeIf { hosts(connection).contains(it) }?.let { return open(it, "", null, connection) }
+        if (!LocalPages.isBeside(url, connection.url) || !SpaceProfile.supported) return openInBrowser(url)
+        appTabs.firstOrNull { it.connection == connection.id && it.session.isBeside && it.session.home == url }?.let { return showTab(it.id) }
+        val hosts = SpaceHosts(url)
+        addTab("", null, connection, WebSession(context, connection.url, url, profile(LocalPages.profile(connection.id)), isBeside = true) { hosts })
+    }
+
+    private fun addTab(title: String, key: String?, connection: Connection, session: WebSession) {
+        session.openExternally = { leave(it, connection) }
         session.toShell = { place -> (shellSupport(connection) == ShellSupport.Yes).also { if (it) showShell(connection, place) } }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { state ->

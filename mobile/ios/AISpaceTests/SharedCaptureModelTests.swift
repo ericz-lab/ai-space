@@ -160,8 +160,37 @@ import AppKit
         #expect(restored.first?.isSecure == true)
         #expect(restored.first?.expiresDate != nil)
         #expect(try ShareAccess.cookies(for: second).isEmpty)
+        // The Home Screen widget has its own, for its routes.
+        let elsewhere = try #require(HTTPCookie(properties: [.name: "capture", .value: "fixture", .domain: "capture.example.com", .path: "/api/capture"]))
+        try ShareAccess.publish([matching, elsewhere], for: first)
+        #expect(Set(try ShareAccess.cookies(for: first).map(\.name)) == ["session", "capture"])
+        #expect(try ShareAccess.session(for: first, .widgets)?.map(\.name) == ["session"])
+        #expect(try ShareAccess.session(for: second, .widgets) == nil)
         try ShareAccess.clear(first)
         #expect(try ShareAccess.cookies(for: first).isEmpty)
+        #expect(try ShareAccess.session(for: first, .widgets) == nil)
+    }
+
+    /// A paired Space's device cookie reaches the widget, for its own host alone.
+    @Test func aPairedDevicesCookieIsSharedWithTheWidget() throws {
+        let paired = Connection(name: "Paired", url: URL(string: "https://abc.relay.example")!, isPaired: true)
+        defer { try? ShareAccess.clear(paired) }
+        let device = try #require(HTTPCookie(properties: [.name: "__Host-space_device", .value: "1.fixture", .domain: "abc.relay.example", .path: "/", .secure: "TRUE"]))
+        let neighbour = try #require(HTTPCookie(properties: [.name: "__Host-space_device", .value: "2.fixture", .domain: "other.relay.example", .path: "/", .secure: "TRUE"]))
+        try ShareAccess.publish([device, neighbour], for: paired)
+        let restored = try #require(try ShareAccess.session(for: paired, .widgets))
+        #expect(restored.map(\.value) == ["1.fixture"])
+        let action = try #require(URL(string: "https://abc.relay.example/api/widgets/space/made-abcd1234/action"))
+        #expect(Cookies.header(for: action, from: restored) == "__Host-space_device=1.fixture")
+    }
+
+    @Test func theSignInOfASpaceWithoutTLSIsSentToIt() throws {
+        let home = Connection(name: "Home", url: URL(string: "http://192.168.1.20:8700")!)
+        defer { try? ShareAccess.clear(home) }
+        let cookie = try #require(HTTPCookie(properties: [.name: "session", .value: "fixture", .domain: "192.168.1.20", .path: "/"]))
+        try ShareAccess.publish([cookie], for: home)
+        let restored = try ShareAccess.cookies(for: home)
+        #expect(Cookies.matching(restored, for: home.url.appendingPathComponent("api/capture/image")).map(\.name) == ["session"])
     }
     #endif
 }

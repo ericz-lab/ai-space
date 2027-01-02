@@ -24,11 +24,11 @@ export type BlockCtx = {
   actLive: boolean;
   /** The action being sent, if any: the others wait. */
   busy: string | null;
-  /** Checks ticked while their action is on the way. */
-  ticked: ReadonlySet<string>;
+  /** What a check is shown as while its action is on the way: ticked, or unticked when it was `done`. */
+  ticked: ReadonlyMap<string, boolean>;
   onAction: (a: BlockAction) => void;
 };
-const INERT: BlockCtx = { live: false, acts: false, actLive: false, busy: null, ticked: new Set(), onAction: () => {} };
+const INERT: BlockCtx = { live: false, acts: false, actLive: false, busy: null, ticked: new Map(), onAction: () => {} };
 
 /** A value that changed since the last payload: flashes once (`n` restarts it). */
 export type Flash = { n: number; marks: (Change | undefined)[] };
@@ -275,9 +275,11 @@ const CheckMark = () => (
   </svg>
 );
 
-/** A round checkbox in place of the status dot; ticked at once, rolled back by the card when the action fails. */
+const isDone = (a: BlockAction | undefined, ctx: BlockCtx) => !!a && (ctx.ticked.get(a.id) ?? a.done ?? false);
+
+/** A round checkbox in place of the status dot; it turns at once, and the card turns it back when the action fails. */
 function Check({ a, ctx, lang }: { a: BlockAction; ctx: BlockCtx; lang: Lang }) {
-  const on = ctx.ticked.has(a.id);
+  const on = isDone(a, ctx);
   const label = txt(a.label, lang);
   return (
     <button
@@ -287,10 +289,10 @@ function Check({ a, ctx, lang }: { a: BlockAction; ctx: BlockCtx; lang: Lang }) 
       aria-label={label}
       title={label}
       className={`wb-check wb-ctl${on ? " on" : ""}`}
-      disabled={!ctx.actLive || (ctx.busy !== null && !on)}
+      disabled={!ctx.actLive || (ctx.busy !== null && ctx.busy !== a.id)}
       onClick={(e) => {
         stop(e);
-        if (!on) ctx.onAction(a);
+        if (ctx.busy === null) ctx.onAction(a);
       }}
     >
       {on && <CheckMark />}
@@ -624,7 +626,7 @@ function Hero({ b, lang, ctx, flash }: { b: WidgetBlock; lang: Lang; ctx: BlockC
   const tone = b.type === "gauge" ? gaugeTone(b) : b.tone;
   const label = txt(b.label, lang);
   const check = ctx.acts && b.action?.kind === "check" ? b.action : undefined;
-  const done = !!check && ctx.ticked.has(check.id);
+  const done = isDone(check, ctx);
   const ctl = hasControl(b, ctx);
   const caption = read ? read.date : txt(b.caption, lang);
   return (
@@ -674,7 +676,7 @@ function Row({ b, lang, ctx, flash }: { b: WidgetBlock; lang: Lang; ctx: BlockCt
   const label = txt(b.label, lang);
   const caption = txt(b.caption, lang);
   const check = ctx.acts && b.action?.kind === "check" ? b.action : undefined;
-  const done = !!check && ctx.ticked.has(check.id);
+  const done = isDone(check, ctx);
   return (
     <Box url={b.url} className={`wb-row wb-${b.type}${done ? " wb-done" : ""}`} label={label} cover={hasControl(b, ctx)}>
       <span className="wb-row-head">

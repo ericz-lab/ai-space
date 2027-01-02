@@ -44,6 +44,11 @@
 .bd-widget > .widget { padding: 14px 16px; }
 .bd-widget.sized > .widget { zoom: calc(var(--scale) * var(--fit, 1)); overflow: hidden; }
 .bd-widget .widget-title { color: var(--text); font-size: 14px; font-weight: 600; }
+/* In a phone's app: this widget for the Home Screen, where the head ends. */
+.bd-widget { position: relative; }
+.bd-widget.to-phone .widget-head { padding-right: calc(32px / var(--scale)); min-height: 24px; }
+.bd-widget > .bd-phone { position: absolute; top: 14px; right: 10px; }
+.editing .bd-phone { display: none; }
 .bd-sheet { width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
 .bd-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 12px 14px 10px; flex: none; }
 .bd-ico { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 6px; font-size: 15px; color: var(--muted); }
@@ -123,8 +128,9 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 
 /* A card in a conversation. */
 .bd-show { position: relative; }
-.bd-show > .bd-widget > .widget { border: 0; background: none; padding-bottom: 12px; }
+:root .bd-show > .bd-widget > .widget { border: 0; background: none; padding-bottom: 12px; }
 .bd-show :is(.bd-head, .widget-head) { padding-right: 76px; }
+.bd-show > .bd-phone-line { margin: 0 16px 14px; }
 .bd-show .widget-head { min-height: 24px; }
 .bd-show[data-kind="app"] .bd-head { padding-bottom: 12px; }
 .bd-show .bd-component { overflow: hidden; border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }

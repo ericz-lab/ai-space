@@ -71,6 +71,7 @@ export function defaultSize(kind: RefKind, widget?: string): { w: number; h: num
 /**
  * `GET /api/dashboards/watch` (server-sent events): the dashboards or the rail changed; a component has a
  * new version or title (`version` null: deleted); a component's state changed (`by`: the page that wrote it);
+ * a made widget changed, by its agent or by a tick, or was deleted;
  * the shell's look, layout or parts changed (docs/interface.md).
  */
-export type BoardNews = { type: "dashboards" } | { type: "component"; id: string; version: number | null } | { type: "state"; id: string; rev: number; by: string | null } | { type: "interface"; rev: number };
+export type BoardNews = { type: "dashboards" } | { type: "component"; id: string; version: number | null } | { type: "state"; id: string; rev: number; by: string | null } | { type: "widget"; id: string } | { type: "interface"; rev: number };

@@ -24,19 +24,24 @@ final class SpaceAPI {
     /// How long the tries of a read wait without a byte over such a network. The last one has time for an
     /// answer that takes the Space long to make.
     static let remoteEnds: [TimeInterval] = [5, 6, 30]
+    /// For a widget of the Home Screen, which iOS gives half a minute for everything.
+    private static let briefEnds: [TimeInterval] = [4, 5, 9]
+    private let isBrief: Bool
 
-    init(base: URL, isRemote: Bool = false, cookies: @escaping @MainActor () async -> [HTTPCookie]) {
+    init(base: URL, isRemote: Bool = false, isBrief: Bool = false, cookies: @escaping @MainActor () async -> [HTTPCookie]) {
         self.base = ConnectionRules.origin(of: base) ?? base
         self.isRemote = isRemote
+        self.isBrief = isBrief
         self.cookies = cookies
-        session = Self.makeSession()
+        session = Self.makeSession(brief: isBrief)
     }
 
-    private static func makeSession() -> URLSession {
+    private static func makeSession(brief: Bool) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForRequest = brief ? 12 : 30
+        if brief { config.timeoutIntervalForResource = 20 }
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
@@ -44,7 +49,7 @@ final class SpaceAPI {
     /// Leaves the connections there are to what is on its way over them: the next request makes one of its own.
     func renewConnections() {
         let old = session
-        session = Self.makeSession()
+        session = Self.makeSession(brief: isBrief)
         // Not at once: a request that took it a moment ago may not have begun, and beginning one in a session
         // that is over ends the app.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { old.finishTasksAndInvalidate() }
@@ -64,7 +69,8 @@ final class SpaceAPI {
     /// connection; anything else is sent once, since it may have arrived.
     private func load(_ r: URLRequest, body: Data? = nil) async throws -> (Data, URLResponse) {
         let isRead = isRemote && body == nil && r.httpMethod == "GET"
-        for (i, end) in (isRead ? Self.remoteEnds : [r.timeoutInterval]).enumerated() {
+        let ends = isRead ? (isBrief ? Self.briefEnds : Self.remoteEnds) : [r.timeoutInterval]
+        for (i, end) in ends.enumerated() {
             var r = r
             if isRead { r.timeoutInterval = end }
             let used = session
@@ -74,7 +80,7 @@ final class SpaceAPI {
                 return (data, response)
             } catch where isRemote && Self.isLost(error) {
                 if used === session { renewConnections() }
-                if !isRead || i == Self.remoteEnds.count - 1 { throw error }
+                if !isRead || i == ends.count - 1 { throw error }
                 try await Task.sleep(for: .milliseconds(300))
             }
         }

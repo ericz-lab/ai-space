@@ -9,7 +9,7 @@ import { type BoardCaller, BoardError } from "./service.ts";
  */
 export type BoardAccess = {
   /** The turn a run token belongs to; `stale` once the turn ended, undefined for any other token. */
-  runCaller: (token: string) => { agent: string; runId: string } | "stale" | undefined;
+  runCaller: (token: string) => NonNullable<BoardCaller> | "stale" | undefined;
   /** Undefined when the request is the owner's; else the refusal. */
   owner: (req: Request) => Promise<Response | undefined>;
 };

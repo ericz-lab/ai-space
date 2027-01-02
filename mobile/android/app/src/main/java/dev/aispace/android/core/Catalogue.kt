@@ -82,6 +82,8 @@ data class CatalogWidget(
     val actions: List<WidgetAction>? = null,
     /** The stepless layout's frame the operator gave the card; absent = drawn from `size`. */
     val frame: WidgetFrame? = null,
+    /** The conversation that made the widget and changes it, for one an agent made. */
+    val conversation: String? = null,
 ) {
     /** The card's views when it has at least two usable ones (2 to 4, unique ids), else null. */
     val cardViews: List<WidgetViewDef>?
@@ -150,6 +152,7 @@ data class CatalogWidget(
                 views = o.arr("views")?.let { Json.lossy(it, WidgetViewDef) },
                 actions = o.arr("actions")?.let { Json.lossy(it, WidgetAction) },
                 frame = o.obj("frame")?.let { WidgetFrame.from(it) },
+                conversation = o.str("conversation"),
             )
         }
     }

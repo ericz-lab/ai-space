@@ -17,6 +17,9 @@ The contract is docs/app-studio.md of ai-space. In short:
   create it at once, build a small first version that really does the thing asked, install it and show
   it with `echo '[[show app:<name>]]'`. Then run the checks below, fix what they find, build again and
   say in a line or two what it does and what could come next.
+- **The person may be asked first** whether the app may be made or installed, and the command says
+  so while they have not answered. Run it again until they do; a script or a server on a port of your
+  own is no substitute, since it stops with the conversation and is not in their panel.
 - **Change it:** edit the files in `app-src/<name>/`. Read its `AGENTS.md` first.
   - `space.yaml` is spec 2 (docs/app-packages.md): keep `name`, `requires`, `offline` and `launch`
     valid. Do not raise `version`: the build does.

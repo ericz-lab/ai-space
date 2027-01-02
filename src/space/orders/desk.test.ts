@@ -762,6 +762,7 @@ describe("scheduled orders", () => {
     expect(h.store.schedules.get(2)!.nextAt).toBeNull();
     const ran = await h.call("/api/orders/schedules/2/run", "POST");
     expect(ran.body.order).toMatchObject({ text: "Brief me", via: "schedule" });
+    expect(h.store.scheduledTexts(h.store.get(ran.body.order.id)!.topicId!)).toEqual(["Brief me"]);
     expect(h.store.schedules.get(2)).toMatchObject({ nextAt: null, lastOrderId: ran.body.order.id });
     // Enabled again: the next run from now.
     expect((await h.call("/api/orders/schedules/2", "PATCH", { enabled: true, title: "Daily brief" })).body.schedule).toMatchObject({ enabled: true, title: "Daily brief", nextAt: "2026-12-08T00:00:00.000Z" });

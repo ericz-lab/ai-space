@@ -22,6 +22,7 @@ const newsShape: Decoder<BoardNews> = tagged("type", {
   dashboards: object({ type: (): "dashboards" => "dashboards" }),
   component: object({ type: (): "component" => "component", id: string, version: nullable(number) }),
   state: object({ type: (): "state" => "state", id: string, rev: number, by: nullable(string) }),
+  widget: object({ type: (): "widget" => "widget", id: string }),
   interface: object({ type: (): "interface" => "interface", rev: number }),
 });
 
@@ -119,10 +120,10 @@ export class Shared<T> {
   }
 }
 
-const widgets = new Shared(async () => (await getJson<{ widgets: WidgetInfo[] }>("/api/widgets")).widgets, { every: 300_000, fresh: 60_000 });
+const widgets = new Shared(async () => (await getJson<{ widgets: WidgetInfo[] }>("/api/widgets")).widgets, { every: 300_000, news: (n) => n.type === "widget", fresh: 60_000 });
 const components = new Shared(async () => (await getJson<{ components: ComponentView[] }>("/api/components")).components, { news: (n) => n.type === "component", fresh: 0 });
 
-/** The widgets with their data, as the panel's own cards have them; refreshed every five minutes. */
+/** The widgets with their data, as the panel's own cards have them; refreshed every five minutes, and when an agent or a tick changed one made here. */
 export const useWidgets = () => useSyncExternalStore(widgets.subscribe, widgets.get, widgets.get);
 /**
  * Whether the widgets `refs` name were looked for. One the list does not have may belong to an app that

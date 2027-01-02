@@ -1,6 +1,7 @@
 import type { AgentView, AppView, ServiceView } from "../panel/view.ts";
 import type { WidgetBlock } from "../panel/blocks.ts";
 import type { WidgetView } from "../panel/widgets.ts";
+import { SPACE_APP } from "../space-app.ts";
 import type { PeerSnapshot } from "./client.ts";
 
 /**
@@ -55,8 +56,42 @@ export function mergeImplicitAgents(peer: string, snap: PeerSnapshot, hidden: Se
  * every block's `action`, in `blocks` and in `views`; views and copy pass through.
  */
 export function mergeWidgets(peer: string, snap: PeerSnapshot, hidden: Set<string>, stale: boolean): WidgetView[] {
-  return snap.widgets.filter((w) => !hidden.has(peerId(peer, w.app))).map((w) => withoutActions({ ...w, id: peerId(peer, w.id), peer, stale, icon: peerRoute(peer, w.icon) }));
+  return snap.widgets.filter((w) => !hidden.has(peerId(peer, w.app))).map((w) => withoutActions({ ...(w.app === SPACE_APP ? withPlaces(peer, w) : w), id: peerId(peer, w.id), peer, stale, icon: peerRoute(peer, w.icon) }));
 }
+
+/**
+ * A made widget names places of the Space it is from (docs/dashboards.md#made-widgets): a conversation or an app
+ * is the hub's entry for it, and any other place has no address here.
+ */
+function withPlaces(peer: string, w: WidgetView): WidgetView {
+  const there = (url: string): string => {
+    if (!url.startsWith("/")) return url;
+    const at = /^\/#\/(talk|app)\/([^/?]+)$/.exec(url);
+    return at ? `/#/${at[1]}/${encodeURIComponent(peerId(peer, decoded(at[2]!)))}` : "";
+  };
+  const moved = (blocks: WidgetBlock[]) => blocks.map((b) => {
+    const { url, ...rest } = b;
+    const to = url && there(url);
+    const at = (to ? { ...rest, url: to } : rest) as WidgetBlock;
+    return at.type === "tanks" ? { ...at, tanks: at.tanks.map(({ url: u, ...t }) => ({ ...t, ...(u && there(u) ? { url: there(u) } : {}) })) } : at;
+  });
+  const at = { ...w, link: there(w.link), ...(w.conversation ? { conversation: peerId(peer, w.conversation) } : {}) };
+  if (!at.ok) return at;
+  return {
+    ...at,
+    items: at.items.map((i) => ({ ...i, url: there(i.url) })),
+    ...(Array.isArray(at.blocks) ? { blocks: moved(at.blocks) } : {}),
+    ...(Array.isArray(at.views) ? { views: at.views.map((v) => ({ ...v, blocks: moved(v.blocks) })) } : {}),
+  };
+}
+
+const decoded = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
 
 function withoutActions(w: WidgetView): WidgetView {
   if (!w.ok) return w;
@@ -104,7 +139,8 @@ export function dropSameLink(local: WidgetView[], remote: WidgetView[]): WidgetV
   const seen = new Set(local.map((w) => w.link).filter(Boolean));
   const out: WidgetView[] = [];
   for (const w of remote) {
-    if (w.link) {
+    // A made widget leads to its conversation, where another may have been made too.
+    if (w.link && w.app !== SPACE_APP) {
       if (seen.has(w.link)) continue;
       seen.add(w.link);
     }

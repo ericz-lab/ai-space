@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The picker's picture before Android 12: the shape of a widget, without words. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="290dp" android:height="124dp" android:viewportWidth="290" android:viewportHeight="124">
+    <path android:pathData="M20,0 H270 a20,20 0 0,1 20,20 V104 a20,20 0 0,1 -20,20 H20 a20,20 0 0,1 -20,-20 V20 a20,20 0 0,1 20,-20 Z" android:fillColor="@color/widget_ground" />
+    <path android:pathData="M19,22 h46 a3,3 0 0,1 0,6 h-46 a3,3 0 0,1 0,-6 Z" android:fillColor="@color/widget_track" />
+    <path android:pathData="M22,42 h48 a6,6 0 0,1 0,12 h-48 a6,6 0 0,1 0,-12 Z" android:fillColor="@color/widget_text" />
+    <path android:pathData="M19,92 L37,80 L55,86 L73,68 L91,74" android:strokeColor="@color/widget_accent" android:strokeWidth="2.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M132,28 a8,8 0 1,1 -0.01,0 Z" android:fillColor="@color/widget_accent" />
+    <path android:pathData="M152,33 h110 a3,3 0 0,1 0,6 h-110 a3,3 0 0,1 0,-6 Z" android:fillColor="@color/widget_track" />
+    <path android:pathData="M132,56 a8,8 0 1,1 -0.01,0 Z" android:strokeColor="@color/widget_secondary" android:strokeWidth="1.5" />
+    <path android:pathData="M152,61 h84 a3,3 0 0,1 0,6 h-84 a3,3 0 0,1 0,-6 Z" android:fillColor="@color/widget_track" />
+    <path android:pathData="M132,84 a8,8 0 1,1 -0.01,0 Z" android:strokeColor="@color/widget_secondary" android:strokeWidth="1.5" />
+    <path android:pathData="M152,89 h98 a3,3 0 0,1 0,6 h-98 a3,3 0 0,1 0,-6 Z" android:fillColor="@color/widget_track" />
+</vector>

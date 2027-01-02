@@ -5,7 +5,7 @@ import { terminalWebSocket } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
 import { array, boolean, decodeValue, type Fields, fieldsOrNull, lenient, mapping, object, string, text } from "../decode.ts";
 import { installationKey, type SpaceId, spaceId } from "./contract.ts";
-import { FRAME_COOKIE, frameCookie, frameCookies, frameOrigin, framedEndedPage, framedHeaders, framedPage, framedTicketPage, fromOwnPage } from "./frame.ts";
+import { frameCookie, frameCookies, frameOrigin, framedEndedPage, framedHeaders, framedPage, framedTicketPage, fromOwnPage, isFrameCookie } from "./frame.ts";
 import { FRAME_PATH } from "./frame-protocol.ts";
 import { isOffline, type PackageLinks } from "./links.ts";
 import { sha256 } from "./pack.ts";
@@ -17,7 +17,7 @@ import { TALK_SCRIPT } from "../talks/types.ts";
 import { BAR_PATH } from "../app-bar.ts";
 
 /** Whether a cookie, as either side writes it, is one of the gateway's own. */
-const gatewayCookie = (raw: string) => { const name = raw.split("=", 1)[0]!.trim(); return name === COOKIE || name === HOST_COOKIE || name.startsWith(FRAME_COOKIE); };
+const gatewayCookie = (raw: string) => { const name = raw.split("=", 1)[0]!.trim(); return name === COOKIE || name === HOST_COOKIE || isFrameCookie(name); };
 /** What `open` reads of another Space's catalogue: whether the app is shared there, and with a page. Read leniently: an entry of another shape matches nothing. */
 const sharedApps = object({ spaceId: lenient(string), apps: lenient(array(object({ app: lenient(string), page: lenient(boolean) }))) });
 
@@ -407,7 +407,7 @@ export class PackageGateway {
     const held = frameCookies(req).find((c) => { const s = this.live(c.token, entry, embedder); return s && s.via === via && s.entry.connectionId === entry.connectionId; });
     const token = held?.token ?? randomBytes(32).toString("base64url");
     this.sessions.set(token, { entry, expires: Date.now() + SESSION_MS, frame: embedder, ...(via ? { via } : {}) });
-    return framedTicketPage(ticket.path ?? "/", embedder, frameCookie(token, embedder, site !== "cross-site"));
+    return framedTicketPage(ticket.path ?? "/", embedder, frameCookie(token, new URL(entry.origin).host, embedder, site !== "cross-site"));
   }
 
   private async answer(req: Request, server: Server<WsData>, url: URL, entry: Entry, session: Session): Promise<Response | undefined> {

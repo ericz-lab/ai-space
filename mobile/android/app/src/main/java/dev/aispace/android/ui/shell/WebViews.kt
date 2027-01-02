@@ -163,7 +163,8 @@ fun WebFailure(model: AppModel, session: WebSession, modifier: Modifier = Modifi
     val loading by session.isLoading.collectAsState()
     val (icon, title, reason) = when (val s = state) {
         SpaceState.Untrusted -> Triple(Icons.Filled.GppBad, stringResource(R.string.pair_untrusted), stringResource(R.string.pair_untrusted_hint))
-        is SpaceState.Unreachable -> when (PageFault.of(offline, session.isPaired, session.verifiesSpace)) {
+        is SpaceState.Unreachable -> when (PageFault.of(offline, session.isPaired, session.verifiesSpace, session.isBeside)) {
+            PageFault.stopped -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_stopped), stringResource(R.string.shell_stopped_hint))
             PageFault.offline -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_offline), stringResource(R.string.shell_offline_hint))
             PageFault.computer -> Triple(Icons.Filled.WifiOff, stringResource(R.string.pair_unreachable), stringResource(R.string.pair_unreachable_again))
             PageFault.space -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_no_answer), listOf(stringResource(R.string.shell_no_answer_hint), s.message).filter { it.isNotEmpty() }.joinToString("\n"))

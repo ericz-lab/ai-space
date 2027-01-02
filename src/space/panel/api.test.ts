@@ -10,7 +10,7 @@ import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";
 import { LayoutStore } from "./layout.ts";
 import { AppRegistry } from "./registry.ts";
-import { WidgetFeed } from "./widgets.ts";
+import { WidgetFeed, type WidgetView } from "./widgets.ts";
 import { SESSION_COOKIE, composeRoutes, gateRoutes } from "../auth/gate.ts";
 import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";
@@ -303,6 +303,24 @@ describe("panel api", () => {
       expect((await call("/api/widgets/notes/board/refresh", { method: "POST" })).status).toBe(404);
     } finally {
       await call("/api/panel/layout", jsonInit("PUT", { sizes: { "notes/recent": null } }));
+    }
+  });
+
+  test("a tick and a refresh of a widget an agent made are the store's, with the operator's size", async () => {
+    const acted: unknown[] = [];
+    const view: WidgetView = { id: "space/made-ab12cd34", app: "space", name: "made-ab12cd34", title: "Shopping", icon: "x", link: "", kind: "items", size: "1x1", refreshMs: 60_000, ok: true, items: [] };
+    const routes = createPanelRoutes({ ...panelOpts, ownWidgets: async () => [view], madeWidgets: { act: async (_req, id, action) => (acted.push([id, action]), action === "milk" ? { ok: true, widget: view } : { ok: false, status: 403, error: "only the person ticks a check" }), refresh: () => ({ ok: true, widget: view }) } });
+    const post = (path: "action" | "refresh", name: string, body = "{}") =>
+      (routes[`/api/widgets/:app/:name/${path}`] as Record<string, (r: Request) => Promise<Response>>).POST!(Object.assign(new Request("http://127.0.0.1/", { method: "POST", body }), { params: { app: "space", name } }));
+    await call("/api/panel/layout", jsonInit("PUT", { sizes: { [view.id]: "2x2" } }));
+    try {
+      expect(await (await post("action", "made-ab12cd34", JSON.stringify({ action: "milk" }))).json()).toMatchObject({ ok: true, widget: { id: view.id, size: "2x2" } });
+      expect((await post("action", "made-ab12cd34", JSON.stringify({ action: "x" }))).status).toBe(403);
+      expect(await (await post("refresh", "made-ab12cd34")).json()).toMatchObject({ ok: true, widget: { size: "2x2" } });
+      expect((await post("action", "work", JSON.stringify({ action: "x" }))).status).toBe(404);
+      expect(acted).toEqual([["ab12cd34", "milk"], ["ab12cd34", "x"]]);
+    } finally {
+      await call("/api/panel/layout", jsonInit("PUT", { sizes: { [view.id]: null } }));
     }
   });
 

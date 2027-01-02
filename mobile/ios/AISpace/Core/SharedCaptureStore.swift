@@ -63,20 +63,30 @@ struct SharedCaptureStore {
     }
 
     private func locked(_ id: UUID, operation: () throws -> Void) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("draft-\(id.uuidString).lock")
-        let fd = Darwin.open(file.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        defer { Darwin.close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        defer { flock(fd, LOCK_UN) }
-        try operation()
+        try SharedFiles.locked(directory.appendingPathComponent("draft-\(id.uuidString).lock"), operation)
     }
 
     private func path(_ id: UUID) -> URL { directory.appendingPathComponent("draft-\(id.uuidString).json") }
 
-    private func write(_ data: Data, to url: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    private func write(_ data: Data, to url: URL) throws { try SharedFiles.write(data, to: url) }
+}
+
+/// Files the app and its extensions both write: atomic, readable once the phone was unlocked after a start, and not
+/// in its backup.
+enum SharedFiles {
+    /// One process at a time, for a file that is read, changed and written.
+    static func locked<T>(_ lock: URL, _ operation: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = Darwin.open(lock.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { Darwin.close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { flock(fd, LOCK_UN) }
+        return try operation()
+    }
+
+    static func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(iOS)
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else

@@ -46,6 +46,16 @@ class SpaceHostsTests {
         assertFalse(hosts.contains(u("mailto:someone@example.com")))
         assertTrue(SpaceHosts(space).contains(u("https://SPACE.example.com:443/")))
     }
+
+    @Test fun theInstalledAppsOfASpaceOnThisPhoneBelong() {
+        val app = "http://stocks-0123456789abcdef.localhost:8702/"
+        val hosts = SpaceHosts(u("http://127.0.0.1:8700/"))
+        assertTrue(hosts.contains(u(app)))
+        assertFalse(hosts.contains(u("http://stocks.localhost:8702/")))
+        assertFalse(hosts.contains(u("http://a.stocks-0123456789abcdef.localhost:8702/")))
+        assertFalse(hosts.contains(u("http://me@stocks-0123456789abcdef.localhost:8702/")))
+        assertFalse(SpaceHosts(space).contains(u(app)))
+    }
 }
 
 class MobileNavigationTests {

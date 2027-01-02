@@ -21,6 +21,8 @@ data class WidgetAction(
     val label: BlockText,
     val placeholder: BlockText? = null,
     val confirm: BlockText? = null,
+    /** A `check` that is ticked: the same action again unticks it. */
+    val done: Boolean = false,
 ) {
     enum class Kind {
         check, button, input;
@@ -46,7 +48,7 @@ data class WidgetAction(
             // An unknown kind drops the action.
             val kind = Kind.entries.firstOrNull { it.name == o.opt("kind") } ?: return null
             val label = BlockText.read(o, "label") ?: return null
-            return WidgetAction(id, kind, label, if (kind == Kind.input) BlockText.read(o, "placeholder") else null, BlockText.read(o, "confirm"))
+            return WidgetAction(id, kind, label, if (kind == Kind.input) BlockText.read(o, "placeholder") else null, BlockText.read(o, "confirm"), kind == Kind.check && o.bool("done") == true)
         }
     }
 }

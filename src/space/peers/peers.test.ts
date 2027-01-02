@@ -82,6 +82,8 @@ const hubDb = new Database(":memory:");
 const hubRegistry = new AppRegistry();
 let peers: PeerHub;
 // The bus on both sides: the peer's media app provides `clip` and publishes `clip.added`; the hub mirrors and forwards.
+/** The Space's own cards on the peer (work's, and made widgets). */
+let peerOwnWidgets: WidgetView[] = [];
 let peerEvents: Store;
 let hubIcons: IconPacks;
 let hubEvents: Store;
@@ -166,7 +168,7 @@ widgets:
   await peerIcons.write("mine", "app", "media", "image/svg+xml", new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"));
   await peerIcons.write("mine", "agent", "media/helper", "image/svg+xml", new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"));
   await peerIcons.setActive("mine");
-  const peerPanel = createPanelRoutes({ ws: pws, registry: peerRegistry, layout: peerLayout, widgets: new WidgetFeed(peerRegistry, { fetch: fakeLoopback }), health: new HealthProbe({ fetch: fakeLoopback }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeLoopback, icons: peerIcons });
+  const peerPanel = createPanelRoutes({ ws: pws, registry: peerRegistry, layout: peerLayout, widgets: new WidgetFeed(peerRegistry, { fetch: fakeLoopback }), health: new HealthProbe({ fetch: fakeLoopback }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeLoopback, icons: peerIcons, ownWidgets: async () => peerOwnWidgets });
   const peerAgents = createAgentRoutes({ ws: pws, registry: peerRegistry, layout: peerLayout, sessions: new SessionStore(peerDb), runtimes, defaultModel: "sonnet", home: peerHome, icons: peerIcons });
   peerEvents = new Store(":memory:");
   // The port is fixed here: an earlier test uninstalls media from the peer's registry, the bus keeps its manifest until re-sync.
@@ -302,6 +304,19 @@ describe("peer side", () => {
     expect(plain.headers.get("content-encoding")).toBeNull();
     expect(((await plain.json()) as Body).name).toBe("peer-box");
     expect((await fetch(`${peerBase}/api/peer/apps/media/icon`)).status).toBe(401);
+  });
+
+  test("the snapshot carries the widgets agents made, not the Space's own card", async () => {
+    const own = (name: string): WidgetView => ({ id: `space/${name}`, app: "space", name, title: name, icon: "x", link: "", kind: "items", size: "1x1", refreshMs: 60_000, ok: true, items: [] });
+    peerOwnWidgets = [own("work"), own("made-ab12cd34")];
+    try {
+      const r = await get(peerBase, "/api/peer/snapshot", { headers: { authorization: "Bearer s3cret" } });
+      expect(r.body.widgets.map((w: Body) => w.id)).toEqual(["media/board", "media/latest", "space/made-ab12cd34"]);
+      // It is read there and nothing else: no route of a peer makes, changes or ticks one.
+      for (const path of ["/api/made-widgets", "/api/peer/made-widgets", "/api/peer/widgets/space/made-ab12cd34/action"]) expect((await get(peerBase, path, { method: "POST", headers: { authorization: "Bearer s3cret" } })).status).toBe(404);
+    } finally {
+      peerOwnWidgets = [];
+    }
   });
 });
 

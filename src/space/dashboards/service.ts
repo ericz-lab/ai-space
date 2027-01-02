@@ -11,8 +11,8 @@ export class BoardError extends Error {
   }
 }
 
-/** Who asks: the person (null), or an agent's turn. */
-export type BoardCaller = { agent: string; runId: string } | null;
+/** Who asks: the person (null), or an agent's turn; `delegation`: the handed-over work it does, if any. */
+export type BoardCaller = { agent: string; runId: string; delegation?: number } | null;
 
 const MAX_DASHBOARDS = 100;
 const MAX_ITEMS = 60;

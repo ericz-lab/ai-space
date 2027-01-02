@@ -1,6 +1,6 @@
 ---
 name: space-app
-description: Create a new ai-space app or change an existing one (identity, service, agents, widgets, tasks, storage, notify, status) by the app spec, then put it in the workspace and sync it. Use when a prompt asks to build, add, register, adopt, edit, pause, archive or remove an app, or to give an app an agent, a widget, a scheduled task, a database, a blob store or a notification channel. 当用户说"新建 app""创建 app""建个 app""把 XX 接入 ai-space""改 app""修改 app""给 XX 加个 agent / 小组件 / 定时任务 / 数据库""暂停 app""归档 app""下架 app"时触发。
+description: Bring a project, a link or an app with its own repository and deploy channel (spec 1) into ai-space, or change such an app (identity, service, agents, widgets, tasks, storage, notify, status) by the app spec, then put it in the workspace and sync it. A plain new app is the app-studio skill's (spec 2), not this one's. Use when a prompt asks to add, register, adopt, edit, pause, archive or remove an app, or to give an app an agent, a widget, a scheduled task, a database, a blob store or a notification channel. 当用户说"把 XX 接入 ai-space""建一个有自己仓库和部署通道的 app""改 app""修改 app""给 XX 加个 agent / 小组件 / 定时任务 / 数据库""暂停 app""归档 app""下架 app"时触发。
 argument-hint: "<name> [--link <url>] [--adopt <dir>] [--port <n>] [--no-github]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash(git *), Bash(gh *), Bash(bun *), Bash(curl *), Bash(ssh *), Bash(scp *), Bash(rsync *), Bash(mkdir *), Bash(cp *), Bash(ls *), Bash(cat *), Bash(chmod *), Bash(systemctl *), Bash(journalctl *), Bash(ss *), Bash(lsof *)
 user-invocable: true
@@ -31,7 +31,7 @@ TOKEN=$(grep -E '^SPACE_API_TOKEN=' "$WS/.env" 2>/dev/null | cut -d= -f2-)
 | Mode | When | What is produced |
 | --- | --- | --- |
 | **link** | the operator wants a page, a tool elsewhere or a repository on the panel | `apps/<name>/space.yaml` with identity fields only (manifest-only app) |
-| **create** | a new app with code: a service, agents, widgets, tasks | a new repository from `templates/`, deployed into `apps/<name>` |
+| **create** | a new app the person wants in a repository with a deploy channel of its own; any other new app is a spec-2 package, by the [app-studio](../app-studio/SKILL.md) skill (`space app create`) | a new repository from `templates/`, deployed into `apps/<name>` |
 | **adopt** | an existing project that should become an app | `space.yaml` and the service contract added to that repository |
 | **edit** | anything about an existing app changes | the manifest (and code) changed in the repository, redeployed, resynced |
 

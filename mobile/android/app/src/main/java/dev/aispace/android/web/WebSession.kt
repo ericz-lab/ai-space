@@ -56,6 +56,7 @@ import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.TicketHosts
 import dev.aispace.android.core.Urls
+import dev.aispace.android.core.WidgetLinks
 import dev.aispace.android.core.WeakNetwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,8 @@ class WebSession(
     background: Int? = null,
     /** The way of a paired Space, null for one saved by its address: what the page needs over any network. */
     private val remote: Remote? = null,
+    /** A page of something else that runs on this phone ([LocalPages][dev.aispace.android.core.LocalPages]); [profile] is then not the Space's. */
+    val isBeside: Boolean = false,
     /** The Space's hostnames as of now; read on every navigation, so a refreshed catalogue applies at once. */
     val hosts: () -> SpaceHosts,
 ) {
@@ -128,6 +131,8 @@ class WebSession(
 
     /** Takes an `aispace://` link of the shell's page. */
     var openLink: (URI) -> Unit = {}
+    /** The shell's page asks to put a widget on the home screen, by its id. */
+    var addWidget: (String) -> Unit = {}
     var onStateChange: ((SpaceState) -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -670,10 +675,11 @@ class WebSession(
         tellPage()
     }
 
-    /** What the shell's page cannot find out: its edges, and the system's microphone switch. */
+    /** What the shell's page cannot find out: its edges, the system's microphone switch, and that a widget can go on the home screen. */
     fun tellPage() {
         if (destroyed || !showsShell) return
-        webView.evaluateJavascript(PageRoom.script(inside, app.resources.displayMetrics.density) + ";" + MicSwitch.script(app), null)
+        val widgets = if (app.packageManager.hasSystemFeature(PackageManager.FEATURE_APP_WIDGETS)) ";" + WidgetLinks.script else ""
+        webView.evaluateJavascript(PageRoom.script(inside, app.resources.displayMetrics.density) + ";" + MicSwitch.script(app) + widgets, null)
     }
 
     /** What [RemotePage] does to this page. */
@@ -953,6 +959,11 @@ class WebSession(
             }
             val tapped = request.hasGesture() && !request.isRedirect
             if (isShell && Urls.scheme(url) == DeepLink.scheme) {
+                // Only a tap on the shell's own page puts a widget on the home screen.
+                WidgetLinks.adding(url)?.let { id ->
+                    if (tapped && request.isForMainFrame && showsShell) addWidget(id)
+                    return true
+                }
                 // The shell's own button to the microphone's switch is a script's navigation (src/web/MicNotice.tsx).
                 if (tapped || request.isForMainFrame && showsShell && MicAccess.isSwitch(url)) openLink(url)
                 return true
@@ -973,7 +984,8 @@ class WebSession(
                 shouldDownload = false,
                 fromConnectionPage = showsSpacePage,
             )
-            return when (MobileNavigation.decide(navigation, list, space)) {
+            // What runs beside the Space has no page of the Space in its own storage.
+            return when (MobileNavigation.decide(navigation, list, if (isBeside) home else space)) {
                 NavigationDecision.allow -> false
                 NavigationDecision.download, NavigationDecision.cancel -> true
                 NavigationDecision.openExternally -> {
@@ -1171,7 +1183,7 @@ class WebSession(
             val wanted = request.resources.filter {
                 it == PermissionRequest.RESOURCE_VIDEO_CAPTURE || it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
             }
-            if (origin == null || wanted.isEmpty() || destroyed) return request.deny()
+            if (origin == null || wanted.isEmpty() || destroyed || isBeside) return request.deny()
             if (hosts().contains(origin)) return grant(request, wanted)
             if (wanted != listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return request.deny()
             scope.launch { if (isOpenedApp(origin)) grant(request, wanted) else request.deny() }
