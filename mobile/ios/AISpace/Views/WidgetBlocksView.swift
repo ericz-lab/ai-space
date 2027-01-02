@@ -131,7 +131,9 @@ struct BlockContext {
     }
 
     func action(_ b: WidgetBlock) -> WidgetAction? { acts ? b.action : nil }
-    func ticked(_ b: WidgetBlock) -> Bool { b.action.map { tickedIDs.contains($0.id) } ?? false }
+    func ticked(_ b: WidgetBlock) -> Bool { b.action.map(ticked) ?? false }
+    /// As the Space says it, turned over while the touch is on its way.
+    func ticked(_ a: WidgetAction) -> Bool { a.kind == .check && tickedIDs.contains(a.id) != a.done }
     @MainActor func setHover(_ p: Int?) {
         let next = p.map { WidgetCardStore.Hover(key: key, block: index, point: $0) }
         if card.hover != next, p != nil || card.hover?.block == index { card.hover = next }
@@ -146,7 +148,7 @@ struct BlockCheck: View {
     var size: CGFloat = 18
 
     var body: some View {
-        let on = ctx.tickedIDs.contains(action.id)
+        let on = ctx.ticked(action)
         Button { ctx.run(action) } label: {
             ZStack {
                 Circle().strokeBorder(on ? Theme.accent : Theme.text.opacity(0.35), lineWidth: 1.5)
@@ -158,7 +160,7 @@ struct BlockCheck: View {
             .frame(width: size, height: size).padding(4).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(ctx.busy != nil && !on)
+        .disabled(ctx.busy != nil && !ctx.tickedIDs.contains(action.id))
         .accessibilityLabel(Text(verbatim: action.label.text()))
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }

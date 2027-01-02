@@ -37,11 +37,13 @@ struct WidgetAction: Decodable, Hashable {
     var label: BlockText
     var placeholder: BlockText?
     var confirm: BlockText?
+    /// A check that is ticked already; sending it again unticks it.
+    var done: Bool
 
-    private enum CodingKeys: String, CodingKey { case id, kind, label, placeholder, confirm }
+    private enum CodingKeys: String, CodingKey { case id, kind, label, placeholder, confirm, done }
 
-    init(id: String, kind: Kind, label: BlockText, placeholder: BlockText? = nil, confirm: BlockText? = nil) {
-        (self.id, self.kind, self.label, self.placeholder, self.confirm) = (id, kind, label, placeholder, confirm)
+    init(id: String, kind: Kind, label: BlockText, placeholder: BlockText? = nil, confirm: BlockText? = nil, done: Bool = false) {
+        (self.id, self.kind, self.label, self.placeholder, self.confirm, self.done) = (id, kind, label, placeholder, confirm, done)
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +55,7 @@ struct WidgetAction: Decodable, Hashable {
         label = try c.decode(BlockText.self, forKey: .label)
         placeholder = kind == .input ? try? c.decode(BlockText.self, forKey: .placeholder) : nil
         confirm = try? c.decode(BlockText.self, forKey: .confirm)
+        done = kind == .check && (try? c.decode(Bool.self, forKey: .done)) == true
     }
 
     /// 1 to 128 of `[A-Za-z0-9._:-]`, as the Space checks it.
