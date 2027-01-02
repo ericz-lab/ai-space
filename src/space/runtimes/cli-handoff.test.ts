@@ -65,7 +65,7 @@ describe("the command line", () => {
       tiers: () => ({ basic: "ds/deepseek-chat" }),
       kindsOf: () => undefined,
       choices: () => ({ text: [], image: [] }),
-      chatModels: () => [],
+      chatModels: () => [], textApi: () => undefined,
     };
     const space = createClaudeCode({ name: "claude", kind: "claude-code", bin: ["claude"], chatArgs: [], gateway: "space" }, { gateway: link });
     const s = launch(space.interactiveCli!({ cwd: "/w", sessionId: SID, env: { PATH: "/bin" } }));

@@ -2,14 +2,14 @@ import { classifyFailure, KEY_REFUSED, REST_KINDS, REST_MS, restFor, type Failur
 import { retryAfterSeconds } from "../runtimes/anthropic-api.ts";
 import { fetchConfigured } from "../proxy-env.ts";
 import { REALTIME_AUTH, realtimeProtocolOf, splitModelId } from "./config.ts";
-import { carriesThinking, downstreamHeaders, errorText, readUsage, tapMessagesStream, upstreamHeaders } from "./forward.ts";
+import { carriesSealed, downstreamHeaders, errorText, readUsage, tapStream, upstreamHeaders } from "./forward.ts";
 import { GatewayTokens } from "./tokens.ts";
 import { costOf, pricedAnswer, type Price, type PriceBook } from "../prices/index.ts";
 import { TraceStore } from "./trace.ts";
-import { forwardsOf, kindOf, realtimeServes } from "./kinds.ts";
+import { forwardsOf, kindOf, realtimeServes, talksOf, textApiOf } from "./kinds.ts";
 import { keyVerdict, testProvider, testVerdict, vendorNames } from "./vendors.ts";
 import type { Usage } from "../runtimes/types.ts";
-import type { GatewayBase, GatewayConfig, GatewayKind, GatewayLink, GatewayProvider, GatewayTiers, RealtimeTarget } from "./types.ts";
+import { TEXT_APIS, type GatewayBase, type GatewayConfig, type GatewayKind, type GatewayLink, type GatewayProvider, type GatewayTiers, type RealtimeTarget, type TextApi } from "./types.ts";
 
 const NO_USAGE: Usage = { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
 
@@ -19,7 +19,7 @@ const NO_USAGE: Usage = { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 
  * credit, quota, rate or transport (`REST_KINDS`, failure.ts) before any byte of its answer was
  * sent back. A provider that failed so rests (`restFor`) and goes after the others until its rest
  * ends. Within one run, a group keeps the member that first answered it, and a request that
- * carries a provider's signed thinking blocks goes to no other.
+ * carries a provider's sealed thinking goes to no other.
  */
 
 /** One forwarded operation: the kind of base, the path under it, and how its answer is read. */
@@ -27,7 +27,7 @@ export type GatewayOperation = {
   base: GatewayBase;
   /** Appended to the base: `/v1/messages` on a messages base, `/audio/speech` on an openai one. */
   path: string;
-  /** Read the answer's usage: from a Messages answer (JSON or SSE), an OpenAI JSON answer, or not at all. */
+  /** Read the answer's usage: from a Messages or an OpenAI answer (JSON or SSE), or not at all. */
   usage: "messages" | "openai" | "none";
   /** A group's member that answers is kept for the run (conversations, not token counts). */
   pin: boolean;
@@ -164,15 +164,30 @@ export class ModelGateway {
       return { text: v.textModels, image: v.imageModels };
     },
     chatModels: () => this.chatModels(),
+    textApi: (id) => this.textApi(id),
   };
 
   /** See `GatewayLink.chatModels`. */
-  private chatModels(): { id: string; vendor: string; refused?: true }[] {
+  private chatModels(): ReturnType<GatewayLink["chatModels"]> {
     if (!this.config || this.problem()) return [];
     const { off, providers } = this.config;
-    const on = providers.filter((p) => !off[p.name] && forwardsOf(p).text === true);
+    const on = providers.filter((p) => !off[p.name] && talksOf(p));
     const vendors = vendorNames(on);
-    return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({ id: `${p.name}/${m}`, vendor: vendors.get(p.name)!, ...(this.refusals.get(p.name)?.at.has("messages") ? { refused: true as const } : {}) })));
+    return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({
+      id: `${p.name}/${m}`, vendor: vendors.get(p.name)!,
+      ...(talksOf(p) === "space-harness" ? { only: "space-harness" as const } : {}),
+      ...(this.refusals.get(p.name)?.at.has(textApiOf(p, m) === "messages" ? "messages" : "openai") ? { refused: true as const } : {}),
+    })));
+  }
+
+  /** See `GatewayLink.textApi`. A group takes what most of its members can: Messages before OpenAI's, Chat Completions before Responses. */
+  private textApi(id: string): TextApi | undefined {
+    const apis = (this.config?.groups[id] ?? [id]).map((member) => {
+      const split = splitModelId(member);
+      const p = split && this.config?.providers.find((x) => x.name === split.provider);
+      return p && textApiOf(p, split!.model);
+    });
+    return TEXT_APIS.find((api) => apis.includes(api));
   }
 
   /** See `GatewayLink.kindsOf`. */
@@ -468,8 +483,8 @@ export class ModelGateway {
     if (pinned) {
       const first = order.find((t) => t.id === pinned);
       if (first) {
-        // A provider's signed thinking blocks are refused by another one: such a request stays put.
-        order = body.kind === "json" && carriesThinking(body.value) ? [first] : [first, ...order.filter((t) => t !== first)];
+        // A provider's sealed thinking is refused by another one: such a request stays put.
+        order = body.kind === "json" && carriesSealed(body.value) ? [first] : [first, ...order.filter((t) => t !== first)];
       }
     }
     return { targets: order, requested, group: Boolean(group) };
@@ -503,8 +518,8 @@ export class ModelGateway {
     };
     const type = res.headers.get("content-type") ?? "";
     if (!res.body || op.usage === "none") return new Response(res.body, { status: res.status, headers });
-    if (op.usage === "messages" && type.includes("text/event-stream")) {
-      return new Response(tapMessagesStream(res.body, (u) => u && record(u)), { status: res.status, headers });
+    if (type.includes("text/event-stream")) {
+      return new Response(tapStream(res.body, op.usage, (u) => u && record(u)), { status: res.status, headers });
     }
     if (!type.includes("json")) return new Response(res.body, { status: res.status, headers });
     const bytes = await res.arrayBuffer();

@@ -1,6 +1,6 @@
 # Model gateway
 
-Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthropic Messages, OpenAI audio and OpenAI Images, passthrough only). Another gateway can be used [by its address](#other-gateways).
+Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthropic Messages, OpenAI Chat Completions and Responses, OpenAI audio and OpenAI Images, passthrough only). Another gateway can be used [by its address](#other-gateways).
 
 ## Terms
 
@@ -29,8 +29,8 @@ The built-in model gateway forwards a request in the protocol it arrived in. It 
 
 What follows from that:
 
-- **Text works only with vendors that have an Anthropic Messages endpoint.** Claude Code speaks only Messages. A vendor that offers only OpenAI Chat cannot answer Claude Code through the built-in gateway. A gateway that translates protocols can, [by its address](#other-gateways).
-- **No Codex.** Codex speaks only OpenAI Responses. The built-in gateway serves Claude Code and direct API calls only.
+- **Claude Code, the tiers and apps' answers work only with vendors that have an Anthropic Messages endpoint.** Claude Code speaks only Messages. A model of a vendor that offers only OpenAI's APIs runs in conversations on [Space's own harness](harness.md#openais-apis), which speaks them itself. A gateway that translates protocols can, [by its address](#other-gateways).
+- **No Codex.** Codex speaks only OpenAI Responses. The built-in gateway serves Claude Code, the Space harness and direct API calls only.
 - **Claude Code's server-side tools are the vendor's.** WebSearch and WebFetch in Claude Code are server tools that Anthropic's API runs. On another vendor's Messages endpoint they work only if that vendor implements them, and most do not.
 - **Experimental betas are off.** A Claude Code process on the built-in gateway gets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, Claude Code's own switch for gateways whose upstream refuses pre-release fields (its [LLM gateway documentation](https://code.claude.com/docs/en/llm-gateway-protocol.md) names it as the fix for "Extra inputs are not permitted"). `anthropic-beta` and `anthropic-version` are still forwarded verbatim, as that documentation requires.
 - **No token counting where the vendor has none.** `count_tokens` is forwarded like any other request. A vendor without the endpoint answers with its own error, which goes back unchanged. Claude Code then "falls back to a character-based estimate of context usage" (same documentation), so nothing breaks; `/context` shows approximate counts.
@@ -53,7 +53,7 @@ providers:
     auth: x-api-key               # optional: x-api-key or bearer (default) on the messages base
     apiKeyEnv: MINE_API_KEY
   openai:
-    preset: openai                # openai: https://api.openai.com/v1 (audio, images)
+    preset: openai                # openai: https://api.openai.com/v1 (text in conversations, audio, images)
     apiKeyEnv: OPENAI_API_KEY
 groups:
   fast: [deepseek/deepseek-chat, mine/mine-small]   # tried in order
@@ -62,13 +62,27 @@ tiers:                            # optional: what answers each tier for Claude 
   advanced: mine/mine-large
 ```
 
-- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations`, `/images/edits` and `/chat/completions` are appended. The bases decide what the gateway can forward to that provider.
+- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations`, `/images/edits`, `/chat/completions` and `/responses` are appended. The bases decide what the gateway can forward to that provider.
 - `auth` says how the key travels on the `messages` base. The default is `Authorization: Bearer`, which is what Claude Code sends for `ANTHROPIC_AUTH_TOKEN` and what the vendors below document. The `openai` base always uses a bearer.
 - `apiKeyEnv` names a variable from the environment or the workspace `.env`. A provider whose variable is empty stays listed but is off, with a warning at boot, as a speech provider is. A provider without `apiKeyEnv` gets no auth header, for a local server.
 - `disabled: true` turns a provider off and keeps it in the file (Settings → Model gateway's **Turn off**). It is listed, off, with the reason "turned off".
 - `providers:` may be empty or absent: the file loads, and the gateway answers that it has no provider yet.
 - Model ids are `provider/model` or a group's name. A group's members are `provider/model` each. A group may not be named like a provider, and a provider may not be named like a runtime of `runtimes.yaml`: an app's `name/model` goes to that runtime ([model.md](model.md#models)), so the provider could never be named. Such a file does not load (the reason names both), and Settings → Model gateway refuses to add such a provider.
 - Validation is strict. An unknown key, a URL with a query or credentials, a group member naming a provider the file lacks, or a key written in place of a variable name stops the file from loading. The gateway then answers 503 with the reason, and the space keeps running. A tier is the exception ([below](#tiers)).
+
+### The API of a text model
+
+Which API a provider's text models are asked in: Messages where it has a `messages` base, else OpenAI Responses for the preset `openai`, else OpenAI Chat Completions. `textApi` says another, for the whole provider or for single models:
+
+```yaml
+  router:
+    messages: https://llm.example.com
+    openai: https://llm.example.com/v1
+    models: [glm-5, gpt-6-sol]
+    textApi: { gpt-6-sol: responses }   # or one word for all: messages, chat, responses
+```
+
+Each needs its base. It is written by hand only; Settings keeps it. Only the Space harness reads it: the gateway itself forwards what arrives. A group is asked in Messages if one of its members speaks it, else in Chat Completions, else in Responses, and only the members that speak the group's API should be in it. An ai-space from before this key refuses a `gateway.yaml` that has it.
 
 ### Kinds
 
@@ -93,7 +107,7 @@ A kind is never guessed from how a name looks: `whisper-1` on a provider without
 
 **From the vendor's list.** OpenRouter's documented `GET /models` leaves out speech, transcription and picture models; they come from `?output_modalities=speech`, `transcription` and `image` (its [OpenAPI document](https://openrouter.ai/openapi.json)). **Load the vendor's list** reads those three lists too and gives their models that kind; an entry of the main list whose `architecture.output_modalities` is `["image"]` alone is a picture model, one that also outputs text stays text. Other vendors' lists say nothing of kind, so their models get rule 2 or text, to be corrected in the page.
 
-**What a provider serves.** Text needs a `messages` base. Speech and pictures need an `openai` base and a vendor with the endpoint in the shape the gateway forwards; where a preset's vendor lacks one, the page says why (`PRESET_LACKS` in `kinds.ts`). The exception is a preset whose speech the speech layer reaches with a kind of its own (`NATIVE_SPEECH`: `minimax`), which serves ASR and TTS with either base ([Speech](#speech)). `GET /v1/models` adds `kind` to each entry (`text`, `asr`, `tts`, `image`; a group stays `kind: "group"`), so a client that ignores it is unaffected.
+**What a provider serves.** Text needs a `messages` base, or an `openai` base for conversations on the Space harness alone. Speech and pictures need an `openai` base and a vendor with the endpoint in the shape the gateway forwards; where a preset's vendor lacks one, the page says why (`PRESET_LACKS` in `kinds.ts`). The exception is a preset whose speech the speech layer reaches with a kind of its own (`NATIVE_SPEECH`: `minimax`), which serves ASR and TTS with either base ([Speech](#speech)). `GET /v1/models` adds `kind` to each entry (`text`, `asr`, `tts`, `image`; a group stays `kind: "group"`), so a client that ignores it is unaffected.
 
 ### Tiers
 
@@ -232,7 +246,8 @@ Under `/api/model-gateway`, which is the base a child process gets. Claude Code 
 | `POST /api/model-gateway/v1/audio/transcriptions` | `{openai}/audio/transcriptions` | multipart as sent, only `model` rewritten |
 | `POST /api/model-gateway/v1/images/generations` | `{openai}/images/generations` | OpenAI Images |
 | `POST /api/model-gateway/v1/images/edits` | `{openai}/images/edits` | multipart (`image[]`) or JSON, as sent |
-| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`, with what came from the cache (`prompt_tokens_details.cached_tokens`, DeepSeek's `prompt_cache_hit_tokens`) taken off the input and counted as cache reads. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
+| `POST /api/model-gateway/v1/responses` | `{openai}/responses` | OpenAI Responses, JSON as sent with only `model` rewritten; usage read from the answer or the stream's last event |
+| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`, with what came from the cache (`prompt_tokens_details.cached_tokens`, DeepSeek's `prompt_cache_hit_tokens`) taken off the input and counted as cache reads; of a stream, from its last chunk. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
 
 The gateway's own errors use the caller's protocol: `{ type: "error", error: { type, message } }` on the Messages routes, `{ error: { message, type } }` on the others. An unknown model is a 400. A provider that is off is a 503. A provider that lacks the needed base is a 400 naming it. The answer carries `x-space-gateway-served: provider/model`.
 
@@ -267,7 +282,7 @@ The gateway stores no prompt or reply content. Per run token it keeps how many r
 
 ## In a conversation
 
-The model menu under a message box has two parts: **Subscriptions**, what the agent CLIs answer with on an account they are signed in to, and **API**, the gateway's models ([unified-shell.md](unified-shell.md)). The API part has every text model in `models:` of a provider that is on and has a `messages` base, once for each provider, named as the vendor names it, with the vendor beside it. Pictures, speech and a provider with an `openai` base only are not there, and neither are the gateway's groups. The vendor is the preset's name, with its plan when two providers share it, else the provider's own name (`vendorNames` in `gateway/vendors.ts`).
+The model menu under a message box has two parts: **Subscriptions**, what the agent CLIs answer with on an account they are signed in to, and **API**, the gateway's models ([unified-shell.md](unified-shell.md)). The API part has every text model in `models:` of a provider that is on and has a `messages` or an `openai` base, once for each provider, named as the vendor names it, with the vendor beside it. A model that does not speak Messages runs on [the Space harness](harness.md#openais-apis) whichever harness is chosen, and is greyed in a conversation that runs in Claude Code. Pictures and speech are not there, and neither are the gateway's groups. The vendor is the preset's name, with its plan when two providers share it, else the provider's own name (`vendorNames` in `gateway/vendors.ts`).
 
 - **Nothing is configured for it.** The registry derives two runtimes from what `gateway.yaml` has now (`runtimes/gateway-models.ts`), one for each harness that can run these models; a pick is `<runtime>/<provider>/<model>`. A provider or model that is added, turned off or removed is there or gone the next time the menu opens, without a restart. The derived runtimes are in no list of runtimes: Settings, an app's model, model calls, the probes, Model Watch and what a peer may run do not see them, and they hold conversations only. Neither is ever a default; what an app or an agent declares stands.
 - **Two harnesses run them**, and the person chooses one for all of them in the heading of the API part. Tools, approvals, permission modes, added messages and resume are the chosen harness's.

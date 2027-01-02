@@ -15,6 +15,14 @@ import type { Price } from "../prices/price.ts";
 export const GATEWAY_BASES = ["messages", "openai"] as const;
 export type GatewayBase = (typeof GATEWAY_BASES)[number];
 
+/**
+ * The APIs a conversation can go through (docs/model-gateway.md#in-a-conversation): Anthropic Messages on the
+ * `messages` base, OpenAI's Chat Completions or Responses on the `openai` one. Only ai-space's own harness
+ * speaks the last two; the gateway translates nothing.
+ */
+export const TEXT_APIS = ["messages", "chat", "responses"] as const;
+export type TextApi = (typeof TEXT_APIS)[number];
+
 /** How the key travels on the `messages` base; the `openai` base always uses a bearer. */
 export const GATEWAY_AUTH = ["x-api-key", "bearer"] as const;
 export type GatewayAuth = (typeof GATEWAY_AUTH)[number];
@@ -46,6 +54,8 @@ export type GatewayProvider = {
    * with what `ModelGateway.realtime` hands it, so the key does not leave the Server.
    */
   realtime?: string;
+  /** The API its text models answer, or that of single ones, where `textApiOf` (kinds.ts) would say another. Set by hand in gateway.yaml. */
+  textApi?: TextApi | Record<string, TextApi>;
   /** How the key travels on the `messages` base. */
   auth: GatewayAuth;
   apiKeyEnv?: string;
@@ -155,6 +165,11 @@ export type GatewayLink = {
   kindsOf(id: string): GatewayKind[] | undefined;
   /** The ids an app may name: text models and groups for answers, picture models and groups for pictures. */
   choices(): { text: string[]; image: string[] };
-  /** The text models of the providers that are on and answer Messages, for a conversation (docs/model-gateway.md#in-a-conversation); no groups. Empty while the gateway cannot answer. */
-  chatModels(): { id: string; vendor: string; refused?: true }[];
+  /**
+   * The text models of the providers that are on, for a conversation (docs/model-gateway.md#in-a-conversation); no groups.
+   * `only`: its provider has no `messages` base, so Claude Code cannot run it. Empty while the gateway cannot answer.
+   */
+  chatModels(): { id: string; vendor: string; only?: "space-harness"; refused?: true }[];
+  /** The API that `provider/model` or a group is asked through by a caller that speaks all of them; undefined when none of it answers text. */
+  textApi(id: string): TextApi | undefined;
 };

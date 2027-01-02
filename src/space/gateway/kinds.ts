@@ -1,4 +1,4 @@
-import type { GatewayKind, GatewayProvider } from "./types.ts";
+import type { GatewayKind, GatewayProvider, TextApi } from "./types.ts";
 
 /**
  * What a provider's model is for (docs/model-gateway.md#kinds). In order: the provider's `kinds:`
@@ -177,7 +177,21 @@ export function servesOf(p: Pick<GatewayProvider, "messages" | "openai" | "prese
   return { ...forwarded, asr: speech, tts: speech };
 }
 
-/** What the gateway itself forwards to a provider: its model lists count only these. */
+/**
+ * The API a provider's text model is asked through: what `textApi:` says, else Messages where there is a base for it,
+ * else Responses at OpenAI itself and Chat Completions, which every other vendor copies, anywhere else.
+ */
+export function textApiOf(p: Pick<GatewayProvider, "messages" | "openai" | "preset" | "textApi">, model: string): TextApi | undefined {
+  const set = typeof p.textApi === "string" ? p.textApi : p.textApi?.[model];
+  return set ?? (p.messages ? "messages" : p.openai ? (p.preset === "openai" ? "responses" : "chat") : undefined);
+}
+
+/** What runs a provider's text models in a conversation: either harness, only ai-space's own (no `messages` base), or nothing. */
+export function talksOf(p: Pick<GatewayProvider, "messages" | "openai">): "any" | "space-harness" | undefined {
+  return p.messages ? "any" : p.openai ? "space-harness" : undefined;
+}
+
+/** What the gateway itself forwards to a provider: its model lists count only these. `text` is Messages, which the tiers and the apps' answers need. */
 export function forwardsOf(p: Pick<GatewayProvider, "messages" | "openai" | "preset">): Serves {
   const lacks = (p.preset && PRESET_LACKS[p.preset]) || {};
   const noOpenai = "no openai base: add the vendor's OpenAI-style base to use it for speech or pictures";
