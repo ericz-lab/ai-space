@@ -144,6 +144,13 @@ sealed class HubPage {
     data class Chat(val agent: String?) : HubPage()
 }
 
+/** What the app says when it was asked to put a widget on the home screen and the system's dialog did not come. */
+sealed class WidgetAdding {
+    data class ByHand(val title: String) : WidgetAdding()
+    data object Gone : WidgetAdding()
+    data object NoAnswer : WidgetAdding()
+}
+
 /** An app's page on show over the tabs. */
 class OpenPage(
     /** The catalogue entry it was opened from, when there is one (for the pin to the home screen). */
@@ -443,6 +450,30 @@ class AppModel(private val context: Context) {
     private suspend fun webViewReady() = withContext(Dispatchers.Main) {
         if (hasActivity) withTimeoutOrNull(10_000) { SpaceProfile.awaitReady() }
         SpaceProfile.warmUp()
+    }
+
+    /** The steps to add a widget by hand, or why it cannot be added, over the page. */
+    var addingWidget by mutableStateOf<WidgetAdding?>(null)
+    private var isAddingWidget = false
+
+    /** A tap on the shell's page: the system's own dialog with the widget in it, or the steps where the launcher has none. */
+    fun addWidget(connection: Connection, id: String) {
+        if (isAddingWidget) return
+        isAddingWidget = true
+        scope.launch {
+            try {
+                val listed = phoneWidgets.list(connection)
+                val widget = (listed as? PhoneWidgets.Listed.Widgets)?.widgets?.firstOrNull { it.id == id }
+                addingWidget = when {
+                    listed !is PhoneWidgets.Listed.Widgets -> WidgetAdding.NoAnswer
+                    widget == null -> WidgetAdding.Gone
+                    SpaceWidget.pin(context, connection, widget) -> null
+                    else -> WidgetAdding.ByHand(widget.displayTitle())
+                }
+            } finally {
+                isAddingWidget = false
+            }
+        }
     }
 
     /** A row's page, tapped on the home screen: as the app opens any link of the Space it is of. */
@@ -932,6 +963,7 @@ class AppModel(private val context: Context) {
         ) { hosts(connection) }
         s.openExternally = { openInBrowser(it) }
         s.openTab = { openTab(it, connection) }
+        s.addWidget = { addWidget(connection, it) }
         s.openLink = { url -> if (MicAccess.isSwitch(url)) openAppSettings(context) else DeepLink.parse(url)?.let { handle(it) } }
         // A sign-in finished in the shell counts for the native calls too.
         s.onStateChange = { state ->
