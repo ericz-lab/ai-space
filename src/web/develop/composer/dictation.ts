@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { correct, type Doc, type Mark, type Said, unsure } from "../../spoken-edits.ts";
+import { unfilled } from "../../spoken-words.ts";
 import type { VoiceNote, VoiceState } from "../../voice.ts";
 import type { SessionKey } from "../develop-api.ts";
 import { SpokenText } from "./spoken-text.ts";
@@ -13,8 +14,9 @@ import { SpokenText } from "./spoken-text.ts";
  *
  * What the person writes in between is theirs (`spoken-text.ts`): the words heard next join it.
  *
- * "At 3, no, at 4" changes the 3 (`spoken-edits.ts`), once the person has paused: the box's words are then the
- * corrected ones, with a mark for each correction, and a model is asked about what is not plain.
+ * "At 3, no, at 4" changes the 3 (`spoken-edits.ts`) as it is said: the box's words are the corrected ones, with a
+ * mark for each correction, and hesitations are not written at all (`spoken-words.ts`). Once the person has paused, a
+ * model is asked about what is not plain.
  */
 
 /**
@@ -24,8 +26,8 @@ import { SpokenText } from "./spoken-text.ts";
 export const SEND_WAIT_MS = 30_000;
 /** How long after a key the words heard meanwhile are drawn: they do not land inside a word being typed. */
 export const TYPING_MS = 1000;
-/** How long nothing new is heard before what was said is looked at for corrections: not while the words still change. */
-export const PAUSE_MS = 700;
+/** How long nothing new is heard before the person has paused. While they speak, words come about every second. */
+export const PAUSE_MS = 1500;
 /** Corrections in what is said; absent, there are none. `ask`: a model, about a text that may hold one. */
 export type Correcting = { on: () => boolean; ask: (text: string) => Promise<Said[]> };
 
@@ -68,10 +70,10 @@ export class Dictation {
   private doc: Doc;
   /** The marks in the part that is the person's. */
   private kept: Mark[] = [];
-  /** What a model named, and the text it was asked about last. */
+  /** What a model named, and the words it was asked about last: a stop more is no new question. */
   private named: Said[] = [];
   private asked = "";
-  /** How many of the words heard have been looked at for corrections: those before the last pause. */
+  /** How long the words were at the last pause: those behind may still change. */
   private looked = 0;
   private quiet?: ReturnType<typeof setTimeout>;
   /** The last result, while it is not drawn: there is no box, or the person is writing, `typing` until they pause, `composing` until their input method is done. */
@@ -98,7 +100,7 @@ export class Dictation {
 
   private heard(said: string) {
     if (this.over) return;
-    this.said = said;
+    this.said = this.correcting?.on() ? unfilled(said) : said;
     this.spoke = true;
     // Always joined to what the box shows, so not before there is one.
     if (this.box && !this.typing && !this.composing) this.draw();
@@ -114,10 +116,10 @@ export class Dictation {
     const was = this.doc;
     const text = this.words.text;
     this.doc = { text, marks: this.kept };
-    if (this.correcting?.on() && this.looked > 0) this.doc = correct(this.doc, this.words.settled, this.named, Math.max(0, text.length - this.looked));
+    if (this.correcting?.on()) this.doc = correct(this.doc, this.words.settled, this.named, this.looked < text.length);
     if (this.doc.text !== was.text || JSON.stringify(this.doc.marks) !== JSON.stringify(was.marks)) this.box?.write(this.doc.text, this.doc.marks);
   }
-  /** The person paused, or is done: what was said until now is looked at for corrections. */
+  /** The person paused, or is done: the words until now are over, and a model is asked about them. */
   private look() {
     clearTimeout(this.quiet);
     if (this.over || !this.box || this.typing || this.composing || !this.correcting?.on()) return;
@@ -130,8 +132,9 @@ export class Dictation {
   private ask() {
     const text = this.doc.text;
     // Gone with Enter, there is nothing to correct any more.
-    if (this.view.sends || text === this.asked || !this.correcting || !unsure(this.doc, this.words.settled)) return;
-    this.asked = text;
+    const words = text.replace(/[^\p{L}\p{N}]/gu, "");
+    if (this.view.sends || words === this.asked || !this.correcting || !unsure(this.doc, this.words.settled)) return;
+    this.asked = words;
     void this.correcting.ask(text.slice(this.words.settled ? Math.max(0, this.words.settled - 200) : 0)).then((said) => {
       if (!said.length) return;
       this.named = [...this.named, ...said];

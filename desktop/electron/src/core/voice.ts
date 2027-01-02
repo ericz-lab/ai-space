@@ -1,3 +1,4 @@
+import { joined, tidy } from "../../../../src/web/spoken-words.ts";
 import { VOICE_LANGUAGES, voiceLanguage } from "../../../../src/web/voice.ts";
 
 /**
@@ -54,27 +55,6 @@ export function canTranscribe(body: unknown): boolean {
 
 // Text
 
-/** CJK ideographs, kana, and their punctuation and full-width forms. */
-function wide(c: string | undefined): boolean {
-  if (!c) return false;
-  const v = c.codePointAt(0)!;
-  return (v >= 0x2e80 && v <= 0x9fff) || (v >= 0xf900 && v <= 0xfaff) || (v >= 0xff00 && v <= 0xffef);
-}
-
-/**
- * Segments are joined by a space, which is wrong inside Chinese or Japanese text: a space between
- * two such characters is dropped, one beside a Latin word or a digit stays.
- */
-export function tidy(text: string): string {
-  const chars = [...text];
-  let out = "";
-  chars.forEach((c, i) => {
-    if (c === " " && i > 0 && i + 1 < chars.length && wide(chars[i - 1]) && wide(chars[i + 1])) return;
-    out += c;
-  });
-  return out;
-}
-
 /** Provisional text replaces its segment; a final one commits it once, even when empty. */
 export class VoiceTranscript {
   private readonly segments = new Map<number, { text: string; final: boolean }>();
@@ -83,13 +63,7 @@ export class VoiceTranscript {
     return this.text();
   }
   text(): string {
-    return tidy(
-      [...this.segments]
-        .sort(([a], [b]) => a - b)
-        .map(([, s]) => s.text.trim())
-        .filter(Boolean)
-        .join(" "),
-    );
+    return joined([...this.segments].sort(([a], [b]) => a - b).map(([, s]) => s.text));
   }
 }
 

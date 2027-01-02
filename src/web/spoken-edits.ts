@@ -285,6 +285,8 @@ function instead(text: string, before: number, start: number): { at: number; old
   return align(text, from, before, start, clause);
 }
 
+const NUMBER = /^(?:\d+|[零〇一二两三四五六七八九十百])$/u;
+
 /** The clause begins with words that were said before: what follows them there is what it changes ("to Rome, no, to Milan"). */
 function align(text: string, from: number, before: number, start: number, clause: string): { at: number; old: string; now: string; to: number } | null {
   const now = tokens(clause);
@@ -307,11 +309,12 @@ function align(text: string, from: number, before: number, start: number, clause
   if (!a.length || !b.length || a.length > 8 || (a.length !== b.length && !(best.n > 1 && tail > 0))) return null;
   // One character says little: the word it is in, as far as both have it.
   const one = a.length === 1 && b.length === 1;
-  const wide = one && /\p{sc=Han}/u.test(a[0]!.text + b[0]!.text);
+  const numbers = one && NUMBER.test(a[0]!.text) && NUMBER.test(b[0]!.text);
+  const wide = one && !numbers && /\p{sc=Han}/u.test(a[0]!.text + b[0]!.text);
   const first = wide ? past[best.at + best.n - 1]! : a[0]!;
   const begin = wide ? now[best.n - 1]! : b[0]!;
   // A number with what it counts.
-  const unit = one && tail > 0 && /^\d+$/.test(a[0]!.text) && /^\d+$/.test(b[0]!.text) && /\p{sc=Han}/u.test(mine[b.length]!.text) ? 1 : 0;
+  const unit = numbers && tail > 0 && /\p{sc=Han}/u.test(mine[b.length]!.text) ? 1 : 0;
   return { at: from + first.at, old: text.slice(from + first.at, from + a.at(-1)!.to + unit), now: clause.slice(begin.at, b.at(-1)!.to + unit), to: start + clause.length };
 }
 
@@ -455,16 +458,17 @@ const isOwn = (doc: Doc, f: Found) =>
 
 /**
  * A text with the corrections said in it made. `from`: only what is asked for from here on, which is the part that was
- * spoken. `named`: those a model found. `later`: as many characters at the end may still change, and ask for nothing yet.
+ * spoken. `named`: those a model found. `live`: more is being said, so the last words may still change: one thing said
+ * instead of another is made at once and grows with them; to take words back, or spell one, they must be over.
  */
-export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc {
+export function correct(doc: Doc, from = 0, named_: Said[] = [], live = false): Doc {
   let now = doc;
   let at = from;
   for (let n = 0; n < 40; n++) {
     const text = now.text;
     const inOwn = (f: Found) => isOwn(now, f);
     const all = [named(text, at), takenBack(text, at), again(text, at), spelled(text, at), ...named_.map((s) => find(text, s, at))].filter((f): f is Found => !!f);
-    const open = all.map((f) => tidy(text, f)).filter((f) => f.from < text.length - later || !later).sort((a, b) => a.from - b.from || b.to - a.to);
+    const open = all.map((f) => tidy(text, f)).filter((f) => !live || f.kind === "fix" || /[\p{L}\p{N}]/u.test(text.slice(f.to))).sort((a, b) => a.from - b.from || b.to - a.to);
     const next = open.find((f) => !inOwn(f));
     if (!next) {
       // What the person took their words back from stays theirs: on behind it.

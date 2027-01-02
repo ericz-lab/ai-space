@@ -33,6 +33,7 @@ describe("what is plainly a correction", () => {
     ["帮我订一张去上海的票，顺便把周报也发了。算了，后半句不要。", "帮我订一张去上海的票[，顺便把周报也发了]。"],
     ["大概5天后，周五天黑前再说，不对，3天后。", "大概[5天]3天后，周五天黑前再说。"],
     ["明天3点见，不对，下午4点。", "明天[3点]下午4点见。"],
+    ["开个会，在二楼，不对，在三楼。", "开个会，在[二楼]三楼。"],
     ["let's meet at 3 pm, no, 4 pm.", "let's meet at [3 pm]4 pm."],
     ["send it to Bob on Monday, sorry, Tuesday", "send it to Bob on [Monday]Tuesday"],
     ["Add a button. Make it red. Scratch that. Add a menu.", "Add a button. [Make it red]Add a menu."],
@@ -58,6 +59,14 @@ describe("what is plainly a correction", () => {
     expect(toggle(toggle(d, 0), 1).text).toBe("周三3点开会，不对，4点，不对，周四。");
     expect(toggle(toggle(d, 1), 0).text).toBe("周三3点开会，不对，4点，不对，周四。");
   });
+});
+
+test("while more is said: another time at once, words taken back or spelled when they are over", () => {
+  const live = (text: string) => drawn(correct(doc(text), 0, [], true));
+  expect(live("明天3点开会，不对，是4")).toBe("明天[3]4点开会");
+  expect(live("先改标题，再改颜色，后半句不要")).toBe("先改标题，再改颜色，后半句不要");
+  expect(live("先改标题，再改颜色，后半句不要了，加个按钮")).toBe("先改标题[，再改颜色]，加个按钮");
+  expect(live("打开 AI spec，是 A I S P A")).toBe("打开 AI spec，是 A I S P A");
 });
 
 describe("what is not one", () => {

@@ -286,13 +286,14 @@ function corrected(at: string, model: Said[] = [], before = "") {
   return { ...v, b, asked, mended, doc: () => show, drawn: () => pieces(show).map((p) => (p.struck ? `[${p.text}]` : p.text)).join("") };
 }
 
-test("a correction is made once the person pauses, and grows with its last word", async () => {
+test("a correction is made as it is said and grows with its last word; hesitations are not written", async () => {
   const v = corrected("c1");
-  v.heard("明天3点开会，不对，是4点");
-  expect(v.drawn()).toBe("明天3点开会，不对，是4点");
-  await Bun.sleep(40);
+  v.heard("嗯，明天3点开会，不对");
+  expect(v.drawn()).toBe("明天3点开会，不对");
+  v.heard("嗯，明天3点开会，不对，是4点");
   expect(v.drawn()).toBe("明天[3点]4点开会");
-  v.heard("明天3点开会，不对，是4点半，带电脑。");
+  await Bun.sleep(40);
+  v.heard("嗯，明天3点开会，不对，是4点半，带电脑。");
   expect(v.drawn()).toBe("明天[3点]4点半开会，带电脑。");
   expect(v.asked).toEqual([]);
   v.d.drop();

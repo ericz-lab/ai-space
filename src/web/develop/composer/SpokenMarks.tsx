@@ -40,7 +40,7 @@ export function SpokenLayer({ box, layer, doc }: { box: RefObject<HTMLTextAreaEl
   if (!drawn) return null;
   return (
     <div ref={layer} className="spoken-layer" dir="auto" aria-hidden="true">
-      {pieces(doc).map((p, i) => (p.struck ? <s key={i} data-mark={p.mark}>{p.text}</s> : p.mark !== undefined ? <mark key={i}>{p.text}</mark> : p.text))}
+      {pieces(doc).map((p, i) => (p.struck ? <s key={`s${p.mark}`} data-mark={p.mark}>{p.text}</s> : p.mark !== undefined ? <mark key={i}>{p.text}</mark> : p.text))}
       {/* A last empty line has its height in the field. */}
       {"\u200b"}
     </div>

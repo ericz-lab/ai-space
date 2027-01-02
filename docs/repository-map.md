@@ -1277,6 +1277,7 @@ The web UI, bundled by Bun as the Server starts:
 - `watch-stream.ts` (the chat's watch streams held only while the page is visible, so hidden tabs free their connections)
 - `voice.ts` (voice input: the live transcript, the capture worklet, the language setting, `LiveVoice` over the speech socket)
 - `spoken-edits.ts` (corrections found in dictated words, each to be taken back: the message boxes and the desktop client use it; docs/develop.md#spoken-corrections)
+- `spoken-words.ts` (a recognizer's segments put together, and hesitations left out; used by the same two)
 - `AskedText.tsx` (what an approval asks for, whole, in a box that scrolls and says when there is more)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)
 - `run-follow.ts` (a run's event stream read and followed, the chat window's turns included (`followRun` with the request that starts one); answers, steers and stops posted)
