@@ -5,7 +5,7 @@
  * microphone while a recording runs: 16 kHz through the web panel's own worklet
  * (src/web/voice.ts `captureProcessor`), 100 ms of PCM16 at a time to the main process.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { microphone } from "../mic.ts";
 import { elapsedLabel, METER_BARS, type OverlayView, type ReviewAct, timerWarns } from "../../shared/dictation.ts";
@@ -118,6 +118,16 @@ function Coming({ text, from }: { text: string; from: number }) {
   );
 }
 
+/** Words that take their correction back when pressed. Not a button element: one is a box of its own, and a struck sentence has to run on over lines. */
+function Press({ className, undo, children }: { className: string; undo: { label: string; title: string; mark: number } | undefined; children: ReactNode }) {
+  if (!undo) return <span className={className}>{children}</span>;
+  return (
+    <span className={`${className} press`} role="button" title={undo.title} aria-label={undo.label} onClick={() => api.act({ kind: "toggle", mark: undo.mark })}>
+      {children}
+    </span>
+  );
+}
+
 /** The words with their corrections, as they are said and afterwards: then struck words are buttons that bring them back. */
 function Words({ pieces, review, dim }: { pieces: Piece[]; review?: OverlayView["review"]; dim: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -136,11 +146,20 @@ function Words({ pieces, review, dim }: { pieces: Piece[]; review?: OverlayView[
       {pieces.map((p, i) => {
         const from = at;
         at += p.text.length;
+        const undo = review && p.mark !== undefined ? { label: `${review.undo}: ${p.text.trim() || "↵"}`, title: review.undo, mark: p.mark } : undefined;
         if (p.struck)
           return (
-            <button key={`s${p.mark}`} type="button" className="vo-struck" disabled={!review} {...(review ? { title: review.undo, "aria-label": `${review.undo}: ${p.text}` } : {})} onClick={() => api.act({ kind: "toggle", mark: p.mark! })}>
+            <Press key={`s${p.mark}`} className="vo-struck" undo={undo}>
               <s>{p.text}</s>
-            </button>
+            </Press>
+          );
+        // Nothing was struck for it: the word put in is what is pressed.
+        if (p.added)
+          return (
+            <Press key={`n${p.mark}`} className="vo-added" undo={undo}>
+              <mark>{p.text.trim() ? p.text : "↵"}</mark>
+              {!p.text.trim() && p.text}
+            </Press>
           );
         if (p.mark !== undefined) return <mark key={`n${p.mark}`}>{p.text}</mark>;
         return <Coming key={`t${i}`} text={p.text} from={Math.min(p.text.length, Math.max(0, was.current.from - from))} />;
@@ -156,7 +175,7 @@ function Off({ r }: { r: NonNullable<OverlayView["review"]> }) {
     <div className="vo-off">
       {r.off.map((o) => (
         <button key={o.mark} type="button" className="vo-quiet" title={o.label} aria-label={o.label} onClick={() => api.act({ kind: "toggle", mark: o.mark })}>
-          {o.now ? `${o.old} → ${o.now}` : <s>{o.old}</s>}
+          {!o.old ? `+ ${o.now}` : o.now ? `${o.old} → ${o.now}` : <s>{o.old}</s>}
         </button>
       ))}
     </div>

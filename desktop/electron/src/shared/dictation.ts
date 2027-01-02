@@ -290,7 +290,7 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
       footer: checking ? w.checking : on ? w.reviewHint : "",
       review: {
         pieces: pieces(doc),
-        off: doc.marks.flatMap((m, mark) => (m.on ? [] : [{ mark, old: m.old.trim(), now: m.now, label: w.reviewRedo(m.old.trim(), m.now) }])),
+        off: doc.marks.flatMap((m, mark) => (m.on ? [] : [{ mark, old: m.old.trim(), now: m.now.trim() || (m.now ? "↵" : ""), label: w.reviewRedo(m.old.trim(), m.now.trim() || (m.now ? "↵" : "")) }])),
         undo: w.reviewUndo,
         go: note ? w.sendNow : w.insertNow,
         ...(on ? { asSaid: w.reviewAsSaid } : {}),

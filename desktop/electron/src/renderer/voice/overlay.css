@@ -67,12 +67,13 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 
 /* Corrections, as the message box shows them: the words taken back struck through, the new ones marked. */
 .vo-corrected { display: block; max-height: 96px; overflow-y: auto; white-space: pre-wrap; }
-.vo-struck { display: inline; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
-.vo-struck:disabled { cursor: default; }
+.vo-struck { border-radius: 4px; color: var(--muted); }
+.vo-struck.press, .vo-added.press { cursor: pointer; }
+.vo-added.press:hover mark { background: var(--fill-press); }
 /* The line is drawn through the words, from their first to their last. */
 .vo-struck s { text-decoration: none; background: linear-gradient(var(--muted), var(--muted)) 0 54% / 100% 1.5px no-repeat; animation: vo-strike 0.32s ease-out; }
 @keyframes vo-strike { from { background-size: 0 1.5px; color: var(--text); } }
-.vo-struck:enabled:hover { background: var(--fill-hover); color: var(--text); }
+.vo-struck.press:hover { background: var(--fill-hover); color: var(--text); }
 .vo-corrected mark { margin: 0 1px 0 3px; padding: 0 2px; border-radius: 4px; background: var(--fill-on); color: inherit; animation: vo-now 0.28s 0.12s ease-out backwards; }
 @keyframes vo-now { from { opacity: 0; background: transparent; } }
 .vo-new { animation: vo-new 0.22s ease-out backwards; }

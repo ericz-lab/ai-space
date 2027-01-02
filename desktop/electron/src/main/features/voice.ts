@@ -147,7 +147,7 @@ export const voiceFeature: Feature = {
       checking: t("voiceChecking"),
       reviewHint: t("voiceReviewHint"),
       reviewUndo: t("voiceReviewUndo"),
-      reviewRedo: (old, now) => (now ? t("voiceReviewRedo", { old, now }) : t("voiceReviewRedoGone", { old })),
+      reviewRedo: (old, now) => (!old ? t("voiceReviewRedoPut", { now }) : now ? t("voiceReviewRedo", { old, now }) : t("voiceReviewRedoGone", { old })),
       reviewAsSaid: t("voiceReviewAsSaid"),
       insertNow: t("voiceInsertNow"),
       sendNow: t("voiceSendNow"),
