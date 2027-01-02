@@ -412,6 +412,24 @@ it sends its words:
   conversation it was spoken in; without Enter the words are in that conversation's draft. On the shell's start,
   a second message being spoken while the first is on its way goes on in the conversation the first one made.
 
+### Spoken corrections
+
+Someone who says "meet tomorrow at 3, no, 4" wants the 4. Once the speaker pauses (0.7 s without new words), the box
+strikes the 3 through, puts the 4 behind it, and takes "no, 4" out. What is sent is the text without the struck words.
+
+- **A click on struck words brings them back**, and the words that asked for the change return to their place. The
+  line under the box lists each correction as a button that does the same, makes it after all, or brings back all of them.
+- **What counts** (`src/web/spoken-edits.ts`, no model): saying something again ("no", "I mean", 不对, 说错了, 应该是)
+  where the new words and the old are of one kind (a time, a day, an amount, a name repeated in part); "not A but B"
+  and 把前面的A改成B; taking back (算了, 后半句不要); a word spelled letter by letter, also as the recognizer
+  runs letters together ("AI 空格 SPACE").
+- **When in doubt nothing is changed.** If the words hint at a correction the rules cannot place, the Space's model is asked
+  ([speech.md](speech.md#spoken-corrections)). It names words, never writes text, and only what is found in the text is used.
+- **A spelled word** can be added to the Space's [terms](speech.md#terms) from the same line.
+- **Typed text is never corrected**, and a correction taken back is not made again.
+
+Settings › General › "Make the corrections I say" turns it off. The box of Work and the shell's start do the same.
+
 ### The model during a session
 
 The model pill stays live. What a change means, from runtimes.md and the chat route:

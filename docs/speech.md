@@ -109,7 +109,22 @@ A self-hosted server (`voice-studio`, `speech-server`) is told whose speech a re
 - **Keep it short**: a recognizer biased with a long list hears its words where they were not said. List the words that actually go wrong, not every name the person knows.
 - **Where they go**: only to the person's own dictation: [live](#live-protocol) sessions (`/api/speech/live` and `/api/voice/realtime`) and voice input's clip route `POST /api/voice/transcribe`, the clients' fallback when the live route does not answer, and the [assistant's](#assistant) `POST /api/assistant/speech/transcribe` and live socket. `POST /api/speech/transcribe` is for files an app transcribes, which are not what the person said: it sends only the caller's own `context`.
 - **With the client's context**: the terms come first and whole, then the client's `context` without the terms it repeats; when the two exceed 300 characters, the client's part is cut at a comma (or, inside its first part that does not fit, between words), never inside a word (`speechContext` in `types.ts`).
-- `GET /api/speech` shows them as `terms`. A save from Settings keeps them; the running service reads them again when the file is reloaded (a save from Settings, a change of the model gateway), so a hand edit applies at the next of those or a restart, as for the rest of the file. Settings has no editor for them yet.
+- `GET /api/speech` shows them as `terms`. A save from Settings keeps them; the running service reads them again when the file is reloaded (a save from Settings, a change of the model gateway), so a hand edit applies at the next of those or a restart, as for the rest of the file. Settings has no editor for them yet; a word spelled in a message box can be added there ([Spoken corrections](#spoken-corrections)).
+
+### Spoken corrections
+
+Words that correct earlier ones ("at 3, no, 4") are made into the correction by the client, which shows what it
+changed ([develop.md](develop.md#spoken-corrections), [electron-desktop.md](electron-desktop.md#spoken-corrections)). The recognizer's text is never altered here. The Space keeps the switch and answers for what the client's rules cannot tell
+(`corrections.ts`):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET`, `PUT /api/voice/corrections` | `PUT`: `{ on }` | `{ ok, on }`; on by default |
+| `POST /api/voice/corrections` | `{ text }`, of which the last 1,500 characters are read | `{ ok, edits: [{ kind, old, now, said }] }`, `kind` one of `fix`, `replace`, `delete`, `spell`, `char`; none when the switch is off; `503` without a model |
+| `POST /api/voice/terms` | `{ term }` | `{ ok, terms }`: the word joins `terms:`, the file's comments kept |
+
+The question goes to the Space's model for the tag `voice.corrections`, with the terms, and takes about 5 to 6 s with Codex's basic tier.
+For the tag `voice-input`, the live `ready` carries `corrections: true` or `false`.
 
 ### From Settings
 
