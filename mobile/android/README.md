@@ -91,6 +91,19 @@ As the web panel's chat, widget cards and library have them (`src/web/Chat*.tsx`
 
 Left out: a peer's widget writes (the web has none either).
 
+## Widgets on the home screen
+
+A `kind: items` widget of a Space ([docs/app-spec.md](../../docs/app-spec.md#widgets)), one made in a conversation or an app's own, can stand on the phone's home screen. Plain `AppWidgetProvider` and `RemoteViews`; no code of a widget runs here. The rules are pure Kotlin (`core/PhoneWidget.kt`, `PhoneWidgetPlan.kt`, `PhoneWidgetStore.kt`), the requests `live/PhoneWidgets.kt`, the views and the system's side `widget/`.
+
+- **Adding one**: from the system's widget picker, which opens the list of the saved Spaces' widgets (`ui/shell/WidgetSetupActivity.kt`; Android 12 and later open it again to change the choice); or from the Space's page, by `aispace://widget?id=<widget id>`, which brings up the system's own dialog with the widget in it, or three steps to follow where the launcher cannot. The page knows that the app can by `data-client-widgets="1"` on its root element. Only a tap on the shell's own page leads there: the link is no `DeepLink`, and another app's or site's does nothing.
+- **What it shows**: small, the first block; medium, that and the rows that fit beside it; large, the same one under the other, with as many rows as fit. A list of things to tick is rows in every size. The size is the room the launcher gives, and a line says how many more there are. Blocks without a view of their own are drawn as pictures of one byte a pixel, a layer per colour, and the launcher colours them, so that the system's light or dark needs no new drawing. The phone's text size is followed between 0.9 and 1.3.
+- **When it is read**: about every 30 minutes, which is the shortest the system keeps and it may take longer in battery saver or for an app that is rarely used; after a restart of the phone; when the app is opened or left; and at once after an action. There is no push. One request reads every widget of a Space, in a job that waits for a network (`widget/WidgetJob.kt`), and nothing runs while no widget stands on a home screen.
+- **Old, or nothing to show**: content past its own limit (`asOf` and `staleAfterMs`), or read more than an hour ago, says from when it is, as a clock time, since nobody draws the widget again in between. A Space that does not answer leaves the last content. Signed out, disconnected, Space removed and widget gone are a sentence each, and a tap opens the app.
+- **Acting**: a check and a button without `confirm` act from the home screen. The tap shows at once. It is kept as sent before it goes and is never sent again (`SpaceApi.sendsOnce`), because a made list's check undoes itself when it arrives twice; when no answer comes, the Space is asked what it shows now, and a tick that did not arrive is put back with a line that says so. A second tap within 0.8 s is not taken, and nothing is sent without a network or later than 60 s. A button with `confirm`, a control of a connected Space's widget, and the card's own inputs are the app's: the first two open it, the last are not drawn.
+- **Taps**: the widget opens the conversation it was made in, else its app, or its place in the shell, on its own Space. A row with a `url` opens that on medium and large, `http` and `https` only, through an activity that no other app can start (`ui/shell/WidgetOpenActivity.kt`).
+- **The sign-in**: the Space's cookies in its WebView profile, as for every other request. A process that a widget started has no page and no activity; there WebView is loaded on the main thread before the first request (`AppModel.webViewReady`).
+- **What is kept**: in the app's private files, outside the system's backup (`AppPaths.widgets`): which widget stands where, and what the Space last sent of those widgets, without any credential. It goes on sign-out, when the Space is removed, and with the last widget that shows it.
+
 ## Settings
 
 Settings holds the web panel's sections in its order (`src/web/SettingsNav.tsx`), over the same routes, with the panel's words in English and Chinese.
@@ -174,16 +187,19 @@ mobile/android/
                          Pairing, WeakNetwork, SpaceTraces (a paired Space), Reconnect (waits and silence),
                          OrdersModels, OrdersRules, OrdersSchedule (Orders), Gateway, SpaceStatus, Account,
                          ThemeFile, HiddenWidgets, TaskRoutes, Packages, DeviceUsage (Settings),
-                         ChatRuns, ChatMarkdown (chat), WidgetInteract, WidgetLayout, LibraryRules
+                         ChatRuns, ChatMarkdown (chat), WidgetInteract, WidgetLayout, LibraryRules, PhoneWidget,
+                         PhoneWidgetPlan, PhoneWidgetStore (widgets on the home screen)
     live/                CatalogueLoader, OmniboxVoice (voice input), SettingsLoader, IconStore (+ SVG via an offscreen WebView),
                          BackdropStore, the stores of the Space's pages, ChatStore, TerminalStore and
                          TerminalConnection, DesktopStore and DesktopDecoder (Remote Desktop), CatalogStore,
                          ShortcutsStore, AppPaths, RunFollow (a run followed over SSE), OrdersStore (Orders),
                          GatewayStore, StatusStore, AccountStore, HiddenWidgetsStore, TasksStore, PackagesStore,
-                         AgentStates (the tiles' rings), PairingFlow, PairingSession, NetworkWatch (a paired Space)
+                         AgentStates (the tiles' rings), PairingFlow, PairingSession, NetworkWatch (a paired Space),
+                         PhoneWidgets (widgets on the home screen)
     web/                 SpaceProfile, WebSession, RemotePage, OldConnections, downloads, the activity host for pickers and permissions
     ui/                  theme/ (presets, backdrop, glass, mark), common/, home/, settings/, hub/,
                          orders/ (Orders), terminal/, desktop/ (Remote Desktop), shell/ (root, pager, app page, web panel, connect)
+    widget/              the home screen's widgets: SpaceWidget (the provider), WidgetJob, WidgetViews, WidgetCharts
     terminal/            vendored Termux emulator and view, RemoteTerminalSession, TerminalSurface
   app/src/test/java/     JVM tests: core/ (ported from the iPhone's AISpaceTests), live/, web/
 ```
@@ -215,6 +231,8 @@ One of Android's own: WebView loads on the main thread and takes seconds the fir
 The shell was checked by JVM tests of `core/ShellRules.kt` and on the emulator (WebView 133) against a scratch Space, by screenshots, in light and dark, English and Chinese: the start page, the drawer, a conversation with the keyboard up, settings, the inbox, a framed source app at full width under the system bar, the Spaces sheet, switching and adding a Space, Terminal and Remote Desktop (their home pages), a new window as a tab and back, an outside link, a file input, the microphone, back through a menu, search, the drawer and the history, a failed load and Retry, a crashed renderer, sign-in and sign-out against a stand-in, links cold and warm, the shortcuts, the share screen and the screenshot bar, landscape beside a display cutout; an older Space (a stand-in without the route) on its launcher. The partitioned cookie was checked over https with a page of its own, not with a package. Not checked: a phone, a real Space behind Cloudflare Access, an installed package in a frame over https, saving a share or a screenshot to the end.
 
 Compiled and covered by JVM tests of their rules only, not yet seen on a screen: the page under the bars, the keyboard's one step, 3-button navigation and a cutout in landscape with it; the line, the slow start and the failure texts; retries by itself and the network's change; the end of the Space's own sign-in card and of a session while away; full screen; links from a tab to the shell; tab logos and titles; the question before a tab closes; the camera in a file input; `data-client-mic`; a connected Space's app with the microphone and a download.
+
+Widgets on the home screen were checked by JVM tests (`PhoneWidgetTests`, `PhoneWidgetStoreTests`, `PhoneWidgetsTests`) and on the emulator (Pixel 7, API 36, the Pixel launcher) against a stand-in Space that wants its cookie, by screenshots: the picker, the setup list and choosing another, the pin dialog from the page's link and the steps without a launcher; the three sizes with every block type, light and dark, English and Chinese, text size 1.5; old content, signed out, the Space removed; a tick while it is on its way, after it, refused, and without a network; a tap on a row, the widget and a button with `confirm`; a tick and a read in a process that the widget started (killed before, and after a restart of the phone), with the cookie; what is left in the files after each removal. Not yet seen: Android 10 and 11, which get one view for portrait and one for landscape; other launchers; a Space over the relay, and the sentence for one that is no longer paired; the 30 minutes on a real phone.
 
 On the emulator (Pixel 7, API 36), by screenshots from the debug launch switches and `adb input`:
 
