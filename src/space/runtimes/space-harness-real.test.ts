@@ -23,6 +23,8 @@ setDefaultTimeout(30_000);
 const model = scriptedModel();
 /** What reached the vendor beside the body. */
 const keys: (string | null)[] = [];
+/** What reached it in OpenAI's APIs. */
+const openai: { path: string; body: string }[] = [];
 let vendor: ReturnType<typeof Bun.serve>, server: ReturnType<typeof Bun.serve>;
 let rt: RuntimeAdapter, registry: RuntimeRegistry, link: ModelGateway["link"];
 const root = realpathSync(mkdtempSync(join(tmpdir(), "space-harness-real-")));
@@ -35,13 +37,15 @@ beforeAll(async () => {
     hostname: "127.0.0.1",
     async fetch(req) {
       keys.push(req.headers.get("x-api-key") ?? req.headers.get("authorization"));
+      const { pathname: path } = new URL(req.url);
+      if (path !== "/v1/messages") return openaiVendor(path, await req.text());
       const body = (await req.json()) as ModelRequest;
       const lines: string[] = [];
       await model.answer({ ...body, signal: req.signal }, (ev) => lines.push(`event: ${String(ev.type)}\ndata: ${JSON.stringify(ev)}\n\n`));
       return new Response(lines.join(""), { headers: { "content-type": "text/event-stream" } });
     },
   });
-  const { config } = parseGatewayYaml(`providers:\n  ds: { messages: 'http://127.0.0.1:${vendor.port}', apiKeyEnv: K, models: [deepseek-flash] }\ntiers: { basic: ds/deepseek-flash }\n`, { K: "sk-vendor" });
+  const { config } = parseGatewayYaml(`providers:\n  ds: { messages: 'http://127.0.0.1:${vendor.port}', apiKeyEnv: K, models: [deepseek-flash] }\n  oa: { preset: openai, openai: 'http://127.0.0.1:${vendor.port}/v1', apiKeyEnv: K, models: [gpt-6-sol] }\n  gr: { openai: 'http://127.0.0.1:${vendor.port}/v1', apiKeyEnv: K, models: [kimi-k3] }\ntiers: { basic: ds/deepseek-flash }\n`, { K: "sk-vendor" });
   await Bun.write(join(root, "prices", PRICES_FILE), "ds/deepseek-flash: [1, 2]\n");
   const prices = new PriceBook({ home: join(root, "prices"), fetch: (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch, log: () => {} });
   await prices.load();
@@ -61,6 +65,19 @@ afterAll(async () => {
   vendor.stop(true);
   rmSync(root, { recursive: true, force: true });
 });
+
+/** Reads the note, then says what was in the last result it was given. */
+function openaiVendor(path: string, body: string): Response {
+  openai.push({ path, body });
+  const read = { name: "Read", arguments: JSON.stringify({ file_path: join(cwd, "note.txt") }) };
+  const said = body.includes("heron") ? "it says: heron" : null;
+  if (path === "/v1/responses") {
+    const output = said ? [{ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] }] : [{ type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "Look." }], encrypted_content: "SEALED" }, { type: "function_call", call_id: "c1", ...read }];
+    return new Response(`data: ${JSON.stringify({ type: "response.completed", response: { id: "r", status: "completed", output, usage: { input_tokens: 100, output_tokens: 10 } } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  }
+  const delta = said ? { content: said } : { reasoning_content: "Look.", tool_calls: [{ index: 0, id: "c1", type: "function", function: read }] };
+  return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: said ? "stop" : "tool_calls" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 10 } })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+}
 
 type Ev = Record<string, unknown>;
 function turn(t: Partial<ChatTurn>, onEvent?: (ev: Ev, h: ChatHandle) => void, on: RuntimeAdapter = rt) {
@@ -143,6 +160,26 @@ describe("space harness, for real", () => {
     expect(await compacted.done).toBeNull();
     expect(compacted.events.some((e) => e.subtype === "compact_boundary")).toBe(true);
   });
+
+  for (const [pick, path, sealed] of [["oa/gpt-6-sol", "/v1/responses", '"encrypted_content":"SEALED"'], ["gr/kimi-k3", "/v1/chat/completions", '"reasoning_content":"Look."']] as const) {
+    test(`a model that speaks ${path} alone: a tool, its reasoning given back, the answer, and the next turn in Messages`, async () => {
+      const { runtime, model: named } = registry.resolve(`space_harness/${pick}`);
+      openai.length = 0;
+      const talk = turn({ message: "read note.txt", model: named }, undefined, runtime);
+      expect(await talk.done).toBeNull();
+      expect(talk.result()).toMatchObject({ result: "it says: heron", turn_usage: { input_tokens: 200, output_tokens: 20 } });
+      expect(new Set(openai.map((r) => r.path))).toEqual(new Set([path]));
+      expect(openai[1]!.body).toContain(sealed);
+      // The panel gets the thinking, and the seal stays out of what it is streamed.
+      expect(JSON.stringify(talk.events.filter((e) => e.type === "stream_event"))).not.toContain("space-openai:");
+      script("And a heron it was.");
+      const next = turn({ message: "sure?", sessionId: talk.sid(), model: "ds/deepseek-flash" }, undefined, runtime);
+      expect(await next.done).toBeNull();
+      expect(next.result()).toMatchObject({ result: "And a heron it was." });
+      expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain("space-openai:");
+      await runtime.closeLive?.();
+    });
+  }
 
   test("with a key and no agent CLI: a picked model of the gateway is answered, its background calls by the same model", async () => {
     const bare = new RuntimeRegistry({ runtimes: [] }, { gateway: link });

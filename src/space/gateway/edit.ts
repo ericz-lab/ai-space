@@ -24,6 +24,8 @@ export type ProviderEntry = {
   apiKeyEnv?: string;
   models: string[];
   disabled?: boolean;
+  /** Written by hand only; the page carries it through. */
+  textApi?: GatewayProvider["textApi"];
   /** Models that are not text: written as `kinds:`. */
   kinds?: Record<string, GatewayKind>;
 };
@@ -146,6 +148,8 @@ function providerLines(name: string, p: ProviderEntry, pad: string, old: string[
   if (p.messages) out.push(`${inner}messages: ${scalar(p.messages)}`);
   if (p.openai) out.push(`${inner}openai: ${scalar(p.openai)}`);
   if (p.realtime) out.push(`${inner}realtime: ${scalar(p.realtime)}`);
+  if (typeof p.textApi === "string") out.push(`${inner}textApi: ${p.textApi}`);
+  else if (p.textApi) out.push(`${inner}textApi: { ${Object.entries(p.textApi).map(([m, api]) => `${scalar(m)}: ${api}`).join(", ")} }`);
   if (p.auth) out.push(`${inner}auth: ${p.auth}`);
   if (p.apiKeyEnv) out.push(`${inner}apiKeyEnv: ${p.apiKeyEnv}`);
   out.push(`${inner}models: [${p.models.map(scalar).join(", ")}]`);
@@ -160,7 +164,7 @@ function providerLines(name: string, p: ProviderEntry, pad: string, old: string[
 /** What a parsed provider says, in the fields the page writes, to compare an edit's result with what was asked. */
 function shape(p: GatewayProvider | undefined, presetBases: { messages?: string; openai?: string; realtime?: string; auth?: string } = {}): string {
   if (!p) return "none";
-  return JSON.stringify({ preset: p.preset, messages: p.messages ?? presetBases.messages, openai: p.openai ?? presetBases.openai, realtime: p.realtime ?? presetBases.realtime, auth: p.auth, apiKeyEnv: p.apiKeyEnv, models: p.models, disabled: Boolean(p.disabled), kinds: p.kinds ?? {} });
+  return JSON.stringify({ preset: p.preset, messages: p.messages ?? presetBases.messages, openai: p.openai ?? presetBases.openai, realtime: p.realtime ?? presetBases.realtime, auth: p.auth, apiKeyEnv: p.apiKeyEnv, models: p.models, disabled: Boolean(p.disabled), kinds: p.kinds ?? {}, textApi: p.textApi });
 }
 
 const kindsOf = (e: ProviderEntry) => {
@@ -223,7 +227,7 @@ export function setProviderText(current: string | undefined, name: string, entry
   const got = after.providers.find((p) => p.name === name);
   if (before && !sameExcept(before, after, name)) throw new GatewayEditError(`could not change provider ${name} in ${GATEWAY_FILE} safely; change it by hand`);
   if (entry) {
-    const want: GatewayProvider = { name, auth: entry.auth ?? got?.auth ?? "bearer", models: [...new Set(entry.models)], ...(entry.messages ? { messages: entry.messages } : {}), ...(entry.openai ? { openai: entry.openai } : {}), ...(entry.realtime ? { realtime: entry.realtime } : {}), ...(entry.apiKeyEnv ? { apiKeyEnv: entry.apiKeyEnv } : {}), ...(entry.preset ? { preset: entry.preset } : {}), ...(entry.disabled ? { disabled: true } : {}), ...(kindsOf(entry) ? { kinds: kindsOf(entry) } : {}) };
+    const want: GatewayProvider = { name, auth: entry.auth ?? got?.auth ?? "bearer", models: [...new Set(entry.models)], ...(entry.messages ? { messages: entry.messages } : {}), ...(entry.openai ? { openai: entry.openai } : {}), ...(entry.realtime ? { realtime: entry.realtime } : {}), ...(entry.textApi ? { textApi: entry.textApi } : {}), ...(entry.apiKeyEnv ? { apiKeyEnv: entry.apiKeyEnv } : {}), ...(entry.preset ? { preset: entry.preset } : {}), ...(entry.disabled ? { disabled: true } : {}), ...(kindsOf(entry) ? { kinds: kindsOf(entry) } : {}) };
     const bases = { messages: got?.messages, openai: got?.openai, realtime: got?.realtime };
     if (shape(got) !== shape(want, entry.preset ? bases : {})) throw new GatewayEditError(`could not write provider ${name} to ${GATEWAY_FILE} as asked; change it by hand`);
   } else if (got) throw new GatewayEditError(`could not remove provider ${name} from ${GATEWAY_FILE}; change it by hand`);

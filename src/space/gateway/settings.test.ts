@@ -265,6 +265,17 @@ describe("providers from the page", () => {
     expect(await Bun.file(join(home, "gateway.yaml")).text()).not.toContain("realtime");
   });
 
+  test("an edit keeps the API a provider's models are asked in", async () => {
+    const { call, env } = await setup();
+    for (const [name, models, textApi] of [["one", "[a]", "responses"], ["two", "[a, 'b:c']", "{ a: responses, b:c: chat }"]]) {
+      await writeFile(join(home, "gateway.yaml"), `providers:\n  ${name}:\n    messages: https://x.example\n    openai: https://x.example/v1\n    models: ${models}\n    textApi: ${textApi}\n`);
+      const before = parseGatewayYaml(await Bun.file(join(home, "gateway.yaml")).text(), env).config.providers[0]!.textApi;
+      expect(before).toBeDefined();
+      expect((await call("PUT", `/api/model/gateway/providers/${name}`, { disabled: true })).status).toBe(200);
+      expect(parseGatewayYaml(await Bun.file(join(home, "gateway.yaml")).text(), env).config.providers[0]).toMatchObject({ disabled: true, textApi: before });
+    }
+  });
+
   test("edit, turn off, groups, tiers and remove: the hand-written comments stay; removing clears what named it and deletes only the page's key", async () => {
     const v = vendor();
     const { call, env, gateway } = await setup({ env: { MINE_KEY: KEY2 } });

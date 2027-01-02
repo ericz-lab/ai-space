@@ -1,4 +1,4 @@
-import { isFields } from "../decode.ts";
+import { type Fields, fieldsOrNull, isFields } from "../decode.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { GatewayAuth } from "./types.ts";
 
@@ -62,22 +62,31 @@ export function readUsage(raw: unknown): Usage | undefined {
   if (!known) return undefined;
   const input = n(u.input_tokens) || n(u.prompt_tokens);
   const beside = n(u.cache_read_input_tokens);
-  const within = beside ? 0 : Math.min(input, n(u.input_tokens) ? cachedOf(u.input_tokens_details) : cachedOf(u.prompt_tokens_details) || n(u.prompt_cache_hit_tokens));
+  const details = n(u.input_tokens) ? u.input_tokens_details : u.prompt_tokens_details;
+  const within = beside ? 0 : Math.min(input, cachedOf(details) || n(u.prompt_cache_hit_tokens));
+  // Newer OpenAI models charge for what they write to the cache, and count that within the input too.
+  const written = beside ? 0 : Math.min(input - within, isFields(details) ? n(details.cache_write_tokens) : 0);
   return {
-    inputTokens: input - within,
-    cacheWriteTokens: n(u.cache_creation_input_tokens),
+    inputTokens: input - within - written,
+    cacheWriteTokens: n(u.cache_creation_input_tokens) + written,
     cacheReadTokens: beside + within,
     outputTokens: n(u.output_tokens) || n(u.completion_tokens),
   };
 }
 
+/** Where an event of each protocol's stream has its usage. */
+const USAGE_IN = {
+  /** `message_start` carries the input counts (and a first output count), each `message_delta` the output count so far, and some providers send input counts there too. */
+  messages: (ev: Fields) => (ev.type === "message_start" ? fieldsOrNull(ev.message)?.usage : ev.type === "message_delta" ? ev.usage : undefined),
+  /** Chat Completions' last chunk, when the caller asked for it; the Response that Responses' last event holds. */
+  openai: (ev: Fields) => fieldsOrNull(ev.response)?.usage ?? ev.usage,
+};
+
 /**
- * A Messages SSE stream passed through unchanged, its usage read on the side: `message_start`
- * carries the input counts (and a first output count), each `message_delta` the output count so
- * far, and some providers send input counts there too. `onEnd` runs once, when the stream ends or
- * the caller goes away, with what was seen.
+ * An SSE stream passed through unchanged, its usage read on the side. `onEnd` runs once, when the
+ * stream ends or the caller goes away, with what was seen.
  */
-export function tapMessagesStream(body: ReadableStream<Uint8Array>, onEnd: (usage: Usage | undefined) => void): ReadableStream<Uint8Array> {
+export function tapStream(body: ReadableStream<Uint8Array>, protocol: keyof typeof USAGE_IN, onEnd: (usage: Usage | undefined) => void): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   let pending = "";
   let usage: Usage | undefined;
@@ -91,14 +100,13 @@ export function tapMessagesStream(body: ReadableStream<Uint8Array>, onEnd: (usag
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim();
     if (!data.startsWith("{")) return;
-    let ev: { type?: string; message?: { usage?: unknown }; usage?: unknown };
+    let ev: Fields | null;
     try {
-      ev = JSON.parse(data);
+      ev = fieldsOrNull(JSON.parse(data));
     } catch {
       return;
     }
-    const raw = ev.type === "message_start" ? ev.message?.usage : ev.type === "message_delta" ? ev.usage : undefined;
-    const u = readUsage(raw);
+    const u = ev ? readUsage(USAGE_IN[protocol](ev)) : undefined;
     if (!u) return;
     // Counts in a later event replace the earlier ones (they are cumulative); a zero is "not said".
     usage = usage
@@ -150,15 +158,12 @@ export function errorText(bytes: Uint8Array): string {
   return text.trim().slice(0, 300) || "request failed";
 }
 
-/** Whether a Messages request carries a thinking block a provider signed, which another provider would refuse. */
-export function carriesThinking(body: unknown): boolean {
-  const messages = (body as { messages?: unknown } | null)?.messages;
-  if (!Array.isArray(messages)) return false;
-  return messages.some((m) => {
-    const content = (m as { content?: unknown } | null)?.content;
-    return Array.isArray(content) && content.some((c) => {
-      const t = (c as { type?: unknown } | null)?.type;
-      return t === "thinking" || t === "redacted_thinking";
-    });
-  });
+/**
+ * Whether a request carries what only the provider that made it can read, and another one would refuse: signed
+ * thinking (Messages), sealed reasoning (Responses), the signature Gemini puts on a call (Chat Completions).
+ */
+export function carriesSealed(body: Fields): boolean {
+  const any = (list: unknown, is: (x: Fields) => boolean) => Array.isArray(list) && list.some((x) => isFields(x) && is(x));
+  return any(body.messages, (m) => any(m.content, (c) => c.type === "thinking" || c.type === "redacted_thinking") || any(m.tool_calls, (c) => c.extra_content !== undefined))
+    || any(body.input, (x) => x.type === "reasoning" && Boolean(x.encrypted_content));
 }

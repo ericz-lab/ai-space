@@ -24,6 +24,7 @@ import { baseTools } from "./tools/index.ts";
 import { exitPlanTool, todoTool } from "./tools/plan.ts";
 import { teamTools } from "./tools/team.ts";
 import type { Effort, PermissionMode, Session, Tool } from "./types.ts";
+import { apisOf } from "./wire.ts";
 
 /**
  * Puts one process's parts together (docs/harness.md): the settings, permissions, tools, the session and its
@@ -184,7 +185,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   };
 
   const waited = servers && Promise.race([servers.ready, Bun.sleep(MCP_WAIT_MS)]).then(() => {});
-  const client = createModelClient({ ...account(o.env), onRetry: (r) => engine?.retried(r), onNote: o.note });
+  const client = createModelClient({ ...account(o.env), apiOf: modelApis(o.env), onRetry: (r) => engine?.retried(r), onNote: o.note });
   engine = new Engine({
     client,
     store,
@@ -266,6 +267,14 @@ function account(env: HarnessOptions["env"]): { baseUrl: string; token: string; 
   if (env.ANTHROPIC_AUTH_TOKEN) return { baseUrl, token: env.ANTHROPIC_AUTH_TOKEN, auth: "bearer" };
   if (env.ANTHROPIC_API_KEY) return { baseUrl, token: env.ANTHROPIC_API_KEY, auth: "x-api-key" };
   throw new CannotStart("no key for the model: set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY)");
+}
+
+function modelApis(env: HarnessOptions["env"]): ReturnType<typeof apisOf> {
+  try {
+    return apisOf(env.SPACE_HARNESS_API);
+  } catch (e) {
+    throw new CannotStart((e as Error).message);
+  }
 }
 
 async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof loadSettings>>, env: HarnessOptions["env"], programs: string[]) {

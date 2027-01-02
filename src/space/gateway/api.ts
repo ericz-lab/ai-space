@@ -9,7 +9,8 @@ import type { GatewayOperation, ModelGateway } from "./service.ts";
  *   POST /api/model-gateway/v1/messages               Anthropic Messages, JSON or SSE back as the provider sent it
  *   POST /api/model-gateway/v1/messages/count_tokens  the same base; a provider without it answers its own error
  *   GET  /api/model-gateway/v1/models                 provider/model ids and groups (OpenAI-style list)
- *   POST /api/model-gateway/v1/chat/completions       OpenAI Chat, to a provider's openai base (Live Desk's Operator)
+ *   POST /api/model-gateway/v1/chat/completions       OpenAI Chat, to a provider's openai base (ai-space's harness, Live Desk's Operator)
+ *   POST /api/model-gateway/v1/responses              OpenAI Responses, to a provider's openai base (ai-space's harness)
  *   POST /api/model-gateway/v1/audio/speech           OpenAI audio, to a provider's openai base
  *   POST /api/model-gateway/v1/audio/transcriptions   multipart, as sent
  *   POST /api/model-gateway/v1/images/generations     OpenAI Images
@@ -29,7 +30,7 @@ type Server = { requestIP?: (req: Request) => { address: string } | null; timeou
 
 const MESSAGES: GatewayOperation = { base: "messages", path: "/v1/messages", usage: "messages", pin: true, errors: "anthropic" };
 const COUNT: GatewayOperation = { base: "messages", path: "/v1/messages/count_tokens", usage: "none", pin: false, errors: "anthropic" };
-const openai = (path: string, usage: GatewayOperation["usage"]): GatewayOperation => ({ base: "openai", path, usage, pin: false, errors: "openai" });
+const openai = (path: string, usage: GatewayOperation["usage"], pin = false): GatewayOperation => ({ base: "openai", path, usage, pin, errors: "openai" });
 
 export function createGatewayRoutes(gateway: ModelGateway) {
   const caller = (req: Request, server: Server, errors: GatewayOperation["errors"]): string | Response => {
@@ -59,7 +60,8 @@ export function createGatewayRoutes(gateway: ModelGateway) {
         return new Response(JSON.stringify(gateway.models()), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
       },
     },
-    [`${GATEWAY_PREFIX}/v1/chat/completions`]: post(openai("/chat/completions", "openai")),
+    [`${GATEWAY_PREFIX}/v1/chat/completions`]: post(openai("/chat/completions", "openai", true)),
+    [`${GATEWAY_PREFIX}/v1/responses`]: post(openai("/responses", "openai", true)),
     [`${GATEWAY_PREFIX}/v1/audio/speech`]: post(openai("/audio/speech", "none")),
     [`${GATEWAY_PREFIX}/v1/audio/transcriptions`]: post(openai("/audio/transcriptions", "openai")),
     [`${GATEWAY_PREFIX}/v1/images/generations`]: post(openai("/images/generations", "openai")),

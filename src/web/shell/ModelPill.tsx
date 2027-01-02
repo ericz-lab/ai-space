@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import type { AgentInfo, ModelChoice } from "../api.ts";
-import { GATEWAY_RUNTIME, GATEWAY_RUNTIMES, type GatewayChoices, type HarnessKind, gatewayModelName, gatewayModelOf, gatewayPick, goneGatewayModel } from "../../space/runtimes/gateway-models.ts";
+import { GATEWAY_RUNTIME, GATEWAY_RUNTIMES, type GatewayChoices, type HarnessKind, gatewayModelName, gatewayModelOf, gatewayPick, goneGatewayModel, harnessFor } from "../../space/runtimes/gateway-models.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { EFFORTS, EFFORT_KEY } from "../run-options.ts";
@@ -66,13 +66,13 @@ const readHarness = (): HarnessKind | null => {
 /** The harness the next API model runs on: the one in force, else the person's last, else the machine's own first choice. */
 export function harnessNow(now: string, gateway: GatewayChoices, last: HarnessKind | null): HarnessKind {
   const there = (k: HarnessKind | null | undefined) => (k && k !== gateway.missing ? k : undefined);
-  return there(harnessOf(now, gateway)) ?? there(last) ?? harnessOf(gateway.models[0]?.value ?? "", gateway) ?? "space-harness";
+  return there(harnessOf(now, gateway)) ?? there(last) ?? harnessOf((gateway.models.find((m) => !m.only) ?? gateway.models[0])?.value ?? "", gateway) ?? "space-harness";
 }
 
 /** A gateway's model nobody picked, on the harness the person had last; anything else as it is. */
 export function onLastHarness(value: string | null | undefined, gateway: GatewayChoices | undefined, last = readHarness()): string | null {
   const id = gatewayModelOf(value);
-  return id && gateway?.runs && last && last !== gateway.missing ? gatewayPick(id, GATEWAY_RUNTIMES[last]) : (value ?? null);
+  return id && gateway?.runs && last && last !== gateway.missing ? gatewayPick(id, GATEWAY_RUNTIMES[harnessFor(id, last, gateway)]) : (value ?? null);
 }
 
 /**
@@ -85,7 +85,8 @@ export function whyNot(now: string, models: ModelChoice[], gateway: GatewayChoic
   const id = offered ? undefined : apiModelOf(now, models, gateway);
   if (id) {
     const m = gateway?.models.find((x) => x.model === id);
-    if (!m || harnessOf(now, gateway) === gateway?.missing) return "models.savedMissing";
+    const kind = harnessOf(now, gateway);
+    if (!m || kind === gateway?.missing || (m.only && kind && m.only !== kind)) return "models.savedMissing";
     return m.unavailable ? reasonKey(m.unavailable) : null;
   }
   const own = models.filter((m) => now === m.value || now.startsWith(`${m.runtime}/`));
@@ -163,11 +164,14 @@ export function modelItems(models: ModelChoice[], now: string, fallback: string,
   const standard = apiModelOf(fallback, models, gateway);
   const lockedApi = !!locked && harnessOf(locked, gateway) !== undefined;
   // A conversation goes on in the runtime it began in.
-  const pickOf = (m: GatewayChoices["models"][number]) => (m.model === standard && !lockedApi && harness?.kind === harnessOf(fallback, gateway) ? fallback : !gateway?.runs ? m.value : gatewayPick(m.model, lockedApi ? locked! : GATEWAY_RUNTIMES[harness?.kind ?? harnessNow(now, gateway, null)]));
+  const pickOf = (m: GatewayChoices["models"][number]) => (m.model === standard && !lockedApi && harness?.kind === harnessOf(fallback, gateway) ? fallback : !gateway?.runs ? m.value : gatewayPick(m.model, lockedApi ? locked! : GATEWAY_RUNTIMES[harnessFor(m.model, harness?.kind ?? harnessNow(now, gateway, null), gateway)]));
+  // One that Claude Code cannot run is not for a conversation that began in it.
+  const elsewhere = (m: GatewayChoices["models"][number]) => lockedApi && !!m.only && m.only !== harnessOf(locked!, gateway);
+  const only = id ? gateway?.models.find((m) => m.model === id)?.only : undefined;
   const not = whyNot(now, models, gateway);
   const listed = id ? gateway?.models.some((m) => m.model === id) : models.some((m) => m.value === now && byOf(m) !== "gateway");
   const KINDS: { kind: HarnessKind; name: string; says: Key }[] = [{ kind: "space-harness", name: "Space", says: "talk.runBuiltIn" }, { kind: "claude-code", name: "Claude Code", says: "talk.runKeys" }];
-  const runs = harness && gateway?.runs && vendors.length ? { hint: t("talk.runWith", { name: KINDS.find((k) => k.kind === harness.kind)!.name }), ...(locked ? {} : { sub: { label: t("talk.runTitle"), items: KINDS.map(({ kind, name, says }): TalkMenuItem => (kind === gateway.missing ? { key: kind, label: name, body: harness.install } : { key: kind, label: name, says: t(says), selected: kind === harness.kind, back: true, onPick: () => harness.onPick(kind) })) } }) } : {};
+  const runs = harness && gateway?.runs && vendors.length ? { hint: t("talk.runWith", { name: KINDS.find((k) => k.kind === harness.kind)!.name }), ...(locked ? {} : { sub: { label: t("talk.runTitle"), items: KINDS.map(({ kind, name, says }): TalkMenuItem => (kind === gateway.missing ? { key: kind, label: name, body: harness.install } : { key: kind, label: name, says: only && only !== kind ? t("talk.runNotThis") : t(says), selected: kind === harness.kind, disabled: !!only && only !== kind, back: true, onPick: () => harness.onPick(kind) })) } }) } : {};
   return [
     // In force but not offered: a model named outright, or one a session began with before the list changed.
     ...(now && !listed ? [{ key: now, label: nameOf(now, models, gateway), hint: hint(not ? t(not) : "", now === fallback), selected: true }] : []),
@@ -181,7 +185,7 @@ export function modelItems(models: ModelChoice[], now: string, fallback: string,
         title: m.model,
         hint: m.unavailable ? `${m.vendor} · ${t(reasonKey(m.unavailable))}` : hint(m.vendor, m.model === standard),
         selected: m.model === id,
-        disabled: !!m.unavailable || (!!locked && !lockedApi),
+        disabled: !!m.unavailable || (!!locked && !lockedApi) || elsewhere(m),
         apart: j === 0 && i > 0,
         onPick: () => onPick(pickOf(m)),
       })),

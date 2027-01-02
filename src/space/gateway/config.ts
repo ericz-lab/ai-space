@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers, type RealtimeProtocol } from "./types.ts";
+import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, TEXT_APIS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers, type RealtimeProtocol, type TextApi } from "./types.ts";
 import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
 /**
@@ -13,6 +13,7 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *       auth: bearer                      # optional: x-api-key or bearer on the messages base
  *       apiKeyEnv: DEEPSEEK_API_KEY       # never the key itself
  *       models: [deepseek-chat]           # optional: listed in /v1/models
+ *       textApi: chat                     # optional: messages, chat or responses, for all or { model: api }
  *   groups:
  *     fast: [deepseek/deepseek-chat, glm/glm-4.5-air]   # tried in order
  *   tiers:                                # optional: what answers each ai-space tier through it
@@ -129,7 +130,7 @@ function parseProvider(name: string, raw: unknown, env: Record<string, string | 
   const ctx = `${GATEWAY_FILE}: provider ${name}`;
   if (!GATEWAY_NAME_PATTERN.test(name)) throw new Error(`${GATEWAY_FILE}: invalid provider name "${name}" (lowercase letters, digits and -)`);
   if (!isFields(raw)) throw new Error(`${ctx} must be a mapping`);
-  for (const key of Object.keys(raw)) if (!["preset", "messages", "openai", "realtime", "auth", "apiKeyEnv", "models", "disabled", "kinds"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
+  for (const key of Object.keys(raw)) if (!["preset", "messages", "openai", "realtime", "auth", "apiKeyEnv", "models", "disabled", "kinds", "textApi"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   const presetName = optionalString(raw.preset, `${ctx}: preset`);
   const preset = presetName === undefined ? undefined : GATEWAY_PRESETS[presetName];
   if (presetName !== undefined && !preset) throw new Error(`${ctx}: preset must be one of ${Object.keys(GATEWAY_PRESETS).join(", ")}`);
@@ -149,10 +150,11 @@ function parseProvider(name: string, raw: unknown, env: Record<string, string | 
   }
   if (raw.disabled !== undefined && raw.disabled !== null && typeof raw.disabled !== "boolean") throw new Error(`${ctx}: disabled must be true or false`);
   const kinds = parseKinds(raw.kinds, models, ctx);
+  const textApi = parseTextApi(raw.textApi, { messages, openai }, ctx);
   return {
     name, auth: auth as GatewayAuth, models,
     ...(raw.disabled === true ? { disabled: true } : {}),
-    ...(kinds ? { kinds } : {}),
+    ...(kinds ? { kinds } : {}), ...(textApi ? { textApi } : {}),
     ...(messages ? { messages } : {}), ...(openai ? { openai } : {}), ...(realtime ? { realtime } : {}),
     ...(apiKeyEnv ? { apiKeyEnv } : {}), ...(apiKey ? { apiKey } : {}), ...(presetName ? { preset: presetName } : {}),
   };
@@ -171,6 +173,21 @@ function parseKinds(raw: unknown, models: string[], ctx: string): Record<string,
     if (typeof kind !== "string" || !(GATEWAY_KINDS as readonly string[]).includes(kind)) throw new Error(`${ctx}: kinds.${model} must be one of ${GATEWAY_KINDS.join(", ")}`);
     out[model] = kind as GatewayKind;
   }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `textApi:` names the API of all the provider's text models, or maps single ones to theirs; each needs the base it goes to. */
+function parseTextApi(raw: unknown, bases: Pick<GatewayProvider, "messages" | "openai">, ctx: string): GatewayProvider["textApi"] {
+  if (raw === undefined || raw === null) return undefined;
+  const one = (v: unknown, at: string): TextApi => {
+    const api = TEXT_APIS.find((a) => a === v);
+    if (!api) throw new Error(`${ctx}: ${at} must be one of ${TEXT_APIS.join(", ")}`);
+    const base = api === "messages" ? "messages" : "openai";
+    if (!bases[base]) throw new Error(`${ctx}: ${at} is ${api}, which needs the ${base} base`);
+    return api;
+  };
+  if (!isFields(raw)) return one(raw, "textApi");
+  const out = Object.fromEntries(Object.entries(raw).map(([model, v]) => [model, one(v, `textApi.${model}`)]));
   return Object.keys(out).length ? out : undefined;
 }
 

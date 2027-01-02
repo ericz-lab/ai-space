@@ -10,7 +10,7 @@ import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { createSpaceHarness } from "./space-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./gateway-env.ts";
-import { GATEWAY_RUNTIME, HARNESS_RUNTIME, gatewayModelGone, gatewayPick, isGatewayRuntime, type GatewayChoices, type HarnessKind } from "./gateway-models.ts";
+import { GATEWAY_RUNTIME, HARNESS_RUNTIME, gatewayModelElsewhere, gatewayModelGone, gatewayPick, isGatewayRuntime, type GatewayChoices, type HarnessKind } from "./gateway-models.ts";
 import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type ChatFeatures, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
 /**
@@ -238,7 +238,7 @@ export class RuntimeRegistry {
     const claude = this.claudeCommand() !== undefined;
     const byDefault = claude ? GATEWAY_RUNTIME : HARNESS_RUNTIME;
     return {
-      models: models.map(({ id, vendor, refused }) => ({ value: gatewayPick(id, byDefault), model: id, vendor, ...(refused ? { unavailable: "key-refused" as const } : {}) })),
+      models: models.map(({ id, vendor, only, refused }) => ({ value: gatewayPick(id, only ? HARNESS_RUNTIME : byDefault), model: id, vendor, ...(only ? { only } : {}), ...(refused ? { unavailable: "key-refused" as const } : {}) })),
       runs: { ...this.gatewayHarnesses(), [HARNESS_RUNTIME]: "space-harness", [GATEWAY_RUNTIME]: "claude-code" },
       ...(claude ? {} : { missing: "claude-code" as const }),
     };
@@ -320,7 +320,9 @@ export class RuntimeRegistry {
     const runtime = this.gatewayRuntime(name);
     const choices = this.gatewayChoices();
     if (name === GATEWAY_RUNTIME && choices?.missing) throw new Error("this conversation runs in Claude Code, which is not on this machine: install it, or start a new conversation");
-    if (!runtime || !choices?.models.some((m) => m.model === id)) throw new Error(gatewayModelGone(id));
+    const model = choices?.models.find((m) => m.model === id);
+    if (!runtime || !model) throw new Error(gatewayModelGone(id));
+    if (model.only && model.only !== runtime.kind) throw new Error(gatewayModelElsewhere(id));
     return { runtime, model: id };
   }
 

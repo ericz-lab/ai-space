@@ -200,7 +200,7 @@ function link(p: Partial<GatewayProvider> | undefined, price?: (m: string) => Re
     tiers: () => ({}),
     kindsOf: () => undefined,
     choices: () => ({ text: [], image: [] }),
-    chatModels: () => [],
+    chatModels: () => [], textApi: () => undefined,
   };
 }
 

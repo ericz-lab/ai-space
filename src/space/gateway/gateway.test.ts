@@ -225,6 +225,19 @@ describe("Messages passthrough", () => {
     expect(gateway.traces.get(grant.run)).toMatchObject({ served: "gem/flash-lite", usage: { inputTokens: 1200, outputTokens: 20 } });
   });
 
+  test("OpenAI's streams go back byte for byte, their usage read on the side: a Chat's last chunk, a Response's last event", async () => {
+    const chat = `data: {"choices":[{"delta":{"content":"hi"}}],"usage":null}\n\ndata: {"choices":[],"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":40},"completion_tokens":7}}\n\ndata: [DONE]\n\n`;
+    const response = `event: response.created\ndata: {"type":"response.created","response":{"usage":null}}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":40,"cache_write_tokens":50},"output_tokens":9}}}\n\n`;
+    const v = vendor((s) => new Response(s.path.endsWith("/responses") ? response : chat, { headers: { "content-type": "text/event-stream" } }));
+    started.push(v);
+    const { post, gateway, grant } = serve(`providers:\n  oa: { preset: openai, openai: '${v.url}/v1', apiKeyEnv: K }\n`, { K: "sk-oa" });
+    expect(await (await post("/v1/chat/completions", { model: "oa/gpt-6-sol", stream: true })).text()).toBe(chat);
+    expect(gateway.traces.get(grant.run)?.usage).toEqual({ inputTokens: 60, cacheReadTokens: 40, cacheWriteTokens: 0, outputTokens: 7 });
+    expect(await (await post("/v1/responses", { model: "oa/gpt-6-sol", stream: true })).text()).toBe(response);
+    expect(v.seen[1]).toMatchObject({ path: "/v1/responses", headers: expect.objectContaining({ authorization: "Bearer sk-oa" }) });
+    expect(gateway.traces.get(grant.run)?.usage).toEqual({ inputTokens: 70, cacheReadTokens: 80, cacheWriteTokens: 50, outputTokens: 16 });
+  });
+
   test("pictures are counted and priced per picture; the answers kept for the ledger to price again", async () => {
     const v = vendor(() => json({ data: [{ b64_json: "aGk=" }, { b64_json: "aGk=" }] }));
     started.push(v);
@@ -473,6 +486,50 @@ describe("failover", () => {
     const plain = await post("/v1/messages", { model: "g", messages: [{ role: "user", content: "new" }] });
     expect(plain.headers.get("x-space-gateway-served")).toBe("b/y");
     expect(gateway.traces.get(grant.run)?.tried).toEqual(["a/x", "b/y"]);
+  });
+});
+
+describe("the API of a text model", () => {
+  const of = (yaml: string) => serve(yaml, { K: "k" }).gateway.link;
+
+  test("Responses for OpenAI's own models, else Messages where there is a base for it, else Chat Completions; gateway.yaml may say another", () => {
+    const link = of(`providers:
+  ds: { preset: deepseek, apiKeyEnv: K, models: [deepseek-flash] }
+  oa: { preset: openai, apiKeyEnv: K, models: [gpt-6-sol, whisper-1] }
+  gr: { preset: groq, apiKeyEnv: K, models: [openai/gpt-oss-120b] }
+  both: { messages: 'http://x/a', openai: 'http://x/v1', models: [glm, gpt-6-sol], textApi: { glm: chat } }
+  na: { messages: 'http://y/a', openai: 'http://y/v1', models: [gpt-6.2-sol, gpt-oss-20b, claude-x] }
+  live: { realtime: 'wss://x/live', models: [talk] }
+groups:
+  mixed: [oa/gpt-6-sol, ds/deepseek-flash]
+  open: [oa/gpt-6-sol, gr/openai/gpt-oss-120b]
+  gpt: [oa/gpt-6-sol, both/gpt-6-sol]
+`);
+    const apis = Object.fromEntries(["ds/deepseek-flash", "oa/gpt-6-sol", "gr/openai/gpt-oss-120b", "both/glm", "both/gpt-6-sol", "na/gpt-6.2-sol", "na/gpt-oss-20b", "na/claude-x", "live/talk", "no/such", "mixed", "open", "gpt"].map((id) => [id, link.textApi(id)]));
+    expect(apis).toEqual({ "ds/deepseek-flash": "messages", "oa/gpt-6-sol": "responses", "gr/openai/gpt-oss-120b": "chat", "both/glm": "chat", "both/gpt-6-sol": "responses", "na/gpt-6.2-sol": "responses", "na/gpt-oss-20b": "messages", "na/claude-x": "messages", "live/talk": undefined, "no/such": undefined, mixed: "messages", open: "chat", gpt: "responses" });
+    expect(link.chatModels().map((m) => [m.id, m.only])).toEqual([["ds/deepseek-flash", undefined], ["oa/gpt-6-sol", "space-harness"], ["gr/openai/gpt-oss-120b", "space-harness"], ["both/glm", "space-harness"], ["both/gpt-6-sol", "space-harness"], ["na/gpt-6.2-sol", "space-harness"], ["na/gpt-oss-20b", undefined], ["na/claude-x", undefined]]);
+  });
+
+  test("textApi must be one of the three and have its base", () => {
+    const bad = (entry: string, msg: RegExp) => expect(() => parseGatewayYaml(`providers:\n  a: { ${entry} }\n`, {})).toThrow(msg);
+    bad("openai: 'http://x/v1', textApi: soap", /textApi must be one of messages, chat, responses/);
+    bad("openai: 'http://x/v1', textApi: messages", /needs the messages base/);
+    bad("messages: 'http://x', textApi: { m: chat }", /textApi\.m is chat, which needs the openai base/);
+    expect(parseGatewayYaml("providers:\n  a: { openai: 'http://x/v1', textApi: responses }\n", {}).config.providers[0]!.textApi).toBe("responses");
+  });
+
+  test("a group's request that carries sealed reasoning goes to no other member", async () => {
+    let down = false;
+    const a = vendor(() => (down ? json({ error: { message: "overloaded" } }, 529) : json({ output: [] })));
+    const b = vendor(() => json({ output: [] }));
+    started.push(a, b);
+    const { post } = serve(`providers:\n  a: { openai: '${a.url}' }\n  b: { openai: '${b.url}' }\ngroups:\n  g: [a/x, b/y]\n`);
+    expect((await post("/v1/responses", { model: "g", input: [] })).headers.get("x-space-gateway-served")).toBe("a/x");
+    down = true;
+    expect((await post("/v1/responses", { model: "g", input: [{ type: "reasoning", encrypted_content: "S" }] })).status).toBe(529);
+    expect((await post("/v1/chat/completions", { model: "g", messages: [{ role: "assistant", tool_calls: [{ id: "c", extra_content: { google: {} } }] }] })).status).toBe(529);
+    expect(b.seen).toHaveLength(0);
+    expect((await post("/v1/responses", { model: "g", input: [] })).headers.get("x-space-gateway-served")).toBe("b/y");
   });
 });
 

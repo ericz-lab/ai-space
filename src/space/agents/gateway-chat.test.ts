@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { machinesFor, pickError } from "../assistant/options.ts";
 import { GATEWAY_PREFIX, createGatewayRoutes } from "../gateway/api.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
@@ -90,7 +91,7 @@ const registry = (runtimes: RuntimeSpec[] = [claude()]) => new RuntimeRegistry({
 const offered = (r: RuntimeRegistry) => r.gatewayChoices()?.models.map((m) => [m.model, m.vendor]);
 
 describe("the list", () => {
-  test("text models of the providers that are on and answer Messages, each with its vendor", () => {
+  test("text models of the providers that are on, each with its vendor", () => {
     expect(offered(registry())).toEqual([
       ["anthropic/claude-opus-5-6", "Anthropic"], ["anthropic/claude-haiku-5-5", "Anthropic"], ["router/deepseek/deepseek-chat", "router"], ["minimax/MiniMax-M3", "MiniMax"],
     ]);
@@ -130,6 +131,24 @@ describe("the list", () => {
     expect(probed.gatewayChoices()?.missing).toBeUndefined();
     // On another machine's login is not here.
     expect(registry([claude({ sshHost: "box" })]).gatewayChoices()?.missing).toBe("claude-code");
+  });
+
+  test("a provider with an OpenAI base alone: its models are for ai-space's own harness, and Claude Code refuses them", () => {
+    use(yaml().replace("models: [gpt-image-2]", "models: [gpt-image-2, gpt-6-sol]"));
+    try {
+      const r = registry();
+      const choices = r.gatewayChoices()!;
+      expect(choices.models.at(-1)).toEqual({ value: "space_harness/openai/gpt-6-sol", model: "openai/gpt-6-sol", vendor: "OpenAI", only: "space-harness" });
+      expect(r.resolve("space_harness/openai/gpt-6-sol")).toMatchObject({ runtime: { name: HARNESS_RUNTIME }, model: "openai/gpt-6-sol" });
+      expect(() => r.resolve("model_gateway/openai/gpt-6-sol")).toThrow(/Claude Code does not speak/);
+      const here = machinesFor({ name: "mac", local: () => ({ runtime: "claude", default: { runtime: "claude", source: "default" }, models: [], gateway: choices }) }, "space", "assistant");
+      expect(pickError(here, { machine: "", model: "space_harness/openai/gpt-6-sol" })).toBeNull();
+      expect(pickError(here, { machine: "", model: "model_gateway/openai/gpt-6-sol" })).toContain("gpt-6-sol");
+      // The tiers and the apps' answers go through Messages, as before.
+      expect(gateway.link.choices().text).not.toContain("openai/gpt-6-sol");
+    } finally {
+      use(yaml());
+    }
   });
 
   test("a runtime of runtimes.yaml that answers through the gateway is named with its harness", () => {

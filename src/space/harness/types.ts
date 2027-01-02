@@ -2,8 +2,8 @@
  * The contracts of ai-space's own agent harness (docs/harness.md): what its parts hand each other. The parts
  * import types from here and nothing of each other's insides; `engine.ts` puts them together.
  *
- * Messages keep the shape of the Anthropic Messages API, on the wire, in the session file and in memory: the
- * model gateway speaks it (docs/model-gateway.md), DeepSeek answers it, and the panel reads it.
+ * Messages keep the shape of the Anthropic Messages API, in the session file and in memory, whatever API the model
+ * speaks (`wire.ts`): DeepSeek and Claude answer it, and the panel reads it.
  */
 
 // ---------------------------------------------------------------- messages
