@@ -26,6 +26,20 @@ struct PhoneWidgetRulesTests {
         #expect(PhoneWidgetRules.isList(items))
     }
 
+    @Test func onlyCountsThatMayFitAreTried() {
+        func counts(_ size: PhoneWidgetSize, _ n: Int, _ isList: Bool, _ height: Double, _ line: Double = 18) -> [Int] {
+            PhoneWidgetRules.counts(size, of: n, isList: isList, height: height, line: line)
+        }
+        // Eleven lines stand in a large one of 330 points, four in a medium one of 130, and a taller place has more.
+        #expect(counts(.large, 24, true, 330).contains(11) && counts(.large, 24, true, 330).count == 4)
+        #expect(counts(.medium, 24, true, 130).contains(4))
+        #expect(counts(.large, 24, true, 700).first == 20)
+        #expect(counts(.large, 3, true, 330) == [3, 2, 1])
+        // Rows of a card differ in height: each count down to the first block alone.
+        #expect(counts(.large, 7, false, 330) == [7, 6, 5, 4, 3, 2, 1])
+        #expect(counts(.small, 1, false, 130) == [1] && counts(.large, 24, true, 10) == [1])
+    }
+
     @Test func dataIsOldByItsOwnWordElseAnHourAfterItWasRead() throws {
         let timed = try widget(todo(extra: #","asOf":"2026-03-10T11:00:00Z","staleAfterMs":600000"#))
         #expect(PhoneWidgetRules.age(timed, readAt: noon, now: noon) == ISO8601.parse("2026-03-10T11:00:00Z"))

@@ -397,11 +397,12 @@ each size, the steps, and whether it is placed already. iOS lets no app place a 
 is added after that starts with the sheet's widget; iOS keeps that default for later ones, so the steps end with
 how to pick.
 
-**What it shows.** The first view of `views`, else `blocks`, else `items` ([app-spec.md#widgets](../../docs/app-spec.md#widgets)).
-Small has the first block, medium up to three rows beside it, large up to eight below it; where all lines are of
-one weight (states, checks, list entries) they stand as rows in every size, two or three in small. Fewer are drawn
-where they do not fit at the reader's text size, and "+2" says how many are missing. A value the app could not
-obtain reads "No data". The card's own controls (`input`, and a `button` of the card) are in the app only.
+**What it shows.** The first view of `views`, else `blocks`, else `items`
+([app-spec.md#widgets](../../docs/app-spec.md#widgets)). Small has the first block, medium rows beside it, large rows
+below it, as many as there is room for; where all lines are of one weight (states, checks, list entries) they stand as
+rows in every size, small too. Fewer are drawn where they do not fit at the reader's text size, and "+2" says how many
+are missing. A value the app could not obtain reads "No data". The card's own controls (`input`, and a `button` of the
+card) are in the app only.
 
 **When it is read.** A widget asks iOS for a turn every 30 minutes, which iOS grants as it sees fit, and is drawn
 again after a touch on it, when the app has read its catalogue, when the app is left, and on signing in or out.
@@ -413,13 +414,15 @@ longer knows, a removed Space and a widget that is gone are each said in a sente
 
 **Touches.** A check, and a button that asks nothing first, are sent by the extension itself (`POST
 /api/widgets/:app/:name/action`), without opening the app. A second touch on the same one while it is on its way is
-dropped, and so is one on a picture that is no longer true: a check ticked meanwhile (`"done": true`) would otherwise
-be unticked. Touches on other rows go one after the other. The answer's widget is what is drawn next; a failure leaves
-it as it was, with a word about it for five minutes. When no answer came, the Space is asked what is true before
-anything is drawn. A button with `confirm` opens the app, and a peer's widgets have no controls. Anywhere else, a tap
-opens the widget's conversation, its app, or its place in the shell, in the Space it belongs to (`&space=<saved
-Space>`). On medium and large a row with a page of its own opens that page: the link carries only a mark of the
-address, which the app looks up in the widget's own data and opens by its usual rules, http and https alone.
+dropped, and so is one on a picture the phone knows is no longer true. For a check the request names the state the
+person wants (`"done": true` or `false`, the opposite of what they saw), so one ticked elsewhere meanwhile stays
+ticked; a Space from before that turns it over. Touches on other rows go one after the other. The answer's widget is
+what is drawn next; a failure leaves it as it was, with a word about it for five minutes. When no answer came, the
+Space is asked what is true before anything is drawn. A button with `confirm` opens the app, and a peer's widgets have
+no controls. Anywhere else, a tap opens the widget's conversation, its app, or its place in the shell, in the Space it
+belongs to (`&space=<saved Space>`). On medium and large a row with a page of its own opens that page: the link
+carries only a mark of the address, which the app looks up in the widget's own data and opens by its usual rules, http
+and https alone.
 
 **Where things are.** `Core/PhoneWidget.swift` has the rules, `Core/PhoneWidgetStore.swift` the content (one file
 for each Space in the App Group, no sign-in in it, removed on sign-out and with the Space),
@@ -431,11 +434,12 @@ open ai-space once after installing so that it can be shared.
 Checked on 2027-01-01 in an iPhone 17 Simulator (iOS 27, Xcode 27), on the Home Screen itself, driven by an
 XCUITest that is not in the repository, against an isolated Server behind a stand-in for an access layer (a
 redirect until its cookie is there): adding and picking, the three sizes in light and dark, English and Chinese
-and at a large text size, old data, a check and a button, a failed and an unsent one, two checks in a row, the
-taps, signing out and in again. The extension stayed under 20 MB with 15 widgets placed. In the Simulator a widget
-that was just touched is painted anew only at the next touch or swipe; a bare test widget does the same there. Not
-checked: a real device, real Cloudflare Access, the built-in sign-in, a paired Space over the relay (its cookie
-only in the Keychain test), an iPad, and the tinted Home Screen.
+and at a large text size, old data, a check and a button, a failed and an unsent one, two checks in a row, one
+that was ticked elsewhere, the taps, signing out and in again. The extension took at most 22 MB with 15 widgets
+placed, one of a list of 24. In the Simulator a widget that was just touched is painted anew only at the next
+touch or swipe; a bare test widget does the same there. Not checked: a real device, real Cloudflare Access, the
+built-in sign-in, a paired Space over the relay (its cookie only in the Keychain test), an iPad, and the tinted
+Home Screen.
 
 ## System image sharing
 

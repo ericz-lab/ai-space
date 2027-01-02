@@ -30,12 +30,12 @@ enum PhoneWidgetSize: String, CaseIterable, Identifiable {
     case small, medium, large
     var id: String { rawValue }
 
-    /// The most lines a list has in this size; fewer are drawn where the text is larger than usual.
+    /// The most lines tried in this size; how many there are is decided by the room and the reader's text size.
     var lines: Int {
         switch self {
-        case .small: return 3
-        case .medium: return 4
-        case .large: return 9
+        case .small: return 5
+        case .medium: return 6
+        case .large: return 20
         }
     }
 }
@@ -102,6 +102,18 @@ enum PhoneWidgetRules {
             case .block(let b): return b.type == .status
             }
         }
+    }
+
+    /// How many lines to try in a height, the most first. Each try is drawn to see whether it fits, and an extension
+    /// has 30 MB for everything: so none that cannot fit, and for a list, whose lines are of one height, only the few
+    /// about the right one.
+    static func counts(_ size: PhoneWidgetSize, of lines: Int, isList: Bool, height: Double, line: Double) -> [Int] {
+        let gap = size == .large ? 9.0 : 5.0
+        // Under the title; in a large one that is no list also under the first block, which counts as a line itself.
+        let free = height - line - gap - (size == .large && !isList ? 2 * line : 0)
+        let fit = Int((free + gap) / (line * 0.88 + gap)) + (size == .medium && !isList ? 1 : 0)
+        let most = max(1, min(size.lines, lines, fit))
+        return Array((isList ? max(1, most - 3) : 1)...most).reversed()
     }
 
     /// When the data stops counting as new: by its own word, else an hour after it was read.

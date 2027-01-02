@@ -73,14 +73,17 @@ struct PhoneWidgetView: View {
     private func fitting(_ widget: CatalogWidget, _ lines: [PhoneWidgetLine], old: Date?) -> some View {
         let isList = PhoneWidgetRules.isList(lines)
         // A small one is its first block; only the lines of a list stand in it several together.
-        let most = size == .small && !isList ? 1 : min(size.lines, lines.count)
-        return ViewThatFits(in: .vertical) {
-            ForEach(Array(stride(from: most, through: 1, by: -1)), id: \.self) { n in
-                drawing(widget, lines, n, isList: isList, old: old, text: 2, bare: false)
-                if size != .small, n > 1 { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: false) }
-                if size != .small, n > 1, !isList { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: true) }
+        let most = size == .small && !isList ? 1 : lines.count
+        return Room { height, line in
+            ViewThatFits(in: .vertical) {
+                ForEach(PhoneWidgetRules.counts(size, of: most, isList: isList, height: height, line: line), id: \.self) { n in
+                    drawing(widget, lines, n, isList: isList, old: old, text: 2, bare: false)
+                    if size != .small, n > 1 { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: false) }
+                    if size != .small, n > 1, !isList { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: true) }
+                }
+                drawing(widget, lines, 1, isList: isList, old: old, text: 2, bare: true)
             }
-            drawing(widget, lines, 1, isList: isList, old: old, text: 2, bare: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -312,6 +315,14 @@ struct PhoneWidgetView: View {
             content()
         }
     }
+}
+
+/// The height there is, and that of a line of text at the reader's size.
+private struct Room<Content: View>: View {
+    @ScaledMetric(relativeTo: .subheadline) private var line: CGFloat = 18
+    @ViewBuilder let content: (CGFloat, CGFloat) -> Content
+
+    var body: some View { GeometryReader { content($0.size.height, line) } }
 }
 
 private struct Tight: LabelStyle {
