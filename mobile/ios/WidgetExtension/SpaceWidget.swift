@@ -27,6 +27,7 @@ struct Entry: TimelineEntry {
     var pick: PhoneWidgetPick?
     var state: PhoneWidgetState
     var note: PhoneWidgetNote?
+    var isUnasked = false
 }
 
 struct Provider: AppIntentTimelineProvider {
@@ -39,14 +40,14 @@ struct Provider: AppIntentTimelineProvider {
         let entries = PhoneWidgetRules.moments(first.state, note: first.note, now: first.date).map { at in
             Entry(date: at, pick: first.pick, state: first.state, note: first.note.flatMap { $0.ends > at ? $0 : nil })
         }
-        return Timeline(entries: entries, policy: .after(first.date.addingTimeInterval(PhoneWidgetRules.interval)))
+        return Timeline(entries: entries, policy: .after(first.date.addingTimeInterval(first.isUnasked ? PhoneWidgetRules.soon : PhoneWidgetRules.interval)))
     }
 
     private func entry(_ intent: PickWidgetIntent) async -> Entry {
         let pick = intent.widget.flatMap { PhoneWidgetPick(key: $0.id) }
         guard let reader = await PhoneWidgetReader.shared else { return Entry(date: Date(), pick: pick, state: .unpicked(noSpace: true)) }
-        let (state, note) = await reader.state(pick)
-        return Entry(date: Date(), pick: pick, state: state, note: note)
+        let (state, note, isUnasked) = await reader.state(pick)
+        return Entry(date: Date(), pick: pick, state: state, note: note, isUnasked: isUnasked)
     }
 }
 

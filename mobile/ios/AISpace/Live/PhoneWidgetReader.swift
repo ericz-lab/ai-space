@@ -92,25 +92,35 @@ final class PhoneWidgetReader {
         }
     }
 
-    /// What a place on the Home Screen shows, and the word about its last touch.
-    func state(_ pick: PhoneWidgetPick?) async -> (state: PhoneWidgetState, note: PhoneWidgetNote?) {
+    /// What a place on the Home Screen shows, and the word about its last touch. `isUnasked`: that is what was kept
+    /// when a touch was over, and the Space still has to be asked whether it is true.
+    func state(_ pick: PhoneWidgetPick?) async -> (state: PhoneWidgetState, note: PhoneWidgetNote?, isUnasked: Bool) {
         let saved = connections()
-        guard let pick else { return (.unpicked(noSpace: saved.isEmpty), nil) }
-        guard let space = saved.first(where: { $0.id == pick.space }) else { return (.spaceGone, nil) }
+        guard let pick else { return (.unpicked(noSpace: saved.isEmpty), nil, false) }
+        guard let space = saved.first(where: { $0.id == pick.space }) else { return (.spaceGone, nil, false) }
+        if (try? session(space)) != nil, let kept = store.content(space.id), kept.isJustTouched(pick.widget, now()), let widget = kept.widget(pick.widget) {
+            let (state, note) = shown(widget, in: kept)
+            return (state, note, kept.isDue)
+        }
         let (outcome, content) = await content(space)
         switch outcome {
-        case .signedOut: return (.signedOut(space: space.name), nil)
-        case .unpaired: return (.unpaired(space: space.name), nil)
+        case .signedOut: return (.signedOut(space: space.name), nil, false)
+        case .unpaired: return (.unpaired(space: space.name), nil, false)
         case .read, .unreachable: break
         }
-        guard let content else { return (.unreachable(space: space.name), nil) }
+        guard let content else { return (.unreachable(space: space.name), nil, false) }
         guard let widget = content.widget(pick.widget) else {
             // An old answer cannot say that the widget is gone.
-            return (outcome == .read ? .widgetGone(space: space.name) : .unreachable(space: space.name), nil)
+            return (outcome == .read ? .widgetGone(space: space.name) : .unreachable(space: space.name), nil, false)
         }
-        let note = content.notes[pick.widget].flatMap { $0.ends > now() ? $0 : nil }
+        let (state, note) = shown(widget, in: content)
+        return (state, note, false)
+    }
+
+    private func shown(_ widget: CatalogWidget, in content: PhoneWidgetStore.Content) -> (PhoneWidgetState, PhoneWidgetNote?) {
+        let note = content.notes[widget.id].flatMap { $0.ends > now() ? $0 : nil }
         if widget.ok == false { return (.failed(widget, widget.error ?? ""), note) }
-        return (.card(widget, readAt: content.readAt(pick.widget)), note)
+        return (.card(widget, readAt: content.readAt(widget.id)), note)
     }
 
     // MARK: Touches

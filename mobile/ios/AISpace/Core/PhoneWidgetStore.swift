@@ -16,10 +16,16 @@ struct PhoneWidgetStore {
         /// When a widget whose app fails now last said what is kept of it.
         var kept: [String: Date] = [:]
         var notes: [String: PhoneWidgetNote] = [:]
+        /// When a touch on a widget was last over.
+        var touched: [String: Date] = [:]
 
         func widget(_ id: String) -> CatalogWidget? { widgets.first { $0.id == id } }
         func readAt(_ id: String) -> Date { kept[id] ?? readAt }
         func isNew(_ now: Date) -> Bool { !isDue && abs(now.timeIntervalSince(readAt)) < PhoneWidgetRules.shared }
+        /// What came of a touch is drawn before anything is asked: a Space that is slow would hold up the tick.
+        func isJustTouched(_ id: String, _ now: Date) -> Bool {
+            touched[id].map { abs(now.timeIntervalSince($0)) < PhoneWidgetRules.justTouched } ?? false
+        }
     }
 
     /// The file, with each widget as the Space sent it: what this version cannot read is kept for the next one.
@@ -32,6 +38,7 @@ struct PhoneWidgetStore {
         var sent: [String: Date] = [:]
         var kept: [String: Date] = [:]
         var notes: [String: PhoneWidgetNote] = [:]
+        var touched: [String: Date] = [:]
         var widgets: Data
     }
 
@@ -40,7 +47,7 @@ struct PhoneWidgetStore {
     func content(_ space: UUID) -> Content? {
         guard let file = file(space), let list = try? JSONDecoder().decode(Lossy<CatalogWidget>.self, from: file.widgets) else { return nil }
         return Content(born: file.born, readAt: file.readAt, isDue: file.due != nil || !file.sent.isEmpty,
-                       widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes)
+                       widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes, touched: file.touched)
     }
 
     /// Takes an answer of `GET /api/widgets`; false when it is none. `allowed` is asked with the file held, so that
@@ -70,6 +77,7 @@ struct PhoneWidgetStore {
             if let due = old.due, due <= asked { file.due = nil }
             file.sent = old.sent.filter { $0.value > asked }
             file.notes = old.notes.filter { $0.value.ends > now }
+            file.touched = old.touched.filter { abs(now.timeIntervalSince($0.value)) < PhoneWidgetRules.justTouched }
             file.widgets = try JSONSerialization.data(withJSONObject: widgets)
             return file
         }
@@ -93,6 +101,7 @@ struct PhoneWidgetStore {
             guard var file = old, file.born == born else { return nil }
             file.sent[id] = nil
             file.notes[id] = note
+            file.touched[id] = now
             var widgets = Self.objects(file.widgets)
             if let card, card["id"] as? String == id, card["ok"] as? Bool != false, let i = widgets.firstIndex(where: { $0["id"] as? String == id }) {
                 widgets[i] = card

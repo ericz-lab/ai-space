@@ -319,8 +319,31 @@ struct PhoneWidgetReaderTests {
         desk.answer = { list(todo(done: true)) }
         await desk.reader.send("one", done: false, from: desk.pick)
         #expect(desk.sent.count == 2)
+        desk.time += 60
         _ = await desk.state()
-        #expect(desk.reads == 3 && desk.isTicked)
+        #expect(desk.reads == 2 && desk.isTicked)
+    }
+
+    @Test func whatCameOfATouchIsDrawnBeforeTheSpaceIsAskedAgain() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.time += 1200
+        await desk.reader.send("one", done: false, from: desk.pick)
+        // The answer was the whole widget, however old the others are.
+        #expect(await desk.state() == .card(try! widget(todo(done: true)), readAt: desk.time))
+        #expect(desk.reads == 1)
+        desk.time += 30
+        desk.answer = { list(todo(done: true)) }
+        #expect(!(await desk.reader.state(desk.pick).isUnasked))
+
+        desk.time += 1200
+        desk.reply = { throw URLError(.timedOut) }
+        await desk.reader.send("one", done: true, from: desk.pick)
+        let reads = desk.reads, now = await desk.reader.state(desk.pick)
+        // The word about it stands at once, and the Space is asked soon after.
+        #expect(now.note?.isError == true && now.isUnasked && desk.reads == reads)
+        desk.time += 60
+        #expect(!(await desk.reader.state(desk.pick).isUnasked) && desk.reads == reads + 1)
     }
 
     @Test func aTouchWhoseProcessEndedIsAskedAbout() async {

@@ -417,8 +417,9 @@ longer knows, a removed Space and a widget that is gone are each said in a sente
 dropped, and so is one on a picture the phone knows is no longer true. For a check the request names the state the
 person wants (`"done": true` or `false`, the opposite of what they saw), so one ticked elsewhere meanwhile stays
 ticked; a Space from before that turns it over. Touches on other rows go one after the other. The answer's widget is
-what is drawn next; a failure leaves it as it was, with a word about it for five minutes. When no answer came, the
-Space is asked what is true before anything is drawn. A button with `confirm` opens the app, and a peer's widgets have
+what is drawn next, at once, before the Space is asked anything: a slow one would hold up the tick. A failure leaves
+it as it was, with a word about it for five minutes, and the Space is asked what is true a minute later, as iOS
+allows; also when no answer came, or iOS ended the extension before it did. A button with `confirm` opens the app, and a peer's widgets have
 no controls. Anywhere else, a tap opens the widget's conversation, its app, or its place in the shell, in the Space it
 belongs to (`&space=<saved Space>`). On medium and large a row with a page of its own opens that page: the link
 carries only a mark of the address, which the app looks up in the widget's own data and opens by its usual rules, http

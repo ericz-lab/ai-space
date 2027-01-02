@@ -84,6 +84,9 @@ enum PhoneWidgetRules {
     static let interval: TimeInterval = 30 * 60
     /// What one widget read counts for the others of its Space.
     static let shared: TimeInterval = 5 * 60
+    /// How long after a touch its widget is drawn from what is kept, and when the Space is asked after that if what
+    /// is kept may not be true.
+    static let justTouched: TimeInterval = 10, soon: TimeInterval = 60
     /// From when a read without a time of its own counts as old.
     static let old: TimeInterval = 60 * 60
 
