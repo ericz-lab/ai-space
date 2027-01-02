@@ -9,7 +9,7 @@ import { buildSystem, type Environment, localDay, readEnvironment, ServersText }
 const base = await realpath(await mkdtemp(join(tmpdir(), "harness-prompt-")));
 afterAll(() => rm(base, { recursive: true, force: true }));
 const environment: Environment = { cwd: "/w", dirs: [], git: { root: "/w", branch: "main", changed: 1 }, platform: "macOS (darwin 27.0.0, arm64)", shell: "zsh", day: "2026-12-30 (Wednesday)", zone: "Asia/Shanghai" };
-const ALL = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch", "TodoWrite", "ExitPlanMode", "AskUserQuestion", "Skill", "Agent", "Swarm"];
+const ALL = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch", "Screenshot", "TodoWrite", "ExitPlanMode", "AskUserQuestion", "Skill", "Agent", "Swarm"];
 const skills = [{ name: "notes", description: "Write notes", file: "", dir: "", model: true, person: true }];
 
 test("the order: own words, instructions, skills, memory, environment, the caller's", () => {
@@ -32,6 +32,16 @@ test("a tool the agent does not have is not mentioned", () => {
   for (const name of ["Grep", "Bash", "TodoWrite", "AskUserQuestion", "Agent", "Swarm", "Skill", "ExitPlanMode"]) expect(bare).not.toMatch(new RegExp(`\\b${name}\\b`));
   expect(bare).toContain("Nobody can answer questions");
   expect(all).not.toMatch(/undefined|false\n/);
+});
+
+test("who makes pages is told how they should look, and to look at them where that can be done", () => {
+  const text = (tools: string[]) => buildSystem({ tools, environment })[0]!;
+  expect(text(ALL)).toContain("Look at it with Screenshot before you say it is done");
+  const blind = text(ALL.filter((t) => t !== "Screenshot"));
+  expect(blind).toContain("# Pages and screens");
+  expect(blind).toContain("nobody has looked at it yet");
+  expect(blind).not.toContain("Screenshot");
+  expect(text(["Read", "Grep"])).not.toContain("# Pages and screens");
 });
 
 test("the buttons under a reply are explained once, and only where somebody presses them", () => {
