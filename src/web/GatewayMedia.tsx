@@ -9,22 +9,23 @@ import { imeKey } from "./ime-keys.ts";
 /**
  * Settings → Model gateway's speech and picture lines (docs/model-gateway.md#speech-group, #image-group).
  *
- * Speech: a line for speech to text and one for text to speech, each saying what answers it now;
- * opened, the order: the first answers, the rest are tried after it. The space's own providers from
+ * Speech: a line for speech to text as the person speaks, one for whole recordings and one for text to
+ * speech, each saying what answers it now. Which of the first two a provider can do follows from its vendor
+ * and model, so nobody picks a protocol; without a live one, dictation takes the line for recordings. Opened, the order: the first answers, the rest are tried after it. The space's own providers from
  * providers.yaml (custom) and the gateway's stand in it alike. Nothing here names a provider the space
  * does not have: the names come from the server's view, which lists the built-in default's provider
- * only when it is really there. Live is shown, read-only, when a provider can do it; it never goes
- * through the gateway.
+ * only when it is really there.
  * Pictures: which providers can draw and why others cannot, and a test picture. There is no picture tier.
  * Every test runs on click only and costs a little at the vendor.
  */
 
-type Role = "asr" | "tts";
-const ROLES: Role[] = ["asr", "tts"];
+type Role = "live" | "asr" | "tts";
+const ROLES: Role[] = ["live", "asr", "tts"];
+const TITLES = { live: "speechg.liveTitle", asr: "speechg.asrTitle", tts: "speechg.ttsTitle" } as const;
 
 const keyOf = (i: SpeechChainItem) => ("gateway" in i ? `g:${i.gateway}` : `p:${i.provider}`);
 const canGw = (p: GatewayMediaProvider, role: Role | "image") => p.serves[role] === true && !p.off;
-const modelsOf = (p: GatewayMediaProvider, role: Role) => (role === "asr" ? p.asrModels : p.ttsModels);
+const modelsOf = (p: GatewayMediaProvider, role: Role) => ({ live: p.liveModels, asr: p.asrModels, tts: p.ttsModels })[role];
 
 /** A gateway provider as an order item: its first model of the kind, and for TTS its first documented voice. */
 function gatewayItem(p: GatewayMediaProvider, role: Role): SpeechChainItem {
@@ -158,6 +159,8 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
     }
   };
   const canTest = (role: Role, item: SpeechChainItem) => {
+    // A live session is tried by speaking.
+    if (role === "live") return false;
     if ("gateway" in item) {
       const p = gwOf(item.gateway);
       return Boolean(p && canGw(p, role));
@@ -182,13 +185,16 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
         const list = draft[role];
         const more = addable(role);
         return (
-          <Fold key={role} title={t(role === "asr" ? "speechg.asrTitle" : "speechg.ttsTitle")} value={line(list)} warn={firstOff(list)} start={start}>
-            {list.length === 0 && more.length === 0 ? (
+          <Fold key={role} title={t(TITLES[role])} value={role === "live" && !list.length && draft.asr.length ? t("speechg.liveWhole") : line(list)} warn={firstOff(list)} start={start}>
+            {role === "live" && <p className="setnote">{t("speechg.liveNote")}</p>}
+            {role === "live" && !list.length && !more.length ? (
+              <p className="setnote">{t("speechg.liveCan")} {onAddProvider && <button className="linkbtn" onClick={onAddProvider}>{t("gateway.addCan")}</button>}</p>
+            ) : list.length === 0 && more.length === 0 ? (
               <p className="setnote">
                 {t("speechg.nothing")} {onAddProvider && <button className="linkbtn" onClick={onAddProvider}>{t("gateway.addCan")}</button>}
               </p>
             ) : (
-              (list.length > 1 || more.length > 0) && <p className="setnote">{t("speechg.orderHelp")}</p>
+              list.length > 0 && (list.length > 1 || more.length > 0) && <p className="setnote">{t("speechg.orderHelp")}</p>
             )}
             {list.length > 0 && (
               <ol className="gw-order-list">
@@ -256,8 +262,8 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
               </ol>
             )}
             {!lock && more.length > 0 && (
-              <select className="setselect" value="" aria-label={t("speechg.add")} onChange={(e) => { const m = more.find((x) => x.key === e.target.value); if (m) setRole(role, [...list, m.item]); }}>
-                <option value="">{t("speechg.add")}</option>
+              <select className="setselect" value="" aria-label={t(list.length ? "speechg.add" : "speechg.pick")} onChange={(e) => { const m = more.find((x) => x.key === e.target.value); if (m) setRole(role, [...list, m.item]); }}>
+                <option value="">{t(list.length ? "speechg.add" : "speechg.pick")}</option>
                 {more.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
               </select>
             )}
@@ -265,15 +271,10 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
           </Fold>
         );
       })}
-      {info.live && (
-        <Fold title={t("speechg.live")} value={info.live.join(" → ") || t("gateway.none")} start={start}>
-          <p className="setnote">{t("speechg.liveNote")}</p>
-        </Fold>
-      )}
       {changed && !info.readOnly && editable && (
         <div className="gw-changed">
           {after && (
-            <small className="cli-dim">{t("speechg.after")}: {t("speechg.asrTitle")} {after.asr.join(" → ") || t("gateway.none")} · {t("speechg.ttsTitle")} {after.tts.join(" → ") || t("gateway.none")}</small>
+            <small className="cli-dim">{t("speechg.after")}: {ROLES.map((r) => `${t(TITLES[r])} ${after[r].join(" → ") || t("gateway.none")}`).join(" · ")}</small>
           )}
           <div className="setbtns">
             <span className="setbtns-gap" />

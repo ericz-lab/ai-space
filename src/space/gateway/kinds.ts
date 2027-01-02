@@ -158,6 +158,17 @@ export const PRESET_LACKS: Record<string, Partial<Record<Exclude<ForwardedKind, 
 };
 
 /**
+ * Presets whose live transcription the speech layer speaks (docs/speech.md#gemini), with its models: the words come
+ * while the person talks. They are for dictation only, so they are no `realtime` models, which hold a conversation.
+ */
+export const LIVE_TRANSCRIPTION: Record<string, { kind: "gemini"; models: string[] }> = { gemini: { kind: "gemini", models: ["gemini-transcribe-live-1"] } };
+
+/** Whether a provider can transcribe live, or why not: its vendor's protocol is known, and it has the socket. */
+export function transcribesLive(p: Pick<GatewayProvider, "preset" | "realtime">): true | string {
+  return !(p.preset && LIVE_TRANSCRIPTION[p.preset]) ? "ai-space does not speak this vendor's live transcription, if it has one" : realtimeServes(p);
+}
+
+/**
  * Presets whose speech the speech layer reaches with a kind of its own (docs/speech.md#kinds), the
  * key and the host taken from the gateway provider: the gateway forwards without translating, and
  * these vendors' speech is not OpenAI's shape. Speech from such a provider needs either base, no openai one.

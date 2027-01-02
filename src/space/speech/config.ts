@@ -193,7 +193,7 @@ function parseProvider(name: string, kind: SpeechKind, raw: Record<string, unkno
     "speech-server": ["kind", "url", "urls", "apiKeyEnv"],
     "openai-compatible": ["kind", "url", "apiKeyEnv", "asrModel", "ttsModel", "voice", "voices", "selfHosted", "responseFormat", "price", "gateway", "provider"],
     minimax: ["kind", "url", "site", "apiKeyEnv", "asrModel", "ttsModel", "voice", "voices", "price", "gateway", "provider"],
-    gemini: ["kind", "apiKeyEnv", "model", "url"],
+    gemini: ["kind", "apiKeyEnv", "model", "url", "gateway", "provider"],
     dashscope: ["kind", "apiKeyEnv", "url", "asrModel", "ttsModel", "voice", "voices", "price"],
   };
   for (const key of Object.keys(raw)) {
@@ -397,12 +397,16 @@ function parseMinimax(name: string, raw: Record<string, unknown>, ctx: string, e
  *     apiKeyEnv: GEMINI_API_KEY        # optional: default shown
  *     model: gemini-transcribe-live-1  # optional: default shown
  *     url: wss://…                     # optional: the Live API's socket, default Google's
+ *
+ * or `gateway: space` with `provider:` in place of apiKeyEnv and url: that gateway.yaml provider's key and socket.
  */
 function parseGemini(name: string, raw: Record<string, unknown>, ctx: string, env: Record<string, string | undefined>): { spec: GeminiSpec; off?: string } {
+  const gateway = parseGatewayShorthand(raw, ctx);
   const apiKeyEnv = optionalString(raw.apiKeyEnv, `${ctx}: apiKeyEnv`) ?? GEMINI_KEY_ENV;
   if (!ENV_NAME.test(apiKeyEnv)) throw new Error(`${ctx}: apiKeyEnv must name an environment variable`);
   const model = (optionalString(raw.model, `${ctx}: model`) ?? GEMINI_DEFAULT_MODEL).replace(/^models\//, "");
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) throw new Error(`${ctx}: model must name a Live API model (gemini-transcribe-live-1)`);
+  if (gateway) return { spec: { name, kind: "gemini", apiKeyEnv: "", model, url: "", gateway } };
   const url = optionalString(raw.url, `${ctx}: url`) ?? GEMINI_LIVE_URL;
   let u: URL;
   try {
@@ -418,8 +422,8 @@ function parseGemini(name: string, raw: Record<string, unknown>, ctx: string, en
 }
 
 /**
- * `gateway: space` with `provider: <name>` on an openai-compatible provider: it then
- * speaks to the built-in model gateway's `/v1/audio/*` as that provider, with no url or key of its own.
+ * `gateway: space` with `provider: <name>`: an openai-compatible provider then speaks to the built-in
+ * model gateway's `/v1/audio/*` as that provider, a gemini one uses its key and socket; neither has a url or key of its own.
  */
 function parseGatewayShorthand(raw: Record<string, unknown>, ctx: string): OpenAiSpec["gateway"] {
   const via = optionalString(raw.gateway, `${ctx}: gateway`);
@@ -437,19 +441,20 @@ function parseGatewayShorthand(raw: Record<string, unknown>, ctx: string): OpenA
 
 /**
  * Speech providers that name a provider of the built-in model gateway it does not have, or one
- * without the base they need (`openai` for openai-compatible, either for minimax), or one that is off: turned off with the reason (a warning each), as a
+ * without the base they need (`openai` for openai-compatible, either for minimax, `realtime` for gemini), or one that is off: turned off with the reason (a warning each), as a
  * provider whose key is missing is.
  */
-export function checkGatewayProviders(config: SpeechConfig, has: (provider: string) => { off?: string; openai: boolean; messages?: boolean } | undefined, configured: boolean): string[] {
+export function checkGatewayProviders(config: SpeechConfig, has: (provider: string) => { off?: string; openai: boolean; messages?: boolean; realtime?: boolean } | undefined, configured: boolean): string[] {
   const warnings: string[] = [];
   for (const p of config.providers) {
-    if ((p.kind !== "openai-compatible" && p.kind !== "minimax") || p.gateway?.via !== "space" || config.off[p.name]) continue;
+    if ((p.kind !== "openai-compatible" && p.kind !== "minimax" && p.kind !== "gemini") || p.gateway?.via !== "space" || config.off[p.name]) continue;
     const g = has(p.gateway.provider);
     // A minimax provider needs only a host to read: either base names it.
     const why = !configured ? "the built-in model gateway is off (no gateway.yaml)"
       : !g ? `${p.gateway.provider} is not a provider of gateway.yaml`
       : p.kind === "openai-compatible" && !g.openai ? `the model gateway's provider ${p.gateway.provider} has no openai base`
       : p.kind === "minimax" && !g.openai && !g.messages ? `the model gateway's provider ${p.gateway.provider} has no base to read the host from`
+      : p.kind === "gemini" && !g.realtime ? `the model gateway's provider ${p.gateway.provider} has no realtime socket`
       : g.off ? `the model gateway's provider ${p.gateway.provider} is off (${g.off})`
       : undefined;
     if (why) {

@@ -8,7 +8,7 @@ import { OpenAiAdapter } from "../speech/openai.ts";
 import { KIND_CAPABILITIES, ROLE_CAPABILITY, type ProviderSpec, type SpeechAdapter, type SpeechConfig, type SpeechRole } from "../speech/types.ts";
 import { GATEWAY_FILE, parseGatewayYaml, splitModelId } from "./config.ts";
 import { GatewayEditError } from "./edit.ts";
-import { documentedIds, kindOf, servesOf, speechKindOf, voicesFor } from "./kinds.ts";
+import { LIVE_TRANSCRIPTION, documentedIds, kindOf, servesOf, speechKindOf, transcribesLive, voicesFor } from "./kinds.ts";
 import type { ModelGateway } from "./service.ts";
 import { MANAGED_PREFIX, chainOf, isManaged, setSpeechText, speechEditProblem, visibleSpeech, type BuiltinPresence, type ChainItem, type SpeechOrder } from "./speech-edit.ts";
 import { GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, type GatewayConfig, type GatewayKind, type GatewayProvider } from "./types.ts";
@@ -18,15 +18,15 @@ import { bodyFields } from "../decode.ts";
 /**
  * Settings → Model gateway's Speech and Image groups (docs/model-gateway.md#speech-group): every speech
  * provider in one list (the gateway's that can, and the space's own from `providers.yaml`, shown as
- * custom), the order ASR and TTS try them in (`providers.yaml`, edited by speech-edit.ts), which of
+ * custom), the order ASR, TTS and live try them in (`providers.yaml`, edited by speech-edit.ts), which of
  * the gateway's providers draw, and a test of each that spends a little.
  *
  * With no `providers.yaml` the built-in default's provider (voice-studio) is listed only when it is
  * really there: the app on this machine or its capability on a peer, as the running speech service
  * locates it (`SpeechService.cells`). Otherwise the page shows and writes none of it.
  *
- *   GET  /api/model/gateway/speech          the providers, the orders, live, the gateway's offers
- *   PUT  /api/model/gateway/speech          {asr: ChainItem[], tts: ChainItem[], dryRun?}: save (or only preview) the orders
+ *   GET  /api/model/gateway/speech          the providers, the orders, the gateway's offers
+ *   PUT  /api/model/gateway/speech          {asr, tts, live?: ChainItem[], dryRun?}: save (or only preview) the orders; without live it stays as it is
  *   POST /api/model/gateway/speech/test     {role, provider, model, voice?, text?, audio?} through the gateway,
  *                                           or {role, speech: name, audio?} for a provider of the speech configuration
  *   POST /api/model/gateway/image/test      {model?}: one small picture through the gateway
@@ -57,7 +57,7 @@ export type MediaOptions = {
 
 // Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
-const ROLES = ["asr", "tts"] as const;
+const ROLES = ["asr", "tts", "live"] as const;
 const TEST_TEXT = "Hello from ai-space.";
 const TEST_CALLER = { app: "settings", tag: "settings-test" };
 const MAX_TEST_AUDIO = 5 * 1024 * 1024;
@@ -89,7 +89,8 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
       name: p.name,
       label: (p.preset && VENDORS[p.preset]?.label) || p.name,
       ...(off ? { off } : {}),
-      serves: { asr: serves.asr, tts: serves.tts, image: serves.image },
+      serves: { asr: serves.asr, tts: serves.tts, live: transcribesLive(p), image: serves.image },
+      liveModels: (p.preset && LIVE_TRANSCRIPTION[p.preset]?.models) || [],
       asrModels: of("asr"),
       ttsModels: tts,
       imageModels: of("image"),
@@ -116,16 +117,17 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
 
   /** An order as the page edits it: the page's providers as their gateway provider and model, the rest by name. */
   function orderOf(config: SpeechConfig): SpeechOrder {
-    const item = (name: string, role: "asr" | "tts"): ChainItem => {
+    const item = (name: string, role: SpeechRole): ChainItem => {
       const p = config.providers.find((x) => x.name === name);
       if (!p || !isManaged(p) || !p.gateway) return { provider: name };
       const g = p.gateway.provider;
+      if (p.kind === "gemini") return { gateway: g, model: p.model };
       const id = role === "asr" ? p.asrModel : p.ttsModel;
       // openai-compatible holds the gateway's id (`<provider>/<model>`), minimax its vendor's own.
       const model = p.kind === "openai-compatible" ? id.slice(g.length + 1) : id;
       return { gateway: g, model, ...(role === "tts" && p.voice ? { voice: p.voice } : {}) };
     };
-    return { asr: chainOf(config, "asr").map((n) => item(n, "asr")), tts: chainOf(config, "tts").map((n) => item(n, "tts")) };
+    return { asr: chainOf(config, "asr").map((n) => item(n, "asr")), tts: chainOf(config, "tts").map((n) => item(n, "tts")), live: chainOf(config, "live").map((n) => item(n, "live")) };
   }
 
   async function speechView(): Promise<Response> {
@@ -143,7 +145,6 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
     const cells = new Map((o.speech?.cells?.() ?? []).map((c) => [c.provider, c]));
     const g = await gatewayConfig();
     const custom = (config?.providers ?? []).filter((p) => !isManaged(p));
-    const live = config ? chainOf(config, "live") : [];
     return json({
       ok: true,
       file,
@@ -166,9 +167,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
           testable: Boolean(o.speech?.speak && cells.has(p.name)),
         };
       }),
-      order: config ? orderOf(config) : { asr: [], tts: [] },
-      // Live is not edited here (it never goes through the gateway); listed only when a provider can do it.
-      ...(config && config.providers.some((p) => serves(p).live) ? { live } : {}),
+      order: config ? orderOf(config) : { asr: [], tts: [], live: [] },
       providers: (g?.providers ?? []).map((p) => offer(p, g!.off[p.name])),
       ...(o.reloadSpeech ? {} : { restart: true }),
     });
@@ -177,9 +176,10 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
   /** The orders in a request; a gateway provider is checked against gateway.yaml. */
   async function orderFrom(body: Record<string, unknown>): Promise<SpeechOrder | Response> {
     const g = await gatewayConfig();
-    const out: SpeechOrder = { asr: [], tts: [] };
+    const out: Required<SpeechOrder> = { asr: [], tts: [], live: [] };
     for (const role of ROLES) {
       const list = body[role];
+      if (role === "live" && list === undefined) return { asr: out.asr, tts: out.tts };
       if (!Array.isArray(list) || list.length > 16) return json({ ok: false, error: `${role} must be a list of providers` }, 400);
       for (const raw of list as Record<string, unknown>[]) {
         if (!raw || typeof raw !== "object") return json({ ok: false, error: `${role}: each entry is {provider} or {gateway, model}` }, 400);
@@ -191,7 +191,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
         const model = typeof raw.model === "string" ? raw.model.trim() : "";
         const p = g?.providers.find((x) => x.name === provider);
         if (!GATEWAY_NAME_PATTERN.test(provider) || !p) return json({ ok: false, error: `${role}: ${provider || "a provider"} is not a provider of ${GATEWAY_FILE}` }, 400);
-        const can = servesOf(p)[role];
+        const can = role === "live" ? transcribesLive(p) : servesOf(p)[role];
         if (can !== true) return json({ ok: false, error: `${role}: ${provider} cannot (${can})` }, 400);
         if (!GATEWAY_MODEL_PATTERN.test(model)) return json({ ok: false, error: `${role}: pick a model for ${provider}` }, 400);
         if (role === "tts") {
@@ -200,7 +200,8 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
           // A vendor with hundreds of voices and cloned ones (MiniMax) gets no list: it refuses an unknown voice itself.
           const documented = kind === "openai-compatible" ? voicesFor(p.preset, model) : [];
           out.tts.push({ gateway: provider, model, kind, ...(voice ? { voice } : {}), ...(documented.length ? { voices: documented } : {}) });
-        } else out.asr.push({ gateway: provider, model, kind: speechKindOf(p) });
+        } else if (role === "live") out.live.push({ gateway: provider, model, kind: LIVE_TRANSCRIPTION[p.preset!]!.kind });
+        else out.asr.push({ gateway: provider, model, kind: speechKindOf(p) });
       }
     }
     return out;
@@ -235,7 +236,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
       await o.reloadSpeech();
       applied = true;
     }
-    log(`speech orders saved from Settings: asr ${after.asr.join(" > ") || "none"}, tts ${after.tts.join(" > ") || "none"}`);
+    log(`speech orders saved from Settings: asr ${after.asr.join(" > ") || "none"}, tts ${after.tts.join(" > ") || "none"}, live ${after.live.join(" > ") || "none"}`);
     return json({ ok: true, after, applied, created: text === undefined, ...(applied ? {} : { restart: true }) });
   }
 

@@ -95,6 +95,16 @@ describe("choosing a provider", () => {
     }
   });
 
+  test("live: the order for files stands after the providers that stream, and before one known to be down", () => {
+    const yaml = "speech:\n  default: { asr: cloud, live: gpu }\n  providers:\n    gpu: { kind: voice-studio }\n    cloud: { kind: openai-compatible, apiKeyEnv: KEY }\n";
+    const cloud = () => fake("cloud", { kind: "openai-compatible", selfHosted: false, caps: ["transcribe", "speak"] });
+    const order = (gpu: Fake, caller = SPACE, localOnly = false) => service(yaml, [gpu, cloud()], { localOnly: () => localOnly }).svc.live(caller).candidates.map((a) => a.name);
+    expect(order(fake("gpu"))).toEqual(["gpu", "cloud"]);
+    expect(order(fake("gpu", { reachable: false }))).toEqual(["cloud", "gpu"]);
+    // A local-only app's words never go to the cloud this way either.
+    expect(order(fake("gpu", { reachable: false }), { app: "diary", tag: "t" }, true)).toEqual(["gpu"]);
+  });
+
   test("a call pinned to a provider has no fallback; an unknown one is a 404", async () => {
     const cloud = fake("cloud", { kind: "openai-compatible", selfHosted: false, caps: ["transcribe", "speak"] });
     const { svc } = service(TWO, [fake("gpu", { fail: "gpu: HTTP 503: down" }), cloud]);
@@ -107,8 +117,8 @@ describe("choosing a provider", () => {
   test("a capability the first choice lacks is a 400, never a quiet move", async () => {
     const yaml = "speech:\n  default: { asr: cloud, live: gpu }\n  providers:\n    gpu: { kind: voice-studio }\n    cloud: { kind: openai-compatible }\n";
     const { svc } = service(yaml, [fake("gpu"), fake("cloud", { kind: "openai-compatible", selfHosted: false, caps: ["transcribe", "speak"] })]);
-    expect(() => svc.live(SPACE, { provider: "cloud" })).toThrow("cloud (openai-compatible): cannot live");
-    expect(svc.live(SPACE).candidates.map((a) => a.name)).toEqual(["gpu"]);
+    expect(() => svc.live(SPACE, { provider: "cloud", streams: true })).toThrow("cloud (openai-compatible): cannot live");
+    expect(svc.live(SPACE, { streams: true }).candidates.map((a) => a.name)).toEqual(["gpu"]);
     // No tts default in the file: a speech call says what to set.
     const e = (await svc.speak(SPACE, { text: "hi", voices: [] }).catch((x) => x)) as SpeechError;
     expect([e.status, e.message]).toEqual([503, "no tts provider: set speech.default.tts in providers.yaml"]);

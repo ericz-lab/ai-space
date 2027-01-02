@@ -85,7 +85,7 @@ const PANEL: VoicePaths = { live: "/api/speech/live", clip: "/api/voice/transcri
  * What the person should know of a recording that did not simply fail. While it goes on: `link`, without live words;
  * `ending`, `n` seconds are left of `max`. Of how it ended: `mic`, the microphone went off; `limit`, the `max` seconds were up; `silent`, no words were heard.
  */
-export type VoiceNote = { kind: "link" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number } | { kind: "silent" };
+export type VoiceNote = { kind: "link" } | { kind: "whole" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number } | { kind: "silent" };
 
 /** The recording's frames as a WAV file. */
 export function wavOf(frames: ArrayBuffer[]): Blob {
@@ -207,7 +207,7 @@ export class LiveVoice {
   }
   private finish() {
     this.dispose();
-    if (this.note?.kind === "link" || this.note?.kind === "ending") this.say(null);
+    if (this.note?.kind === "link" || this.note?.kind === "whole" || this.note?.kind === "ending") this.say(null);
     this.onState("idle");
   }
   /** All the words there are have come. None at all is said: an empty box alone looks like a failure. Why the microphone went off says more. */
@@ -403,6 +403,8 @@ export class LiveVoice {
             }
             if (this.note?.kind === "ending" && this.note.max === HELD_S) this.say(null);
             this.flushedBytes = this.recordedBytes;
+            // The provider takes whole recordings only (docs/speech.md#live-protocol): nothing shows until the end, which looks like a failure unsaid.
+            if (event.words === "end" && !this.note && !this.stopping) this.say({ kind: "whole" });
             for (const frame of this.recorded) this.send(frame);
             if (this.audioDone) this.socket?.send(JSON.stringify({ type: "stop" }));
           } else if ((event.type === "partial" || event.type === "final") && Number.isInteger(event.segment_id) && typeof event.text === "string") {

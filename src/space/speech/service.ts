@@ -31,6 +31,7 @@ import {
 import { VoiceStudioAdapter, type VoiceStudioDeps } from "./voice-studio.ts";
 import { SpeechServerAdapter, type SpeechServerDeps } from "./speech-server.ts";
 import { wavSeconds } from "./wav.ts";
+import { WholeSocket } from "./whole.ts";
 
 /**
  * The speech service (docs/speech.md): for one call, the provider that takes it and the ones after it,
@@ -80,7 +81,8 @@ export type SpeechCell = {
 };
 
 type Candidate<T> = { adapter: SpeechAdapter; data: T };
-type Plan<T> = { first: string; candidates: Candidate<T>[]; trace: CandidateTrace[] };
+/** `ready`: how many of the candidates, which come first, neither rest nor are known to be unreachable. */
+type Plan<T> = { first: string; candidates: Candidate<T>[]; ready: number; trace: CandidateTrace[] };
 
 const NO_PROVIDERS: SpeechConfig = { providers: [], default: {}, fallback: {}, voices: {}, off: {} };
 
@@ -176,7 +178,7 @@ export class SpeechService {
       trace.push({ provider: name, ...(why ? { later: why } : {}) });
       (why ? later : ready).push({ adapter, data: prepared.data });
     }
-    return { first, candidates: [...ready, ...later], trace };
+    return { first, candidates: [...ready, ...later], ready: ready.length, trace };
   }
 
   /**
@@ -330,14 +332,15 @@ export class SpeechService {
    * A live session's providers, in order, for `live.ts`: it opens the first one's socket and moves to the
    * next only when the socket cannot be opened. `finish` writes the session's ledger row.
    */
-  live(caller: SpeechCaller, opts: { provider?: string } = {}): LiveSession {
+  live(caller: SpeechCaller, opts: LiveOptions = {}): LiveSession {
     const startedAt = this.now();
-    const plan = this.plan<null>("live", caller, opts.provider, () => ({ data: null }));
+    const plan = this.livePlan(caller, opts);
     const tries: TryTrace[] = [];
     const service = this;
     return {
       first: plan.first,
       candidates: plan.candidates.map((c) => c.adapter),
+      whole: (adapter) => adapter === plan.whole,
       target(adapter: SpeechAdapter): LiveTarget | Promise<LiveTarget> {
         return adapter.live!();
       },
@@ -367,9 +370,53 @@ export class SpeechService {
     };
   }
 
-  /** Why a live session with the default provider could not start now; undefined when one may. Checked before the socket is upgraded. */
-  liveUnavailable(caller: SpeechCaller): string | undefined {
-    return this.unavailable("live", caller);
+  /**
+   * The providers that can stream, then the order for files as one candidate (`whole.ts`): the words then come
+   * when the person stops. It stands before a streaming one that rests or is known to be down.
+   */
+  private livePlan(caller: SpeechCaller, opts: LiveOptions): Plan<null> & { whole?: SpeechAdapter } {
+    const plan = (role: "live" | "asr"): Plan<null> | SpeechError => {
+      try {
+        return this.plan<null>(role, caller, opts.provider, () => ({ data: null }));
+      } catch (e) {
+        if (e instanceof SpeechError) return e;
+        throw e;
+      }
+    };
+    const live = plan("live");
+    const files = opts.streams ? undefined : plan("asr");
+    if (!files || files instanceof SpeechError || !files.candidates.length) {
+      // Without a live provider, what is wrong with the one for files says more.
+      if (live instanceof SpeechError) throw files instanceof SpeechError && live.code === "no_provider" ? files : live;
+      return live;
+    }
+    const whole = this.wholeAdapter(files, caller, opts.provider);
+    const candidate = { adapter: whole, data: null };
+    if (live instanceof SpeechError) return { first: whole.name, candidates: [candidate], ready: files.ready ? 1 : 0, trace: files.trace, whole };
+    const at = files.ready ? live.ready : live.candidates.length;
+    return { ...live, candidates: live.candidates.toSpliced(at, 0, candidate), whole };
+  }
+
+  /** The order for files as a provider of live sessions; each part is a `transcribe` of this service, with its own row. */
+  private wholeAdapter(files: Plan<null>, caller: SpeechCaller, provider: string | undefined): SpeechAdapter {
+    const first = files.candidates[0]!.adapter;
+    return {
+      name: first.name, kind: first.kind, capabilities: new Set<SpeechCapability>(["live"]), selfHosted: first.selfHosted, limits: {},
+      state: () => first.state("transcribe"),
+      live: () => ({
+        url: "", headers: {}, machine: "",
+        open: () => new WholeSocket(async (input) => (await this.transcribe(caller, { ...input, filename: "voice.wav", ...(provider ? { provider } : {}) })).result) as unknown as WebSocket,
+      }),
+    };
+  }
+
+  /**
+   * Why a live session with the default provider could not start now; undefined when one may. Checked before the
+   * socket is upgraded. `streams`: whether the words would come while the person speaks.
+   */
+  liveUnavailable(caller: SpeechCaller, opts: { streams?: boolean } = {}): string | undefined {
+    const why = this.unavailable("live", caller);
+    return why && !opts.streams && !this.unavailable("asr", caller) ? undefined : why;
   }
 
   /** Why this caller's clip could not be transcribed now; undefined when it may (the caller's local-only rule included, unlike `canTranscribe`). */
@@ -477,9 +524,14 @@ export class SpeechService {
   }
 }
 
+/** `provider` pins the session to one; `streams`: only providers whose words come while the person speaks. */
+export type LiveOptions = { provider?: string; streams?: boolean };
+
 export type LiveSession = {
   first: string;
   candidates: SpeechAdapter[];
+  /** The candidate that hears a recording whole: its calls write their own rows, so the session has none. */
+  whole(adapter: SpeechAdapter): boolean;
   /** Where the adapter's socket is; a speech server first chooses its address, so it may take a moment. */
   target(adapter: SpeechAdapter): LiveTarget | Promise<LiveTarget>;
   /** A socket that could not be opened; true when the next candidate may be tried. */
@@ -489,7 +541,7 @@ export type LiveSession = {
 };
 
 /** One adapter per configured provider; a provider that is off still has one, for its cell and its refusals. */
-/** `gateway`: the built-in model gateway, for an openai-compatible or minimax provider with `gateway: space`. */
+/** `gateway`: the built-in model gateway, for an openai-compatible, minimax or gemini provider with `gateway: space`. */
 /** `speechServer`: what a speech-server provider uses (its `fetch` defaults to `fetch`'s). */
 /** `gemini`: what a gemini provider uses (its socket defaults to Bun's WebSocket). */
 export type AdapterDeps = { voiceStudio: VoiceStudioDeps; fetch?: typeof fetch; gateway?: GatewayLink; speechServer?: SpeechServerDeps; gemini?: GeminiDeps };
@@ -509,7 +561,7 @@ function adapterFor(spec: ProviderSpec, deps: AdapterDeps): SpeechAdapter {
     case "minimax":
       return new MinimaxAdapter(spec, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.gateway ? { gateway: deps.gateway } : {}) });
     case "gemini":
-      return new GeminiAdapter(spec, deps.gemini);
+      return new GeminiAdapter(spec, { ...(deps.gateway ? { gateway: deps.gateway } : {}), ...deps.gemini });
     case "dashscope":
       return {
         name: spec.name, kind: "dashscope", capabilities: new Set(KIND_CAPABILITIES.dashscope), selfHosted: false, limits: {},

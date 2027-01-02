@@ -128,17 +128,19 @@ For the tag `voice-input`, the live `ready` carries `corrections: true` or `fals
 
 ### From Settings
 
-Settings → Model gateway → **Speech** ([model-gateway.md](model-gateway.md#speech-group)) shows, for speech to text and for text to speech, the providers in order; it knows the built-in model gateway's providers that can transcribe or speak, and every other provider of this file with where it is: for a `voice-studio` one this machine, a peer, or not found; for a `speech-server` one the host of its address in use, or of its first address before a call chose one. For ASR and for TTS it edits an order: the first answers (`default`), the rest are its `fallback`, in order. A gateway provider joins an order with its model and, for TTS, a default voice; a custom one can be moved within an order or taken out of it, and its own definition is never rewritten. Live is shown read-only, only when a provider can do it, and never changes here. The running service reloads the file at once, no restart. Each provider has a TTS test that plays in the page and an ASR test that transcribes that clip, on click only.
+Settings → Model gateway → **Speech** ([model-gateway.md](model-gateway.md#speech-group)) shows, for speech to text as the person speaks (live), for speech to text of recordings (asr) and for text to speech, the providers in order; it knows the built-in model gateway's providers that can transcribe or speak, and every other provider of this file with where it is: for a `voice-studio` one this machine, a peer, or not found; for a `speech-server` one the host of its address in use, or of its first address before a call chose one. For each of the three it edits an order: the first answers (`default`), the rest are its `fallback`, in order. A gateway provider joins an order with its model and, for TTS, a default voice; a custom one can be moved within an order or taken out of it, and its own definition is never rewritten. A gateway provider can join the live order when ai-space speaks its vendor's live transcription: today Gemini. With the live order empty, live follows the first ASR provider when that one streams, else the words come when the person stops ([Live over files](#live-over-files)). The running service reloads the file at once, no restart. Each provider has a TTS test that plays in the page and an ASR test that transcribes that clip, on click only.
 
 **Nothing changes unless the owner changes an order.** An upgrade writes nothing. Saving the orders as they are writes nothing either, and a save rewrites only what changed: an untouched `default:` or `fallback:`, or an untouched provider, keeps its lines and comments.
 
 **Without this file** the built-in default is `voice-studio` for everything, and it counts only while it is really there: the voice-studio app on this machine, or its capability on a peer, as the speech service locates it for its status (no probe on page load). Then it is listed as custom and first, and a save writes it out with the built-in defaults, live included, before the gateway's providers (so writing the file never drops it). When it is not there the space has no speech provider: a call answers 503 `no_provider` ("no speech provider is set up on this space"), status lists none, and the default is back by itself once the app is installed or a peer lists it. The page then names none of it, shows "nothing answers speech yet", and a save writes a file with only the providers chosen.
 
-The entries the page writes are named `gateway-<provider>` with `kind: openai-compatible`, `gateway: space`, `provider:` and the models (as `kind: minimax` with MiniMax's own model ids for a provider of the `minimax` preset, see [Kinds](#kinds)); one no order uses is removed, unless `voices:` names it. A hand-written file keeps its comments, other providers, `voices:` and `terms:`; a file the page cannot edit is shown read-only. These entries are cloud providers, so a [local-only](#privacy) app never reaches them.
+The entries the page writes are named `gateway-<provider>` with `kind: openai-compatible`, `gateway: space`, `provider:` and the models (as `kind: minimax` with MiniMax's own model ids for a provider of the `minimax` preset, and as `kind: gemini` in the live order, see [Kinds](#kinds)); one no order uses is removed, unless `voices:` names it. A hand-written file keeps its comments, other providers, `voices:` and `terms:`; a file the page cannot edit is shown read-only. These entries are cloud providers, so a [local-only](#privacy) app never reaches them.
 
 ## Kinds
 
 Each kind is one adapter (`src/space/speech/voice-studio.ts`, `speech-server.ts`, `openai.ts`, `minimax.ts`, `gemini.ts`) and declares its capabilities: `transcribe` (a file), `live` (a microphone), `speak` (text to WAV), `clone` (a new voice from a sample; no adapter offers it through the Space yet). A call for a capability the chosen provider lacks is a 400 that names the provider and the capability, never a quiet move to another one.
+
+**Nobody picks a protocol.** A vendor's audio API is of one of two sorts, whole recordings in or a stream with the words coming back, and which one follows from the provider's kind and model. Towards a client and an app there are two calls, `transcribe` for a file and the [live protocol](#live-protocol) for a microphone, the same for every provider; the live one also works with a provider that only takes files ([below](#live-over-files)).
 
 | kind | capabilities | where it runs | limits |
 | --- | --- | --- | --- |
@@ -146,7 +148,7 @@ Each kind is one adapter (`src/space/speech/voice-studio.ts`, `speech-server.ts`
 | `speech-server` | transcribe, live, speak | a server that speaks the [speech-server interface](#speech-server) at its own `url:` or one of its `urls:` (the first that proves it is the server), over HTTP and its WebSocket with its token. The `voice-studio` app is the implementation that exists. Self-hosted. | 25 MB per file, at most 4 voices per script |
 | `openai-compatible` | transcribe, speak | `POST {url}/audio/transcriptions` (multipart: `file`, `model`, `language`, `prompt` from `context`, `response_format`) and `POST {url}/audio/speech` (`model`, `input`, `voice`, `response_format: wav`) with the key as a bearer. A cloud API unless `selfHosted: true` (a server the operator runs, such as a Whisper server on the LAN). | 25 MB per file, 4,096 characters per text, one voice |
 | `minimax` | transcribe, speak | MiniMax's own API, which is not OpenAI's shape: `POST {root}/v1/speech_to_text` (multipart: `model`, `file`, `response_format: verbose_json`; the language as a `language` header) and `POST {root}/v1/t2a_v2` (JSON: `model`, `text`, `voice_setting.voice_id`, `audio_setting.format: wav`, `output_format: hex`; the audio comes back hex-encoded inside JSON and is decoded here). A cloud API. | 50 MB per request on MiniMax's API (the Space HTTP route caps uploads at 25 MB) and 500 s per file: a longer WAV is cut into pieces of 480 s, another format is refused by MiniMax (a 400); 9,999 characters per text, one voice |
-| `gemini` | live | Google's Live API (`BidiGenerateContent` over a WebSocket) with its transcription model, the key in `x-goog-api-key`; its frames translated into the [live protocol](#live-protocol) ([below](#gemini)). A cloud API, unpriced. | 10 minutes per session, 1,000 vocabulary entries |
+| `gemini` | live | Google's Live API (`BidiGenerateContent` over a WebSocket) with its transcription model, the key in `x-goog-api-key` (its own, or that of a `gateway: space` provider); its frames translated into the [live protocol](#live-protocol) ([below](#gemini)). A cloud API, unpriced. | 10 minutes per session, 1,000 vocabulary entries |
 | `dashscope` | — | not built yet: the provider loads as off with a warning ([Later](#later)) | |
 
 `openai-compatible` may instead point at the built-in model gateway, `gateway: space`, with `provider:` naming the gateway's provider; it then has no `url` or key of its own, and its models are sent as `<provider>/<model>` ([model-gateway.md](model-gateway.md#speech)). Another gateway is a `url` like any vendor's. `openai-compatible` further takes `voices` (the voices it accepts: an unknown one is refused before the call), `selfHosted`, `responseFormat` (`verbose_json`, which carries segments and the duration, is the default for `whisper*` models; `json` for the others, which do not support it) and `price` ([Ledger](#ledger)). Whisper names the language in full (`chinese`); the adapter answers its code (`zh`).
@@ -186,6 +188,8 @@ speech:
   fallback:
     live: [gpu]                          # tried when Gemini's socket cannot be opened
 ```
+
+In place of `apiKeyEnv` and `url` it may take `gateway: space` with `provider:`, a provider of `gateway.yaml` that has a realtime socket: the key and the socket are then that provider's, read when a session starts. That is what Settings writes for a provider of the `gemini` preset (`gateway-<provider>`, with its `model:`).
 
 `gemini.ts` hands live.ts a socket of this process (`LiveTarget.open`) that speaks the Space's protocol on one side and the Live API's on the other:
 
@@ -263,6 +267,8 @@ Status, the ledger's `machine` and Settings show the host of the address in use 
 
 For one call, in order:
 
+A live session has the order for files after its own, as one more candidate ([Live over files](#live-over-files)).
+
 1. **The first choice**: the request's `provider` (or a `provider/voice`), else the default for the capability (`asr` for transcribe, `live` for live, `tts` for speak).
 2. **The candidates**: the first choice, then the capability's fallback list without it (a pinned call has no fallback). A candidate that cannot take this call is skipped and the trace says why: off (no key), no such capability, the file or text over its limit, no mapping for the voice, a cloud provider for a [local-only](#privacy) app. When it is the first choice that cannot take the call, the call is refused with that reason instead.
 3. **The order**: a candidate that rests ([Status](#status)) or cannot be reached moves after the others and is still tried last.
@@ -292,6 +298,16 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 6. `{"type":"stop"}` ends the session: the remaining finals, then `{"type":"done"}` and the close. `{"type":"cancel"}` abandons it.
 7. Errors are `{"type":"error","code":…,"message":…}` and close the socket. Codes from the Space: `invalid_request`, `no_provider`, `local_only`, `unavailable`; from the provider: `busy` (close code 1013), `transcription_failed` and its own `invalid_request`; from an API provider also `auth` (its key was refused) and `rate_limited`.
 
+### Live over files
+
+A Space whose providers only take files (OpenAI's and MiniMax's APIs, a Whisper server) speaks the live protocol all the same (`whole.ts`): what is said is kept while the person speaks and transcribed after `stop`, through the order for files with its fallback. A client needs nothing of its own for it.
+
+- **`ready` says so** with `words: "end"`: no partials come. The web panel then shows "Recording. The words come when you stop".
+- **When it is used**: as the last candidate of a live session, after the live providers that answer; before one that rests or is known to be down. So it also takes over when a live provider's socket never opens.
+- **In parts**: ten minutes each, sent as soon as one is full and one after the other; each is a segment with its `final`. Less than 0.1 s is not sent.
+- **The ledger** has one `transcribe` row per part, and none for the session.
+- Live Desk's cascade does not use it (`streams`): it has the whole utterance and transcribes it itself.
+
 The Space holds at most 640 frames (about a minute of speech) while the provider's socket opens. Each session is one ledger row: the seconds of audio the client sent, the characters of final text, how it ended.
 
 Inside ai-space a session needs no socket of its own: `openLive({ service, caller, start, onEvent, onClose })` in `live.ts` drives the same relay through an in-memory stand-in for the client's socket and answers `{ send(pcm), stop(), cancel(), closed }`, so the provider, the fallback, the terms and the ledger row are those above. `send` takes 16 kHz PCM of any length and cuts it into frames of at most 100 ms; `onEvent` gets each event as the protocol sends it; `cancel` closes the provider's socket and writes the row at once. Live Desk's [cascade](livedesk.md#cascade) hears through it.
@@ -304,7 +320,7 @@ Settings › General › **Longest dictation** (语音输入单次最长时间):
 
 - **How a client learns it.** From `dictation_seconds` in the `ready` of each live session with the tag `voice-input`, so a change holds from the next recording on, with nothing to read or keep beforehand. It is never more than the provider's own `max_seconds`: with Gemini ten minutes, whatever is set.
 - **Counted from the first sample.** What was recorded while the model loaded counts too. Ten seconds before the end the client says so; at the end it is as if the person had stopped.
-- **90 seconds still hold** where no `ready` says otherwise: an older Space, and a recording for which no live session began, which goes up as a clip.
+- **90 seconds still hold** where no `ready` says otherwise: an older Space, and a recording for which no live session began, which goes up as a clip. [Live over files](#live-over-files) allows 45 minutes.
 - **A connection that drops** does not cost what was said. The web panel records on and sends the whole recording as clips at the end, in parts of ten minutes, since one file may be 25 MB; the phones keep the words that had come in the box; the desktop client puts them on the clipboard and says so.
 - **The screen stays on** while a phone records: in the dark its page or app would be stopped, and the microphone with it.
 
@@ -380,4 +396,4 @@ Callers in apps, each in its own repository and deployed on its own: an app that
 
 ## Code
 
-`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket, and `openLive` for a session inside this process), `api.ts` (the routes, the compatibility routes, the assistant routes).
+`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket, and `openLive` for a session inside this process), `whole.ts` (that protocol over a provider that only takes files), `api.ts` (the routes, the compatibility routes, the assistant routes).

@@ -146,7 +146,7 @@ test("the marks stand before the name: the vendors to pick, a provider's line, t
   expect(row).toMatch(/data-vendor="deepseek".*<\/svg><span class="fold-title">DeepSeek/);
   // Speech and pictures go by the preset of the provider named, whatever its name is.
   const vendors = gw({ providers: [{ ...base, name: "oa", preset: "openai", serves: { text: "no messages base", asr: true, tts: true, image: true } }] });
-  const speech = renderToStaticMarkup(<SpeechLines start g={vendors} editable initial={speechInfo({ custom: [studio], order: { asr: [{ gateway: "oa", model: "whisper-1" }], tts: [{ provider: "voice-studio" }] } })} t={t} />);
+  const speech = renderToStaticMarkup(<SpeechLines start g={vendors} editable initial={speechInfo({ custom: [studio], order: { asr: [{ gateway: "oa", model: "whisper-1" }], tts: [{ provider: "voice-studio" }], live: [] } })} t={t} />);
   expect(speech).toMatch(/data-vendor="openai"[^>]*><path[^>]*><\/path><\/svg><b>oa<\/b>/);
   expect(speech).toMatch(/<svg class="vendor-mark"[^>]*viewBox="0 0 16 16"(?:(?!<b>).)*<\/svg><b>voice-studio<\/b>/);
   expect(renderToStaticMarkup(<ImageLine start g={vendors} editable busy={false} t={t} />)).toMatch(/data-vendor="openai"[^>]*><path[^>]*><\/path><\/svg><b>oa<\/b>/);
@@ -233,8 +233,8 @@ test("a provider whose preset leaves that base out offers it on its own row, for
 });
 
 const gw = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ file: "/w/gateway.yaml", exists: true, answers: true, providers: [base], groups: {}, tiers: {}, models: [], imageModels: [], textModels: [], asrModels: [], ttsModels: [], presets: [], runtimes: [], offer: { claude: false }, ...over });
-const oa = { name: "oa", label: "OpenAI", serves: { asr: true as const, tts: true as const, image: true as const }, asrModels: ["whisper-1"], ttsModels: ["tts-1"], imageModels: ["gpt-image-1"], voices: { "tts-1": ["alloy", "nova"] } };
-const speechInfo = (over: Partial<GatewaySpeechInfo> = {}): GatewaySpeechInfo => ({ file: "/w/providers.yaml", exists: false, source: "builtin", custom: [], order: { asr: [], tts: [] }, providers: [oa], ...over });
+const oa = { name: "oa", label: "OpenAI", serves: { asr: true as const, tts: true as const, live: "not spoken", image: true as const }, liveModels: [], asrModels: ["whisper-1"], ttsModels: ["tts-1"], imageModels: ["gpt-image-1"], voices: { "tts-1": ["alloy", "nova"] } };
+const speechInfo = (over: Partial<GatewaySpeechInfo> = {}): GatewaySpeechInfo => ({ file: "/w/providers.yaml", exists: false, source: "builtin", custom: [], order: { asr: [], tts: [], live: [] }, providers: [oa], ...over });
 const studio = { name: "voice-studio", kind: "voice-studio", serves: { asr: true, tts: true, live: true }, machine: "", located: true, testable: true };
 
 test("the Pictures group adds a picture model to a provider that can draw: the documented ids, or one typed", () => {
@@ -248,30 +248,30 @@ test("the Pictures group adds a picture model to a provider that can draw: the d
   expect(renderToStaticMarkup(<ImageLine start g={gw({ providers: [mm] })} editable={false} busy={false} onAddModel={noop} t={zh} />)).not.toContain("gw-addmodel");
 });
 
-test("speech, nothing of the space's own: the gateway's providers to add, no live, nothing named that is not there", () => {
+test("speech, nothing of the space's own: the gateway's providers to add, what can do live, nothing named that is not there", () => {
   for (const tr of [t, zh]) {
     const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={speechInfo()} onAddProvider={noop} t={tr} />);
     expect(html).not.toMatch(/voice-studio/i);
-    expect(html).not.toContain(tr("speechg.live"));
+    expect(html).toContain(tr("speechg.liveCan"));
     expect(html).toContain(`<span class="fold-value">${tr("gateway.none")}</span>`);
     expect(html).toContain('<option value="g:oa">oa · OpenAI</option>');
   }
   // No provider at all can: the plain empty state with a way to add one.
-  const none = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={speechInfo({ providers: [{ ...oa, serves: { asr: "no openai base", tts: "no openai base", image: "no openai base" } }] })} onAddProvider={noop} t={zh} />);
+  const none = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={speechInfo({ providers: [{ ...oa, serves: { asr: "no openai base", tts: "no openai base", live: "not spoken", image: "no openai base" } }] })} onAddProvider={noop} t={zh} />);
   expect(none).toContain(zh("speechg.nothing"));
   expect(none).toContain(zh("gateway.addCan"));
   // No dictionary string names a provider.
   for (const tr of [t, zh]) for (const k of ["speechg.orderHelp", "speechg.nothing", "speechg.liveNote", "imageg.none"] as const) expect(tr(k)).not.toMatch(/voice.?studio/i);
 });
 
-test("speech with a custom provider: a line says who answers; opened, the order with its controls, live read-only, tests that cost", () => {
-  const info = speechInfo({ source: "file", exists: true, custom: [studio], order: { asr: [{ provider: "voice-studio" }, { gateway: "oa", model: "whisper-1" }], tts: [{ gateway: "oa", model: "tts-1", voice: "nova" }, { provider: "voice-studio" }] }, live: ["voice-studio"] });
+test("speech with a custom provider: a line says who answers; opened, the order with its controls, live too, tests that cost", () => {
+  const info = speechInfo({ source: "file", exists: true, custom: [studio], order: { asr: [{ provider: "voice-studio" }, { gateway: "oa", model: "whisper-1" }], tts: [{ gateway: "oa", model: "tts-1", voice: "nova" }, { provider: "voice-studio" }], live: [{ provider: "voice-studio" }] } });
   const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={info} t={zh} />);
   expect(html).toContain('<span class="fold-value">voice-studio → oa</span>');
   expect(html).toContain('<span class="fold-value">oa → voice-studio</span>');
   expect(html).toMatch(/<b>voice-studio<\/b> <small class="cli-dim">在本机<\/small>/);
-  expect(html).toContain("实时对话");
-  expect(html).toContain("它不走网关");
+  expect(html).toContain(zh("speechg.liveTitle"));
+  expect(html).toContain('<span class="fold-value">voice-studio</span>');
   expect(html).toContain('<option value="nova" selected="">nova</option>');
   expect(html).toContain('aria-label="把 voice-studio 移出这个顺序"');
   expect(html.match(/>测试<\/button>/g)?.length).toBe(4);
@@ -281,7 +281,7 @@ test("speech with a custom provider: a line says who answers; opened, the order 
   expect(closed).toContain("voice-studio → oa");
   expect(closed).not.toContain("gw-order-list");
   // One provider has nothing to reorder.
-  const one = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, order: { asr: [{ provider: "voice-studio" }], tts: [{ provider: "voice-studio" }] } }} t={t} />);
+  const one = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, order: { asr: [{ provider: "voice-studio" }], tts: [{ provider: "voice-studio" }], live: [] } }} t={t} />);
   expect(one).not.toContain('aria-label="Move up"');
   expect(one).toContain('aria-label="Take voice-studio out of this order"');
   // Somewhere else, or nowhere: said so, and nowhere is marked on the line.
@@ -295,9 +295,20 @@ test("speech with a custom provider: a line says who answers; opened, the order 
   expect(ro).not.toContain("aria-label=\"Move up\"");
 });
 
+test("live: a vendor whose live transcription is spoken can be added; with recordings only, the line says when the words come", () => {
+  const gem = { name: "gem", label: "Gemini", serves: { asr: "no", tts: "no", live: true as const, image: "no" }, liveModels: ["gemini-transcribe-live-1"], asrModels: [], ttsModels: [], imageModels: [], voices: {} };
+  const only = speechInfo({ providers: [oa, gem], order: { asr: [{ gateway: "oa", model: "whisper-1" }], tts: [], live: [] } });
+  const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={only} t={zh} />);
+  expect(html).toContain(`<span class="fold-value">${zh("speechg.liveWhole")}</span>`);
+  expect(html.match(/<option value="g:gem">/g)).toHaveLength(1);
+  const on = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...only, order: { ...only.order, live: [{ gateway: "gem", model: "gemini-transcribe-live-1" }] } }} t={zh} />);
+  expect(on).toContain('<span class="fold-value">gem</span>');
+  expect(on).toContain('<option value="gemini-transcribe-live-1" selected="">');
+});
+
 test("the Speech group with a vendor whose voices are many: pick a documented one or type another", () => {
-  const mm = { name: "minimax", label: "MiniMax", serves: { asr: true as const, tts: true as const, image: "no openai base" }, asrModels: ["asr-1.0"], ttsModels: ["speech-2.8-hd"], imageModels: [], voices: { "speech-2.8-hd": ["English_Graceful_Lady", "Chinese (Mandarin)_News_Anchor"] }, voicesOpen: true };
-  const info = speechInfo({ providers: [oa, mm], order: { asr: [{ gateway: "minimax", model: "asr-1.0" }], tts: [{ gateway: "minimax", model: "speech-2.8-hd", voice: "my-cloned-voice" }, { gateway: "oa", model: "tts-1", voice: "nova" }] } });
+  const mm = { name: "minimax", label: "MiniMax", serves: { asr: true as const, tts: true as const, live: "not spoken", image: "no openai base" }, liveModels: [], asrModels: ["asr-1.0"], ttsModels: ["speech-2.8-hd"], imageModels: [], voices: { "speech-2.8-hd": ["English_Graceful_Lady", "Chinese (Mandarin)_News_Anchor"] }, voicesOpen: true };
+  const info = speechInfo({ providers: [oa, mm], order: { asr: [{ gateway: "minimax", model: "asr-1.0" }], tts: [{ gateway: "minimax", model: "speech-2.8-hd", voice: "my-cloned-voice" }, { gateway: "oa", model: "tts-1", voice: "nova" }], live: [] } });
   const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={info} t={t} />);
   expect(html).toMatch(/<input class="field sm" list="gw-voices-minimax"[^>]*value="my-cloned-voice"\/>/);
   expect(html).toContain('<datalist id="gw-voices-minimax"><option value="English_Graceful_Lady"></option><option value="Chinese (Mandarin)_News_Anchor"></option></datalist>');

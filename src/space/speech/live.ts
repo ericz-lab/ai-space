@@ -30,8 +30,8 @@ const defaultConnect: Connect = (url, headers) => openSocket(url, { headers });
 /** Close codes the Space itself sends, with the event before them. */
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };
 
-/** `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). `dictationSeconds`: how long the person's own dictation may be, told with `ready`. */
-export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; dictationSeconds?: () => number; corrections?: () => boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
+/** `streams`: only providers whose words come while the person speaks. `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). `dictationSeconds`: how long the person's own dictation may be, told with `ready`. */
+export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; streams?: boolean; dictationSeconds?: () => number; corrections?: () => boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
@@ -63,6 +63,7 @@ export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "te
     if (ended || !session) return;
     ended = true;
     clearTimeout(startTimer);
+    if (upOpen && adapter && session.whole(adapter)) return;
     const chars = [...finals.values()].reduce((a, b) => a + b, 0);
     session.finish(upOpen ? adapter : undefined, {
       ok: !providerError && upOpen,
@@ -211,7 +212,7 @@ export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "te
         const context = speechContext(opts.service.terms, typeof msg.context === "string" ? msg.context : "");
         start = { type: "start", ...FORMAT, language: languageHint(lang), source: sourceOf(caller), ...(context ? { context } : {}) };
         try {
-          session = opts.service.live(caller, typeof msg.provider === "string" ? { provider: msg.provider } : {});
+          session = opts.service.live(caller, { ...(typeof msg.provider === "string" ? { provider: msg.provider } : {}), ...(opts.streams ? { streams: true } : {}) });
         } catch (e) {
           if (e instanceof SpeechError) return refuse(e.code ?? "unavailable", e.message);
           return refuse("unavailable", (e as Error).message);
@@ -274,7 +275,8 @@ export type LiveClient = {
  * socket: `liveAttachment` driven through an in-memory stand-in for that socket, so the provider is chosen,
  * failed over, held and recorded exactly as for `/api/speech/live`. `onEvent` gets each event of the protocol
  * (`ready` with `provider`, `partial`, `final`, `done`, `error`) as live.ts sends it; `onClose` the close
- * code and reason when the session ends on its own (not after `cancel`). The tag stands as the caller's.
+ * code and reason when the session ends on its own (not after `cancel`). Only providers that stream: a caller
+ * in this process has the whole recording to transcribe itself. The tag stands as the caller's.
  */
 export function openLive(opts: {
   service: Pick<SpeechService, "live" | "terms">;
@@ -284,7 +286,7 @@ export function openLive(opts: {
   onClose?: (code: number, reason: string) => void;
   connect?: Connect;
 }): LiveClient {
-  const attachment = liveAttachment({ service: opts.service, caller: opts.caller, fixedTag: true, ...(opts.connect ? { connect: opts.connect } : {}) });
+  const attachment = liveAttachment({ service: opts.service, caller: opts.caller, fixedTag: true, streams: true, ...(opts.connect ? { connect: opts.connect } : {}) });
   let closed = false;
   // What live.ts uses of the client's socket: readyState, send, close.
   const client = {

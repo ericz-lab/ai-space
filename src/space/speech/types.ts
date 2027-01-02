@@ -132,8 +132,10 @@ export type GeminiSpec = {
   apiKey?: string;
   /** The Live API model, without `models/`: default `gemini-transcribe-live-1`. */
   model: string;
-  /** The Live API's socket (`wss://…BidiGenerateContent`); a test or a proxy may give another. */
+  /** The Live API's socket (`wss://…BidiGenerateContent`); a test or a proxy may give another. "" through a gateway provider. */
   url: string;
+  /** The built-in model gateway's provider whose key and socket it uses, read when a session starts; `apiKeyEnv` is then "". */
+  gateway?: { via: "space"; provider: string };
 };
 
 export type DashscopeSpec = { name: string; kind: "dashscope"; apiKeyEnv?: string };

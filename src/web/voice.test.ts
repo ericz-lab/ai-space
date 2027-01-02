@@ -288,6 +288,17 @@ test("between two networks the clip is sent again; refused, the words shown stay
   expect([refused.clips.length, refused.texts, refused.errors]).toEqual([1, ["Before Half"], ["no provider"]]);
 });
 
+test("a provider that takes whole recordings: the person is told when the words come", async () => {
+  const r = await recording();
+  r.hear({ type: "ready", words: "end" });
+  r.say(2);
+  expect(r.notes).toEqual([{ kind: "whole" }]);
+  r.voice.stop();
+  r.hear({ type: "final", segment_id: 0, text: "All of it" });
+  r.hear({ type: "done" });
+  expect([r.texts.at(-1), r.notes.at(-1), r.errors]).toEqual(["Before All of it", null, []]);
+});
+
 test("a refusal before it began, or a link that never was, fails at once: nothing was said yet", async () => {
   const refused = await recording();
   refused.say(1);

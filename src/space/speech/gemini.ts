@@ -1,4 +1,5 @@
 import { type Fields, fieldsOrNull, isFields } from "../decode.ts";
+import type { GatewayLink } from "../gateway/types.ts";
 import { openSocket } from "../proxy-env.ts";
 import { type GeminiSpec, type LiveTarget, ProviderError, type ProviderState, type SpeechAdapter, type SpeechCapability, tidyTranscript } from "./types.ts";
 
@@ -51,7 +52,7 @@ export type GeminiConnect = (url: string, headers: Record<string, string>) => We
 const defaultConnect: GeminiConnect = (url, headers) => openSocket(url, { headers });
 
 export type GeminiTiming = { finalWaitMs: number; staleDraftMs: number; setupTimeoutMs: number };
-export type GeminiDeps = { connect?: GeminiConnect; timing?: Partial<GeminiTiming> };
+export type GeminiDeps = { connect?: GeminiConnect; timing?: Partial<GeminiTiming>; gateway?: Pick<GatewayLink, "provider"> };
 
 export class GeminiAdapter implements SpeechAdapter {
   readonly kind = "gemini" as const;
@@ -66,22 +67,36 @@ export class GeminiAdapter implements SpeechAdapter {
     return this.spec.name;
   }
 
+  /** The socket and the key: the spec's own, or its gateway provider's as gateway.yaml has them now. */
+  private where(): { url: string; key?: string; problem?: string } {
+    const via = this.spec.gateway;
+    if (!via) return { url: this.spec.url, ...(this.spec.apiKey ? { key: this.spec.apiKey } : { problem: `${this.spec.apiKeyEnv} is not set` }) };
+    const p = this.deps.gateway?.provider(via.provider);
+    const problem = !p ? `${via.provider} is not a provider of gateway.yaml`
+      : p.disabled ? `the model gateway's provider ${via.provider} is turned off`
+      : !p.realtime ? `the model gateway's provider ${via.provider} has no realtime socket`
+      : !p.apiKey ? `the model gateway's provider ${via.provider} has no key (${p.apiKeyEnv ?? "no apiKeyEnv"})`
+      : undefined;
+    return { url: p?.realtime ?? "", ...(problem ? { problem } : { key: p!.apiKey }) };
+  }
+
   state(): ProviderState {
-    let host = this.spec.url;
+    const { url, key, problem } = this.where();
+    let host = url;
     try {
-      host = new URL(this.spec.url).host;
+      host = new URL(url).host;
     } catch {
       /* checked at load */
     }
     // Nothing is probed: a session costs money. Signed in means the key is there.
-    return { where: host, machine: "", located: true, signedIn: Boolean(this.spec.apiKey), ...(this.spec.apiKey ? {} : { detail: `${this.spec.apiKeyEnv} is not set` }) };
+    return { where: host, machine: "", located: true, signedIn: Boolean(key), ...(problem ? { detail: problem } : {}) };
   }
 
   /** A socket of this process that speaks the Space's protocol to live.ts and the Live API's upstream. */
   live(): LiveTarget {
-    const key = this.spec.apiKey;
-    if (!key) throw new ProviderError(`${this.name}: ${this.spec.apiKeyEnv} is not set`, 502, "auth");
-    const { url, model } = this.spec;
+    const { url, key, problem } = this.where();
+    if (!key) throw new ProviderError(`${this.name}: ${problem ?? "no key"}`, 502, "auth");
+    const { model } = this.spec;
     const connect = this.deps.connect ?? defaultConnect;
     const timing = { finalWaitMs: FINAL_WAIT_MS, staleDraftMs: STALE_DRAFT_MS, setupTimeoutMs: SETUP_TIMEOUT_MS, ...this.deps.timing };
     // live.ts uses only the members GeminiLiveSocket has (binaryType, the four handlers, send, close).
