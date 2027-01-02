@@ -3,6 +3,7 @@
  * its segments put together, and hesitations left out. Shared by the panel's message boxes and the desktop client's
  * voice overlay. Both are of the whole text heard so far, each time anew, so a word revised later is read again.
  */
+import { takesBack } from "./spoken-edits.ts";
 
 /** A CJK character or its punctuation (Kana, Han and full-width forms). */
 export const wide = (c: string | undefined): boolean => {
@@ -24,9 +25,12 @@ const PAUSED = 16;
 export function joined(segments: string[]): string {
   let out = "";
   let since = 0;
-  for (const s of segments.map((x) => x.trim()).filter(Boolean)) {
+  const all = segments.map((x) => x.trim()).filter(Boolean);
+  for (const [i, s] of all.entries()) {
     if (out) {
-      if (/[\p{sc=Han}]。$/u.test(out) && out.length - since <= PAUSED) out = `${out.slice(0, -1)}，`;
+      // "Delete the last sentence": the one said before it was a sentence by itself.
+      const back = takesBack(s) > 0 || (!!all[i + 1] && takesBack(all[i + 1]!) === 0);
+      if (!back && /[\p{sc=Han}]。$/u.test(out) && out.length - since <= PAUSED) out = `${out.slice(0, -1)}，`;
       out += " ";
     }
     out += s;

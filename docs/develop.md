@@ -419,10 +419,19 @@ the 4 behind it, and takes "no, 4" out, while the speaker goes on. What is sent 
 
 - **A click on struck words brings them back**, and the words that asked for the change return to their place. The
   line under the box lists each correction as a button that does the same, makes it after all, or brings back all of them.
-- **What counts** (`src/web/spoken-edits.ts`, no model): saying something again ("no", "I mean", 不对, 说错了, 应该是)
-  where the new words and the old are of one kind (a time, a day, an amount, a name repeated in part); "not A but B"
-  and 把前面的A改成B; taking back (算了, 后半句不要); a word spelled letter by letter, also as the recognizer
-  runs letters together ("AI 空格 SPACE").
+- **What counts** (`src/web/spoken-edits.ts`, no model):
+
+  | Said | What it does |
+  | --- | --- |
+  | 不对，是4点; 说错了; "no", "sorry", "I mean" | the new words take the place of the old of their kind: a time, a day, an amount, a name repeated in part |
+  | 把小王改成小李; 3点改成4点; 不是A，是B; 把刚才说的A改成B | replaces; without pointing back only a person or a time, as 把标题改成红色 is work to be done |
+  | 把最后这一句删掉; 最后两句不要了; 后半句不要; 删掉最后三个字; 刚才说的都不算; "scratch that" | deletes |
+  | 拼写是 C L A U D E; cloud 应该是 C L A U D E; "AI 空格 SPACE" | spells the word that sounds like it |
+  | 弓长张; 不是权力的力，是利益的利 | the character that is meant |
+  | 在小王后面加上小李; 前面加上周五 | puts a person or a time in |
+  | 换行; 另起一段; 问号; 加个感叹号; 给三体加上书名号; 全部大写 | sets it: a new line (when more follows), a sign, quotation marks, capitals |
+  | 撤销; 全部用原话 | takes back the last correction, or all |
+
 - **While more is said** only a thing said again is corrected; words taken back or spelled wait until something follows
   them or the speaker pauses (1.5 s without new words). Everything is read anew with each result, so a correction grows
   with its last word.

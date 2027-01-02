@@ -74,12 +74,13 @@ export function SpokenNote({ doc, onDoc }: { doc: Doc; onDoc: (doc: Doc) => void
     <div className="spoken-note" role="status">
       <span>{t("develop.spoken.title")}</span>
       {doc.marks.map((m, i) => {
-        const what = m.now ? t("develop.spoken.change", { old: m.old.trim(), now: m.now }) : t("develop.spoken.gone", { old: m.old.trim() });
+        const now = m.now.trim() || (m.now ? t("develop.spoken.break") : "");
+        const what = !m.old ? (m.now.trim() ? t("develop.spoken.put", { now }) : now) : m.now ? t("develop.spoken.change", { old: m.old.trim(), now: m.now }) : t("develop.spoken.gone", { old: m.old.trim() });
         const label = t(m.on ? "develop.spoken.undo" : "develop.spoken.redo", { what });
         return (
           <button key={i} type="button" className={m.on ? "" : "off"} aria-pressed={m.on} title={label} aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={() => onDoc(toggle(doc, i))}>
-            {m.on ? <s>{m.old.trim()}</s> : <span>{m.old.trim()}</span>}
-            {m.now && <span className={m.on ? "now" : ""}>{m.on ? m.now : `→ ${m.now}`}</span>}
+            {m.old && (m.on ? <s>{m.old.trim()}</s> : <span>{m.old.trim()}</span>)}
+            {now && <span className={m.on ? "now" : ""}>{m.on ? (m.old ? now : `+ ${now}`) : `→ ${now}`}</span>}
           </button>
         );
       })}
