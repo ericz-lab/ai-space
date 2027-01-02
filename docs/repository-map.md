@@ -1015,6 +1015,7 @@ Speech for apps and the panel, one contract over several providers (docs/speech.
 - `openai.ts` (the `openai-compatible` adapter, to a vendor or through the built-in model gateway: `gateway: space`)
 - `minimax.ts` (the `minimax` kind, docs/speech.md#kinds: MiniMax's own speech API, hex audio inside JSON; through a gateway provider its key and root, the call straight to MiniMax)
 - `gemini.ts` (the `gemini` kind, docs/speech.md#gemini: live transcription through Google's Live API, its frames translated into the Space's live protocol by a socket of this process)
+- `whole.ts` (the live protocol over a provider that only takes files, docs/speech.md#live-over-files: what is said is kept and transcribed in parts, the words at the end)
 - `prices.ts` (a provider's `price:`, else the vendor's list price from `src/space/prices/`)
 - `wav.ts` (a WAV's length)
 - `store.ts` (the `speech_calls` ledger and sums)

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { parseProvidersYaml } from "./config.ts";
 import { GeminiAdapter } from "./gemini.ts";
-import { openLive } from "./live.ts";
+import { liveAttachment, openLive } from "./live.ts";
 import { SpeechService } from "./service.ts";
 import { SpeechStore } from "./store.ts";
-import type { GeminiSpec, SpeechAdapter } from "./types.ts";
+import { ProviderError, type GeminiSpec, type SpeechAdapter, type TranscribeInput } from "./types.ts";
+import { WholeSocket } from "./whole.ts";
 
 /**
  * `openLive`: a live session from inside this process, through live.ts's relay, so the choice of provider, the
@@ -179,5 +180,113 @@ describe("openLive", () => {
     const c = client(service);
     expect(c.events).toEqual([{ type: "error", code: "no_provider", message: expect.stringContaining("no live provider") }]);
     expect(c.closed?.[0]).toBe(4404);
+  });
+});
+
+/** A provider that takes files only, as OpenAI's and MiniMax's are. */
+function files(name = "cloud", fail?: string): SpeechAdapter & { got: TranscribeInput[] } {
+  const got: TranscribeInput[] = [];
+  return {
+    name, kind: "openai-compatible", capabilities: new Set(["transcribe", "speak"]), selfHosted: false, limits: {}, got,
+    state: () => ({ where: name, machine: "", located: true }),
+    async transcribe(input) {
+      got.push(input);
+      if (fail) throw new ProviderError(fail);
+      return { text: " 你好 ", language: "zh", segments: [], audioSeconds: 0.2 };
+    },
+  };
+}
+
+/** A client's socket on `/api/speech/live`, as the routes attach it. */
+async function socket(adapters: SpeechAdapter[], yaml: string) {
+  const store = new SpeechStore(":memory:");
+  const service = new SpeechService({ config: parseProvidersYaml(yaml, { KEY: "k" }).config, adapters, store, log: () => {} });
+  const attachment = liveAttachment({ service, caller: { app: "space", tag: "voice-input" }, dictationSeconds: () => 90 });
+  const events: Record<string, unknown>[] = [];
+  let closed: number | undefined;
+  const ws = { readyState: 1, send: (t: string) => events.push(JSON.parse(t)), close(code: number) { ws.readyState = 3; closed = code; attachment.close(ws as never, code, ""); } };
+  attachment.open(ws as never);
+  const say = (m: object | Uint8Array) => attachment.message(ws as never, m instanceof Uint8Array ? Buffer.from(m) : JSON.stringify(m));
+  say({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh-CN", context: "Kestrel" });
+  // At once, as a page on the Space's own machine sends them: no provider's answer is waited for.
+  say(new Uint8Array(3200));
+  say(new Uint8Array(3200));
+  return { service, store, events, say, closed: () => closed, leave: () => ws.close(1001) };
+}
+
+const CLOUD = "speech:\n  default: { asr: cloud }\n  providers:\n    cloud: { kind: openai-compatible, apiKeyEnv: KEY }\n    spare: { kind: openai-compatible, apiKeyEnv: KEY }\n  fallback: { asr: [spare] }\n";
+
+describe("a provider that only takes files, over the live protocol", () => {
+  test("ready says the words come at the end; they do, with one row, that of the file", async () => {
+    const cloud = files();
+    const s = await socket([cloud, files("spare")], CLOUD);
+    expect(s.service.liveUnavailable({ app: "space", tag: "x" })).toBeUndefined();
+    expect(s.service.liveUnavailable({ app: "space", tag: "x" }, { streams: true })).toContain("no live provider");
+    await until(() => s.events.length > 0);
+    expect(s.events).toEqual([{ type: "ready", sample_rate: 16000, max_seconds: 2700, max_frame_bytes: 3200, words: "end", provider: "cloud", dictation_seconds: 90 }]);
+    s.say({ type: "stop" });
+    await until(() => s.closed() !== undefined);
+    expect(s.events.slice(1)).toEqual([{ type: "final", segment_id: 0, text: "你好", language: "zh" }, { type: "done" }]);
+    expect(s.closed()).toBe(1000);
+    expect(cloud.got).toEqual([expect.objectContaining({ language: "zh", context: "Kestrel", filename: "voice.wav" })]);
+    expect(cloud.got[0]!.file.size).toBe(6400 + 44);
+    expect(s.store.recent()).toEqual([expect.objectContaining({ capability: "transcribe", tag: "voice-input", provider: "cloud", status: "ok" })]);
+  });
+
+  test("the files' own fallback answers, and a refused key is said as one", async () => {
+    const down = await socket([files("cloud", "cloud: HTTP 503: down"), files("spare")], CLOUD);
+    down.say({ type: "stop" });
+    await until(() => down.closed() !== undefined);
+    expect(down.events.at(-2)).toMatchObject({ type: "final", text: "你好" });
+    expect(down.store.recent()).toEqual([expect.objectContaining({ provider: "spare", fallbackFrom: "cloud" })]);
+    const refused = await socket([files("cloud", "cloud: HTTP 401: invalid api key"), files("spare")], CLOUD);
+    refused.say({ type: "stop" });
+    await until(() => refused.closed() !== undefined);
+    expect(refused.events.at(-1)).toMatchObject({ type: "error", code: "auth", message: "cloud: HTTP 401: invalid api key" });
+  });
+
+  test("it takes over when the live provider's socket never opens", async () => {
+    const yaml = "speech:\n  default: { asr: cloud, live: gpu }\n  providers:\n    gpu: { kind: voice-studio }\n    cloud: { kind: openai-compatible, apiKeyEnv: KEY }\n";
+    const s = await socket([gpu(false), files()], yaml);
+    await until(() => s.events.length > 0);
+    expect(s.events[0]).toMatchObject({ type: "ready", provider: "cloud", words: "end" });
+    s.say({ type: "stop" });
+    await until(() => s.closed() !== undefined);
+    expect(s.events.at(-2)).toMatchObject({ type: "final", text: "你好" });
+  });
+
+  test("a person who leaves before the end costs nothing", async () => {
+    const cloud = files();
+    const s = await socket([cloud, files("spare")], CLOUD);
+    await until(() => s.events.length > 0);
+    s.leave();
+    await Bun.sleep(5);
+    expect([cloud.got, s.store.recent()]).toEqual([[], []]);
+  });
+
+  test("a long recording goes up in parts, in order, each its own segment; too little to hold a word does not", async () => {
+    const sizes: number[] = [];
+    const events: Record<string, unknown>[] = [];
+    const live = new WholeSocket(async ({ file }) => {
+      sizes.push(file.size - 44);
+      // The first takes longest: the next waits for it.
+      await Bun.sleep(sizes.length === 1 ? 10 : 0);
+      return { text: `part ${sizes.length}`, language: "" };
+    }, 6400);
+    live.onmessage = (e) => events.push(JSON.parse(e.data));
+    live.send(JSON.stringify({ type: "start" }));
+    for (let i = 0; i < 5; i++) live.send(new Uint8Array(3200));
+    live.send(JSON.stringify({ type: "stop" }));
+    await until(() => events.at(-1)?.type === "done");
+    expect(sizes).toEqual([6400, 6400, 3200]);
+    expect(events.slice(1, -1)).toEqual([0, 1, 2].map((n) => ({ type: "final", segment_id: n, text: `part ${n + 1}` })));
+    const short = new WholeSocket(async () => ({ text: "never", language: "" }));
+    const heard: string[] = [];
+    short.onmessage = (e) => heard.push(JSON.parse(e.data).type);
+    short.send(JSON.stringify({ type: "start" }));
+    short.send(new Uint8Array(1600));
+    short.send(JSON.stringify({ type: "stop" }));
+    await until(() => heard.includes("done"));
+    expect(heard).toEqual(["ready", "done"]);
   });
 });

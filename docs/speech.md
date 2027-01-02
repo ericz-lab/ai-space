@@ -140,6 +140,8 @@ The entries the page writes are named `gateway-<provider>` with `kind: openai-co
 
 Each kind is one adapter (`src/space/speech/voice-studio.ts`, `speech-server.ts`, `openai.ts`, `minimax.ts`, `gemini.ts`) and declares its capabilities: `transcribe` (a file), `live` (a microphone), `speak` (text to WAV), `clone` (a new voice from a sample; no adapter offers it through the Space yet). A call for a capability the chosen provider lacks is a 400 that names the provider and the capability, never a quiet move to another one.
 
+**Nobody picks a protocol.** A vendor's audio API is of one of two sorts, whole recordings in or a stream with the words coming back, and which one follows from the provider's kind and model. Towards a client and an app there are two calls, `transcribe` for a file and the [live protocol](#live-protocol) for a microphone, the same for every provider; the live one also works with a provider that only takes files ([below](#live-over-files)).
+
 | kind | capabilities | where it runs | limits |
 | --- | --- | --- | --- |
 | `voice-studio` | transcribe, live, speak | the `voice-studio` app on this machine, else on `machine:`, else the one peer that provides it; reached through the bus (`/api/call`, `/api/peer/call`) and, for live, the peer's WebSocket bridge to the app ([peers.md](peers.md)). A file goes as a job when the app declares `transcribe-start` and `transcribe-result` ([below](#voice-studio-jobs)), else as the one `transcribe` call. Self-hosted. | 4 MB per file (the bus's call limit), at most 4 voices per script |
@@ -263,6 +265,8 @@ Status, the ledger's `machine` and Settings show the host of the address in use 
 
 For one call, in order:
 
+A live session has the order for files after its own, as one more candidate ([Live over files](#live-over-files)).
+
 1. **The first choice**: the request's `provider` (or a `provider/voice`), else the default for the capability (`asr` for transcribe, `live` for live, `tts` for speak).
 2. **The candidates**: the first choice, then the capability's fallback list without it (a pinned call has no fallback). A candidate that cannot take this call is skipped and the trace says why: off (no key), no such capability, the file or text over its limit, no mapping for the voice, a cloud provider for a [local-only](#privacy) app. When it is the first choice that cannot take the call, the call is refused with that reason instead.
 3. **The order**: a candidate that rests ([Status](#status)) or cannot be reached moves after the others and is still tried last.
@@ -292,6 +296,16 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 6. `{"type":"stop"}` ends the session: the remaining finals, then `{"type":"done"}` and the close. `{"type":"cancel"}` abandons it.
 7. Errors are `{"type":"error","code":…,"message":…}` and close the socket. Codes from the Space: `invalid_request`, `no_provider`, `local_only`, `unavailable`; from the provider: `busy` (close code 1013), `transcription_failed` and its own `invalid_request`; from an API provider also `auth` (its key was refused) and `rate_limited`.
 
+### Live over files
+
+A Space whose providers only take files (OpenAI's and MiniMax's APIs, a Whisper server) speaks the live protocol all the same (`whole.ts`): what is said is kept while the person speaks and transcribed after `stop`, through the order for files with its fallback. A client needs nothing of its own for it.
+
+- **`ready` says so** with `words: "end"`: no partials come. The web panel then shows "Recording. The words come when you stop".
+- **When it is used**: as the last candidate of a live session, after the live providers that answer; before one that rests or is known to be down. So it also takes over when a live provider's socket never opens.
+- **In parts**: ten minutes each, sent as soon as one is full and one after the other; each is a segment with its `final`. Less than 0.1 s is not sent.
+- **The ledger** has one `transcribe` row per part, and none for the session.
+- Live Desk's cascade does not use it (`streams`): it has the whole utterance and transcribes it itself.
+
 The Space holds at most 640 frames (about a minute of speech) while the provider's socket opens. Each session is one ledger row: the seconds of audio the client sent, the characters of final text, how it ended.
 
 Inside ai-space a session needs no socket of its own: `openLive({ service, caller, start, onEvent, onClose })` in `live.ts` drives the same relay through an in-memory stand-in for the client's socket and answers `{ send(pcm), stop(), cancel(), closed }`, so the provider, the fallback, the terms and the ledger row are those above. `send` takes 16 kHz PCM of any length and cuts it into frames of at most 100 ms; `onEvent` gets each event as the protocol sends it; `cancel` closes the provider's socket and writes the row at once. Live Desk's [cascade](livedesk.md#cascade) hears through it.
@@ -304,7 +318,7 @@ Settings › General › **Longest dictation** (语音输入单次最长时间):
 
 - **How a client learns it.** From `dictation_seconds` in the `ready` of each live session with the tag `voice-input`, so a change holds from the next recording on, with nothing to read or keep beforehand. It is never more than the provider's own `max_seconds`: with Gemini ten minutes, whatever is set.
 - **Counted from the first sample.** What was recorded while the model loaded counts too. Ten seconds before the end the client says so; at the end it is as if the person had stopped.
-- **90 seconds still hold** where no `ready` says otherwise: an older Space, and a recording for which no live session began, which goes up as a clip.
+- **90 seconds still hold** where no `ready` says otherwise: an older Space, and a recording for which no live session began, which goes up as a clip. [Live over files](#live-over-files) allows 45 minutes.
 - **A connection that drops** does not cost what was said. The web panel records on and sends the whole recording as clips at the end, in parts of ten minutes, since one file may be 25 MB; the phones keep the words that had come in the box; the desktop client puts them on the clipboard and says so.
 - **The screen stays on** while a phone records: in the dark its page or app would be stopped, and the microphone with it.
 
@@ -380,4 +394,4 @@ Callers in apps, each in its own repository and deployed on its own: an app that
 
 ## Code
 
-`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket, and `openLive` for a session inside this process), `api.ts` (the routes, the compatibility routes, the assistant routes).
+`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket, and `openLive` for a session inside this process), `whole.ts` (that protocol over a provider that only takes files), `api.ts` (the routes, the compatibility routes, the assistant routes).

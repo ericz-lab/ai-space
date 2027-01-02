@@ -463,7 +463,7 @@ class CascadeSession implements RealtimeSession {
   /** Live is on, has not failed too often in this session, and the speech layer has a live provider for Live Desk. */
   private canHearLive(): boolean {
     if (!this.opts.live || this.liveFailures >= LIVE_FAILURES) return false;
-    return !this.opts.speech.liveUnavailable(CASCADE_CALLER);
+    return !this.opts.speech.liveUnavailable(CASCADE_CALLER, { streams: true });
   }
 
   /** A live session for the utterance that just started, sent its audio so far (the pre-roll included). */
