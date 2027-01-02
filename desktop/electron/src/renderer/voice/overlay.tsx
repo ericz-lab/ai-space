@@ -5,10 +5,11 @@
  * microphone while a recording runs: 16 kHz through the web panel's own worklet
  * (src/web/voice.ts `captureProcessor`), 100 ms of PCM16 at a time to the main process.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { microphone } from "../mic.ts";
 import { elapsedLabel, METER_BARS, type OverlayView, type ReviewAct, timerWarns } from "../../shared/dictation.ts";
+import type { Piece } from "../../../../../src/web/spoken-edits.ts";
 import type { FloatLook } from "../../shared/panel-look.ts";
 import { wear } from "../wear.ts";
 import "../../../../../src/web/styles.css";
@@ -100,38 +101,84 @@ function Meter({ levels, progress, live }: { levels: number[]; progress: boolean
   );
 }
 
-/** The words with their corrections: struck words are buttons that bring them back. */
-function Corrected({ r }: { r: NonNullable<OverlayView["review"]> }) {
-  const box = useRef<HTMLDivElement>(null);
-  // Of a long text, the part that was corrected last.
-  useLayoutEffect(() => {
-    box.current?.querySelector(".vo-struck:last-of-type")?.scrollIntoView({ block: "nearest" });
-  }, [r.pieces.length]);
+const NEW_MS = 40;
+/** The words as they come: new ones at the end appear one after another, so that a second's worth does not jump in. */
+function Coming({ text, from }: { text: string; from: number }) {
+  const fresh = [...text.slice(from)];
+  const step = Math.min(NEW_MS, 480 / Math.max(1, fresh.length));
   return (
     <>
-      <div className="vo-words vo-corrected" ref={box}>
-        {r.pieces.map((p, i) =>
-          p.struck ? (
-            <button key={i} type="button" className="vo-struck" title={r.undo} aria-label={`${r.undo}: ${p.text}`} onClick={() => api.act({ kind: "toggle", mark: p.mark! })}>
-              <s>{p.text}</s>
-            </button>
-          ) : p.mark !== undefined ? (
-            <mark key={i}>{p.text}</mark>
-          ) : (
-            p.text
-          ),
-        )}
-      </div>
-      {r.off.length > 0 && (
-        <div className="vo-off">
-          {r.off.map((o) => (
-            <button key={o.mark} type="button" className="vo-quiet" title={o.label} aria-label={o.label} onClick={() => api.act({ kind: "toggle", mark: o.mark })}>
-              {o.now ? `${o.old} → ${o.now}` : <s>{o.old}</s>}
-            </button>
-          ))}
-        </div>
-      )}
+      {text.slice(0, from)}
+      {fresh.map((c, i) => (
+        <span key={`${from}-${i}`} className="vo-new" style={{ animationDelay: `${Math.round(i * step)}ms` }}>
+          {c}
+        </span>
+      ))}
     </>
+  );
+}
+
+/** Words that take their correction back when pressed. Not a button element: one is a box of its own, and a struck sentence has to run on over lines. */
+function Press({ className, undo, children }: { className: string; undo: { label: string; title: string; mark: number } | undefined; children: ReactNode }) {
+  if (!undo) return <span className={className}>{children}</span>;
+  return (
+    <span className={`${className} press`} role="button" title={undo.title} aria-label={undo.label} onClick={() => api.act({ kind: "toggle", mark: undo.mark })}>
+      {children}
+    </span>
+  );
+}
+
+/** The words with their corrections, as they are said and afterwards: then struck words are buttons that bring them back. */
+function Words({ pieces, review, dim }: { pieces: Piece[]; review?: OverlayView["review"]; dim: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const all = pieces.map((p) => p.text).join("");
+  // Only words behind those that stood are new: a correction that moves the rest does not draw it again.
+  const was = useRef({ all: "", from: 0 });
+  if (was.current.all !== all) was.current = { all, from: all.startsWith(was.current.all) ? was.current.all.length : all.length };
+  // Of a long text, what is being said; then the part that was corrected last.
+  useLayoutEffect(() => {
+    if (!review) box.current?.scrollTo({ top: box.current.scrollHeight });
+    else box.current?.querySelector(".vo-struck:last-of-type")?.scrollIntoView({ block: "nearest" });
+  }, [all, !review]);
+  let at = 0;
+  return (
+    <div className={`vo-words vo-corrected${dim ? " dim" : ""}`} ref={box}>
+      {pieces.map((p, i) => {
+        const from = at;
+        at += p.text.length;
+        const undo = review && p.mark !== undefined ? { label: `${review.undo}: ${p.text.trim() || "↵"}`, title: review.undo, mark: p.mark } : undefined;
+        if (p.struck)
+          return (
+            <Press key={`s${p.mark}`} className="vo-struck" undo={undo}>
+              <s>{p.text}</s>
+            </Press>
+          );
+        // Nothing was struck for it: the word put in is what is pressed.
+        if (p.added)
+          return (
+            <Press key={`n${p.mark}`} className="vo-added" undo={undo}>
+              <mark>{p.text.trim() ? p.text : "↵"}</mark>
+              {!p.text.trim() && p.text}
+            </Press>
+          );
+        if (p.mark !== undefined) return <mark key={`n${p.mark}`}>{p.text}</mark>;
+        return <Coming key={`t${i}`} text={p.text} from={Math.min(p.text.length, Math.max(0, was.current.from - from))} />;
+      })}
+    </div>
+  );
+}
+
+/** What the person had back, which can be corrected after all. */
+function Off({ r }: { r: NonNullable<OverlayView["review"]> }) {
+  if (!r.off.length) return null;
+  return (
+    <div className="vo-off">
+      {r.off.map((o) => (
+        <button key={o.mark} type="button" className="vo-quiet" title={o.label} aria-label={o.label} onClick={() => api.act({ kind: "toggle", mark: o.mark })}>
+          {!o.old ? `+ ${o.now}` : o.now ? `${o.old} → ${o.now}` : <s>{o.old}</s>}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -156,7 +203,8 @@ function Card({ v }: { v: OverlayView }) {
         {v.space && <span className="vo-space">{v.space}</span>}
         {v.startedAt !== undefined && <Elapsed since={v.startedAt} max={v.maxSeconds} />}
       </header>
-      {review ? <Corrected r={review} /> : <p className={`vo-words${v.placeholder ? " placeholder" : ""}${v.dim ? " dim" : ""}${result ? " result" : ""}`}>{v.words}</p>}
+      {review || v.live ? <Words pieces={review?.pieces ?? v.live!} review={review} dim={v.dim} /> : <p className={`vo-words${v.placeholder ? " placeholder" : ""}${v.dim ? " dim" : ""}${result ? " result" : ""}`}>{v.words}</p>}
+      {review && <Off r={review} />}
       {!result && (
         <footer className="vo-foot">
           {review ? review.checking && <Meter levels={[]} progress live={false} /> : <Meter levels={v.levels} progress={v.progress} live={listening} />}

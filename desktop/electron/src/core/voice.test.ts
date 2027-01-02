@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   BYTES_PER_SECOND, FRAME_BYTES, LiveSession, MAX_BACKLOG_BYTES, MAX_SECONDS, PcmFrames, type VoiceFailure, type VoiceIO, VoiceTranscript, canTranscribe,
-  decodeVoiceEvent, startMessage, tidy, uploadFields, voiceCode, voiceSetting, wav,
+  decodeVoiceEvent, startMessage, uploadFields, voiceCode, voiceSetting, wav,
 } from "./voice.ts";
+import { tidy } from "../../../../src/web/spoken-words.ts";
 
 describe("voice language (the web's voiceLanguage)", () => {
   test("same as the app by default, its primary subtag when it is one of the four", () => {

@@ -12,15 +12,27 @@
 
 /** `fix`: said again. `replace`: asked for by name. `delete`: taken back. `spell`: spelled out. `char`: which character it is. */
 export const KINDS = ["fix", "replace", "delete", "spell", "char"] as const;
-export type Kind = (typeof KINDS)[number];
+/** `insert`: put in where nothing was, a word or a line break; its `old` is empty. */
+export type Kind = (typeof KINDS)[number] | "insert";
 /** A correction as words of the text: `said` asked for `old` to become `now`. */
-export type Said = { kind: Kind; old: string; now: string; said: string };
+export type Said = { kind: (typeof KINDS)[number]; old: string; now: string; said: string };
 /** `at`: where `now` stands in the text, or `old` while it is off. `asks`: the words that asked for it, and where they belong. */
 export type Mark = { kind: Kind; on: boolean; at: number; old: string; now: string; asks: { at: number; said: string }[] };
 export type Doc = { text: string; marks: Mark[] };
 
-/** Where a correction is in a text: `old` at `at`, the words that asked for it from `from` to `to`. */
-type Found = { kind: Kind; at: number; old: string; now: string; from: number; to: number };
+/**
+ * The kinds of things understood. `again`: said again ("no, 4"; "not A but B"); `spelled`: a word letter by letter;
+ * `named`: 把小王改成小李; `back`: a sentence or more deleted; `character`: 弓长张; `form`: new lines, signs, capitals;
+ * `added`: a word put in; `undone`: corrections taken back by a word.
+ */
+export const RULES = ["again", "spelled", "named", "back", "character", "form", "added", "undone"] as const;
+type Rule = (typeof RULES)[number];
+/** Those in use. The others work and are tested, but what people say is too often heard as one of them. */
+const KEPT: readonly Rule[] = ["again", "spelled"];
+const RULE_OF: Record<(typeof KINDS)[number], Rule> = { fix: "again", spell: "spelled", replace: "named", delete: "back", char: "character" };
+
+/** Where a correction is in a text: `old` at `at`, the words that asked for it from `from` to `to`. `exact`: with the stops around them as they are. `undo`: how many corrections are taken back. */
+type Found = { kind: Kind; at: number; old: string; now: string; from: number; to: number; exact?: true; undo?: number };
 
 /* ---------------------------------------------------------------- the marks */
 
@@ -82,7 +94,7 @@ export function toggle(doc: Doc, i: number): Doc {
 export const asSaid = (doc: Doc): Doc => doc.marks.reduce((d, m, i) => (m.on ? toggle(d, i) : d), doc);
 
 /** A text as a page draws it: what stands, and before a corrected word the one it took the place of. */
-export type Piece = { text: string; mark?: number; struck?: boolean };
+export type Piece = { text: string; mark?: number; struck?: boolean; /** Nothing stood there before. */ added?: boolean };
 export function pieces(doc: Doc): Piece[] {
   const on = doc.marks.map((m, i) => ({ m, i })).filter(({ m }) => m.on).sort((a, b) => a.m.at - b.m.at || a.i - b.i);
   const out: Piece[] = [];
@@ -90,8 +102,8 @@ export function pieces(doc: Doc): Piece[] {
   for (const { m, i } of on) {
     if (m.at < at) continue;
     if (m.at > at) out.push({ text: doc.text.slice(at, m.at) });
-    out.push({ text: m.old, mark: i, struck: true });
-    if (m.now) out.push({ text: m.now, mark: i });
+    if (m.old) out.push({ text: m.old, mark: i, struck: true });
+    if (m.now) out.push({ text: m.now, mark: i, ...(m.old ? {} : { added: true }) });
     at = m.at + m.now.length;
   }
   if (at < doc.text.length) out.push({ text: doc.text.slice(at) });
@@ -285,6 +297,8 @@ function instead(text: string, before: number, start: number): { at: number; old
   return align(text, from, before, start, clause);
 }
 
+const NUMBER = /^(?:\d+|[零〇一二两三四五六七八九十百])$/u;
+
 /** The clause begins with words that were said before: what follows them there is what it changes ("to Rome, no, to Milan"). */
 function align(text: string, from: number, before: number, start: number, clause: string): { at: number; old: string; now: string; to: number } | null {
   const now = tokens(clause);
@@ -307,38 +321,77 @@ function align(text: string, from: number, before: number, start: number, clause
   if (!a.length || !b.length || a.length > 8 || (a.length !== b.length && !(best.n > 1 && tail > 0))) return null;
   // One character says little: the word it is in, as far as both have it.
   const one = a.length === 1 && b.length === 1;
-  const wide = one && /\p{sc=Han}/u.test(a[0]!.text + b[0]!.text);
+  const numbers = one && NUMBER.test(a[0]!.text) && NUMBER.test(b[0]!.text);
+  const wide = one && !numbers && /\p{sc=Han}/u.test(a[0]!.text + b[0]!.text);
   const first = wide ? past[best.at + best.n - 1]! : a[0]!;
   const begin = wide ? now[best.n - 1]! : b[0]!;
   // A number with what it counts.
-  const unit = one && tail > 0 && /^\d+$/.test(a[0]!.text) && /^\d+$/.test(b[0]!.text) && /\p{sc=Han}/u.test(mine[b.length]!.text) ? 1 : 0;
+  const unit = numbers && tail > 0 && /\p{sc=Han}/u.test(mine[b.length]!.text) ? 1 : 0;
   return { at: from + first.at, old: text.slice(from + first.at, from + a.at(-1)!.to + unit), now: clause.slice(begin.at, b.at(-1)!.to + unit), to: start + clause.length };
 }
 
+const COUNTS: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+const countOf = (s: string | undefined) => (s ? (COUNTS[s] ?? (Number(s) || 1)) : 1);
+/** "The last", said of a sentence, a part of one, or characters; and that it goes. */
+const LAST = "(?:(?:最后面?|刚才|刚刚|上面?|前面|后面)的?(?:我?说的)?(?:这|那)?)+";
+const SOME = "(\\d|[一二两三四五六七八九十])?";
+const GONE = "(?:都|也|就|给我|全部?)*(?:不要了?|不算了?|删掉|删除|删了|删|去掉|划掉|撤回|撤销|作废)了?(?:吧)?";
+const GO = "(?:请|帮我|给我|麻烦)?(?:删掉|删除|删了|删|去掉|划掉|撤回|撤销|不要)";
+const lines = (what: string) => new RegExp(`(?:^|[${STOP}]|\\.(?=\\s))\\s*(?:算了[，,、\\s]*)?(?:(?:把|将)?(?:${what.replace("#", SOME)})${GONE}|${GO}(?:${what.replace("#", SOME)})(?:吧)?)(?=[${STOP}.]|$)`, "giu");
 const LINES = {
-  /** The last part of the sentence, up to the comma before it. */
-  part: new RegExp(`(?:^|[${STOP}])\\s*(?:算了[，,、\\s]*)?(?:(?:后|最后|刚才那?|刚刚那?|上|前|这)半?(?:一)?半句话?)(?:都)?(?:不要了?|删掉|删了|去掉|不算)了?(?=[${STOP}.]|$)`, "giu"),
-  /** The whole sentence before. */
-  sentence: new RegExp(`(?:^|[${STOP}]|\\.(?=\\s))\\s*(?:(?:算了[，,、\\s]*)?(?:最后|刚才|刚刚|上|前|前面|这|那)+(?:说的)?(?:那|这)?(?:一)?句话?(?:都)?(?:不要了?|删掉|删了|去掉|不算)了?|(?:scratch|strike|delete) that)(?=[${STOP}.]|$)`, "giu"),
+  /** So many characters at the end. */
+  characters: lines(`${LAST}#个字`),
+  /** The sentence up to its first comma. */
+  first: lines("前面?(?:那|这)?(?:一)?半句话?"),
+  /** The last part of the sentence, from the comma before it. */
+  part: lines(`(?:后|${LAST})面?(?:一)?半(?:一)?句话?`),
+  /** Whole sentences. */
+  sentence: lines(`${LAST}#句话?`),
+  /** Everything said. */
+  all: new RegExp(`(?:^|[${STOP}])\\s*(?:算了[，,、\\s]*)?(?:(?:把|将)?(?:前面|刚才|刚刚|上面|之前)(?:我?说的)(?:话|这些|那些)?(?:全部?|都)(?:不要了?|不算了?|删掉|删了|去掉|作废|清空)|(?:(?:全部清空|全部重来)[，,\\s]*)?我?(?:重新说|重说)(?:一遍|一次)?|全部清空|全部重来)(?=[${STOP}.]|$)`, "giu"),
+  english: /(?:^|[,;!?\n]|\.(?=\s))\s*(?:scratch|strike|delete) that(?=[,.;!?]|$)/giu,
 };
 const SENTENCE = /[。！!？?\n]|\.(?=\s)/gu;
 
-/** "Not that": the words before it are taken back. */
-function takenBack(text: string, from: number): Found | null {
-  const found = (["part", "sentence"] as const).flatMap((what) => matches(LINES[what], text).map((m) => ({ ...m, what }))).filter((m) => m.at + 1 >= from && m.at > 0).sort((a, b) => a.at - b.at)[0];
+/** Whether words begin by taking a sentence back: what was said before them was one, however short. */
+export const takesBack = (text: string, rules: readonly Rule[] = KEPT): number => (rules.includes("back") ? (matches(LINES.sentence, text)[0]?.at ?? -1) : -1);
+
+/** "Not that": the words before it are taken back. `start`: where the spoken part begins. */
+function takenBack(text: string, from: number, start: number): Found | null {
+  const found = (Object.keys(LINES) as (keyof typeof LINES)[]).flatMap((what) => matches(LINES[what], text).map((m) => ({ ...m, what }))).filter((m) => m.at + 1 >= from && m.at > 0).sort((a, b) => a.at - b.at)[0];
   if (!found) return null;
+  const { what } = found;
   const before = text.slice(0, found.at);
-  const ends = found.what === "part" ? matches(new RegExp(`[${STOP}]`, "gu"), before) : matches(SENTENCE, before);
-  const last = ends.at(-1);
-  // A comma goes with the part behind it; a full stop stays with its sentence.
-  const at = !last ? 0 : found.what === "part" && !/[。！!？?\n]/u.test(last.text) ? last.at : last.at + last.text.length;
-  const old = before.slice(at);
-  const lead = old.length - old.trimStart().length;
-  if (!old.trim()) return null;
-  return { kind: "delete", at: at + lead, old: old.slice(lead), now: "", from: found.at, to: found.at + found.text.length };
+  const made = (at: number, to = found.at): Found | null => {
+    const old = text.slice(at, to);
+    const lead = old.length - old.trimStart().length;
+    return old.trim() ? { kind: "delete", at: at + lead, old: old.slice(lead), now: "", from: found.at, to: found.at + found.text.length } : null;
+  };
+  if (what === "all") return made(Math.min(start, found.at));
+  const ends = matches(SENTENCE, before).map((m) => m.at + m.text.length);
+  if (what === "characters") {
+    const n = countOf(found.groups.slice(1).find(Boolean));
+    const last = tokens(before).slice(-n)[0];
+    return last ? made(last.at) : null;
+  }
+  if (what === "first") {
+    const at = ends.at(-1) ?? 0;
+    const comma = before.slice(at).search(/[，,；;]/u);
+    return comma < 0 ? null : made(at, at + comma + 1);
+  }
+  const part = () => {
+    const last = matches(new RegExp(`[${STOP}]`, "gu"), before).at(-1);
+    // A comma goes with the part behind it; a full stop stays with its sentence.
+    return made(!last ? 0 : /[。！!？?\n]/u.test(last.text) ? last.at + last.text.length : last.at);
+  };
+  if (what === "part") return part();
+  const n = countOf(found.groups.slice(1).find(Boolean));
+  // "The last one" of several that are parted by commas only.
+  if (!ends.length && n === 1 && /最后|[上后]/u.test(found.text)) return part();
+  return made(ends.at(-n) ?? 0);
 }
 
-const LETTER = "[A-Za-z](?![A-Za-z])";
+const LETTER = "(?:大写的?|小写的?)?\\s*[A-Za-z](?![A-Za-z])";
 const ASKS = "(?:(?:是|就是|应该是|拼写是|拼作|拼成|拼出来是|写作|spelled|spelled as|that's)\\s*)";
 const JOIN = "\\s*(?:空格|横杠|减号|连字符)\\s*";
 const SPELLED = [
@@ -358,6 +411,8 @@ function distance(a: string, b: string): number {
   }
   return row[b.length]!;
 }
+/** "把 cloud 改成", "cloud 应该是", before the letters: the word is named once more. */
+const MEANT = /(?:把|将)?\s*([A-Za-z][A-Za-z0-9]*(?:[ -][A-Za-z][A-Za-z0-9]*){0,2})\s*(?:这个词|这个单词)?\s*(?:改成|改为|换成|应该是|应该写成|应该拼成|写成|拼写是|拼成|拼作|的拼写是|是)?[，,：:\s]*$/iu;
 const letters = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** Letters one by one after a word that sounds like them. */
@@ -365,8 +420,15 @@ function spelled(text: string, from: number): Found | null {
   const all = SPELLED.flatMap((re) => matches(re, text)).sort((a, b) => a.at - b.at || b.text.length - a.text.length);
   for (const m of all) {
     if (m.at + 1 < from) continue;
-    let now = m.groups[1]!.trim().split(/(\s*(?:空格|横杠|减号|连字符)\s*)/u).map((x, i) => (i % 2 ? (x.includes("空格") ? " " : "-") : x.replace(/[\s,，、.·-]+/gu, ""))).join("");
-    const before = text.slice(0, m.at);
+    let now = m.groups[1]!.trim().split(/(\s*(?:空格|横杠|减号|连字符)\s*)/u).map((x, i) => (i % 2 ? (x.includes("空格") ? " " : "-") : x.replace(/[\s,，、.·-]+|[大小]写的?/gu, ""))).join("");
+    let start = m.at;
+    const meant = MEANT.exec(text.slice(0, m.at + m.text.length - m.groups[1]!.length));
+    if (meant && new RegExp(`^(?:把|将)|(?:改成|改为|换成|应该|写成|拼|是)[^A-Za-z]*$`, "u").test(meant[0].trim()) && new RegExp(`(?:^|[${STOP}])\\s*$`, "u").test(text.slice(0, meant.index))) {
+      // Named here for the first time, it is something to be done, not a word to be corrected.
+      if (!text.slice(0, meant.index).toLowerCase().includes(meant[1]!.toLowerCase())) continue;
+      start = new RegExp(`[${STOP}\\s]*$`, "u").exec(text.slice(0, meant.index))!.index;
+    }
+    const before = text.slice(0, start);
     const words = matches(/[A-Za-z][A-Za-z0-9]*/g, before.slice(-BACK)).slice(-4);
     const base = Math.max(0, before.length - BACK);
     let best: { at: number; old: string; d: number } | null = null;
@@ -385,10 +447,11 @@ function spelled(text: string, from: number): Found | null {
     const more = text.slice(to).match(/^[\s,，]*([A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)?)(?=[^A-Za-z0-9]|$)/)?.[0];
     if (more && [letters(best.old), letters(now)].includes(letters(more))) to += more.length;
     // It was written right already: the letters are only said, not meant to be read.
-    if (best.d === 0) return { kind: "delete", at: m.at, old: text.slice(m.at, to), now: "", from: to, to };
+    if (best.d === 0) return { kind: "delete", at: start, old: text.slice(start, to), now: "", from: to, to };
     // Letters are often written as capitals; the word they spell is none for that.
     if (now.length > 4 && now === now.toUpperCase() && best.old !== best.old.toUpperCase()) now = now.toLowerCase();
-    return { kind: "spell", at: best.at, old: best.old, now, from: m.at, to };
+    if (/^[A-Z][a-z]/.test(best.old) && now === now.toLowerCase()) now = now[0]!.toUpperCase() + now.slice(1);
+    return { kind: "spell", at: best.at, old: best.old, now, from: start, to };
   }
   return null;
 }
@@ -396,8 +459,15 @@ function spelled(text: string, from: number): Found | null {
 /** "Change the 3 o'clock I said to 4": only what points back at the words, since "change X to Y" is also what people ask an agent to do. */
 const NAMED = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*把(?:前面|刚才|刚刚|上面|之前)(?:我?说的|写的|那个|的)*([^${STOP}]{1,24}?)(?:改成|改为|换成|替换成)([^${STOP}]{1,24})`, "gu");
 const NOT_BUT = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*不是([^${STOP}]{1,16})[，,、\\s]*(?:而是|是|应该是)([^${STOP}]{1,16})`, "gu");
-function named(text: string, from: number): Found | null {
-  const all = [...matches(NAMED, text).map((m) => ({ ...m, sure: true })), ...matches(NOT_BUT, text).map((m) => ({ ...m, sure: false }))].filter((m) => m.at + 1 >= from).sort((a, b) => a.at - b.at);
+/** Without that pointing back it is plain only for a person or a time: a colour or a title is more likely work to be done. */
+const PLAIN = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:把|将)?([^${STOP}]{1,12}?)(?:应该)?(?:改成|改为|换成|替换成)([^${STOP}]{1,12})`, "gu");
+const FAMILY = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤";
+const PERSON = new RegExp(`^(?:[小老阿][${FAMILY}]|[${FAMILY}](?:总|老师|经理|医生|律师|哥|姐|工|主任|教授|同学|先生|女士))$`, "u");
+const isTime = (s: string) => times(s).some((w) => w.at === 0 && w.text === s);
+const alikeKind = (a: string, b: string) => (PERSON.test(a) && PERSON.test(b)) || (isTime(a) && isTime(b));
+function named(text: string, from: number, rules: readonly Rule[]): Found | null {
+  const byName = rules.includes("named") ? [...matches(NAMED, text), ...matches(PLAIN, text).filter((m) => alikeKind(m.groups[1]!.trim(), bare(m.groups[2]!)))] : [];
+  const all = [...byName.map((m) => ({ ...m, sure: true })), ...matches(NOT_BUT, text).map((m) => ({ ...m, sure: false }))].filter((m) => m.at + 1 >= from).sort((a, b) => a.at - b.at);
   for (const m of all) {
     const old = m.groups[1]!.trim();
     const now = bare(m.groups[2]!);
@@ -408,6 +478,124 @@ function named(text: string, from: number): Found | null {
     if (m.sure || alike) return { kind: "replace", at, old, now, from: m.at, to: m.at + m.text.length - (m.groups[2]!.length - now.length) };
   }
   return null;
+}
+
+const ALONE = (what: string) => new RegExp(`(^|[${STOP}.]?\\s*)(?:${what})(?:[${STOP}.]+\\s*|$)`, "gu");
+/** At the start of a clause: behind a stop, or a line of its own. */
+const opens = (m: { at: number; groups: RegExpExecArray | RegExpMatchArray }) => m.at === 0 || /[^\s]/u.test(m.groups[1]!) || /\n/u.test(m.groups[1]!);
+const BREAKS = ALONE("(?:另起|新起|换|新的?)(?:一)?(行|段)|(空一行)|(新段落)");
+/** Said without a pause before it, a new line is plain only when the next point of a list follows: 改标题换行，第二点. */
+const RUN_ON = new RegExp(`(?:另起一|换一?)(行|段)[${STOP}\\s]*(?=第[\\d一二三四五六七八九十]|其次|另外)`, "gu");
+const SIGNS: Record<string, string> = { 句号: "。", 逗号: "，", 问号: "？", 感叹号: "！", 叹号: "！", 冒号: "：", 分号: "；", 顿号: "、", 省略号: "……", 破折号: "——" };
+const SIGN = ALONE(`(?:这里|后面|最后|末尾)?(?:加上?|打上?|用)?(?:一?个)?(${Object.keys(SIGNS).join("|")})`);
+const QUOTED = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:给|把|将)?([^${STOP}]{1,16}?)(?:这个词|这几个字|两个字)?(?:要|都)?(?:加上?|打上?|用)(?:一?个)?(?:双)?(引号|书名号|括号)(?:引起来|括起来)?`, "gu");
+const AROUND: Record<string, [string, string]> = { 引号: ["“", "”"], 书名号: ["《", "》"], 括号: ["（", "）"] };
+const CASE = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:把|将)?\\s*([A-Za-z][A-Za-z0-9 -]*?)?\\s*(?:要|应该|是|用|改成|全部|全都|都)*(首字母)?(?:要|应该|是|用|改成|全部|全都|都)*(大写|小写)(?:字母)?的?(?=[${STOP}.]|$)`, "gu");
+
+/** How it is set: a new line, a sign, quotation marks, capitals. */
+function form(text: string, from: number): Found | null {
+  const found: Found[] = [];
+  for (const m of matches(BREAKS, text)) {
+    // At the very end it may as well be what is to be done.
+    if (m.at + 1 < from || !opens(m) || m.at === 0 || m.at + m.text.length >= text.length) continue;
+    const lead = m.groups[1]!;
+    const keep = /^[。！!？?：:.]/u.test(lead) ? 1 : 0;
+    found.push({ kind: "insert", at: m.at + keep, old: "", now: m.groups[2] === "段" || m.groups[3] || m.groups[4] ? "\n\n" : "\n", from: m.at + keep, to: m.at + m.text.length, exact: true });
+  }
+  for (const m of matches(RUN_ON, text)) {
+    if (m.at + 1 < from) continue;
+    found.push({ kind: "insert", at: m.at, old: "", now: m.groups[1] === "段" ? "\n\n" : "\n", from: m.at, to: m.at + m.text.length, exact: true });
+  }
+  for (const m of matches(SIGN, text)) {
+    if (m.at + 1 < from || !opens(m) || m.at === 0) continue;
+    found.push({ kind: "insert", at: m.at, old: "", now: SIGNS[m.groups[2]!]!, from: m.at, to: m.at + m.text.length, exact: true });
+  }
+  for (const m of matches(QUOTED, text)) {
+    const old = m.groups[1]!.trim();
+    const at = text.lastIndexOf(old, m.at - old.length);
+    if (m.at + 1 < from || !old || at < 0 || at + old.length > m.at) continue;
+    found.push({ kind: "replace", at, old, now: AROUND[m.groups[2]!]!.join(old), from: m.at, to: m.at + m.text.length });
+  }
+  for (const m of matches(CASE, text)) {
+    const before = text.slice(0, m.at);
+    // Without naming it: the one word in letters of the clause before.
+    const last = before.slice(Math.max(...[...STOP].map((c) => before.lastIndexOf(c))) + 1).match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z][A-Za-z0-9]*)*/g) ?? [];
+    const old = m.groups[1]?.trim() || (last.length === 1 ? last[0] : undefined);
+    const at = old ? before.toLowerCase().lastIndexOf(old.toLowerCase()) : -1;
+    if (m.at + 1 < from || !old || at < 0) continue;
+    const was = before.slice(at, at + old.length);
+    const upper = m.groups[3] === "大写";
+    const now = m.groups[2] ? was.replace(/[A-Za-z]+/g, (w) => (upper ? w[0]!.toUpperCase() : w[0]!.toLowerCase()) + w.slice(1)) : upper ? was.toUpperCase() : was.toLowerCase();
+    const to = m.at + m.text.length;
+    found.push(now === was ? { kind: "delete", at: m.at, old: m.text, now: "", from: to, to } : { kind: "replace", at, old: was, now, from: m.at, to });
+  }
+  return found.sort((a, b) => a.from - b.from)[0] ?? null;
+}
+
+const PUT = "(?:再)?(?:加上|加个|加|补上|补充|插入)(?:一个)?";
+const BESIDE = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*在?([^${STOP}]{1,12}?)的?(前面|之前|后面|之后)${PUT}([^${STOP}]{1,12})`, "gu");
+const AHEAD = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*在?(?:最|句子)?(?:前面|开头)${PUT}([^${STOP}]{1,12})`, "gu");
+/** Something more beside a word said before. Plain for a person beside a person, and a time beside or before the rest. */
+function added(text: string, from: number): Found | null {
+  const found: Found[] = [];
+  for (const m of matches(BESIDE, text)) {
+    const word = m.groups[1]!.trim();
+    const more = bare(m.groups[3]!);
+    const at = text.lastIndexOf(word, m.at - word.length);
+    if (m.at + 1 < from || at < 0 || at + word.length > m.at || !alikeKind(word, more)) continue;
+    const people = PERSON.test(word);
+    const ahead = /^前|前$/u.test(m.groups[2]!);
+    found.push({ kind: "insert", at: ahead ? at : at + word.length, old: "", now: !people ? more : ahead ? `${more}、` : `、${more}`, from: m.at, to: m.at + m.text.length });
+  }
+  for (const m of matches(AHEAD, text)) {
+    const more = bare(m.groups[1]!);
+    if (m.at + 1 < from || m.at === 0 || !isTime(more)) continue;
+    const before = text.slice(0, m.at);
+    const last = matches(SENTENCE, before).at(-1);
+    found.push({ kind: "insert", at: last ? last.at + last.text.length : 0, old: "", now: more, from: m.at, to: m.at + m.text.length });
+  }
+  return found.sort((a, b) => a.from - b.from)[0] ?? null;
+}
+
+/** How people say which character of a name they mean, and what a recognizer writes for it instead. */
+const SURNAMES: Record<string, string> = { 弓长张: "章", 立早章: "张", 木子李: "黎理里", 双木林: "临琳", 口天吴: "武伍邬", 耳东陈: "程成", 禾呈程: "陈成", 双人徐: "许", 言午许: "徐", 草头黄: "王皇", 三横王: "黄汪", 人可何: "和贺", 古月胡: "湖", 走肖赵: "照", 文刀刘: "柳", 木易杨: "羊洋阳" };
+/** A recognizer may write the last of the three as one that sounds like it as well: 立早张. */
+const SURNAME = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:是)?(${Object.entries(SURNAMES).map(([k, like]) => `${k.slice(0, 2)}[${k[2]}${like}]`).join("|")})的?\\p{sc=Han}?(?=[${STOP}.]|$)`, "gu");
+const WHICH = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:不是(\\p{sc=Han}{2,4})的(\\p{sc=Han})[，,、\\s]*(?:而)?)?是?(\\p{sc=Han}{2,4})的(\\p{sc=Han})(?=[${STOP}.]|$)`, "gu");
+/** "弓长张", "不是权利的利，是力量的力", "伟大的伟": which character is meant. One that is written already is only said. */
+function character(text: string, from: number): Found | null {
+  const found: Found[] = [];
+  const said = (m: { at: number; text: string }, now: string, wrong: string): void => {
+    if (m.at + 1 < from || m.at === 0) return;
+    const before = text.slice(0, m.at);
+    const to = m.at + m.text.length;
+    const at = Math.max(...[...wrong].map((c) => before.lastIndexOf(c)));
+    if (at >= 0 && at > before.lastIndexOf(now)) found.push({ kind: "char", at, old: before[at]!, now, from: m.at, to });
+    else if (before.includes(now)) found.push({ kind: "delete", at: m.at, old: m.text, now: "", from: to, to });
+  };
+  for (const m of matches(SURNAME, text)) {
+    // The rest of the name said so as well, and right already: 弓长张，伟大的伟.
+    let more = m.text;
+    for (const next of matches(WHICH, text.slice(m.at + more.length))) {
+      if (text.slice(m.at, m.at + more.length + next.at).length !== more.length || next.groups[2] || !next.groups[3]!.includes(next.groups[4]!) || !text.slice(0, m.at).includes(next.groups[4]!)) break;
+      more += next.text;
+    }
+    const key = Object.keys(SURNAMES).find((k) => m.groups[1]!.startsWith(k.slice(0, 2)))!;
+    said({ at: m.at, text: more }, key.at(-1)!, SURNAMES[key]!);
+  }
+  for (const m of matches(WHICH, text)) {
+    const [, notIn, not, isIn, is] = m.groups;
+    if (isIn!.includes(is!) && (!not || notIn!.includes(not))) said(m, is!, not ?? "");
+  }
+  return found.sort((a, b) => a.from - b.from)[0] ?? null;
+}
+
+const UNDO = new RegExp(`(?:^|[${STOP}])[${STOP}\\s]*(?:(撤销|撤回)(?:一下)?(?:(?:刚才|刚刚|上一?[个次步]?)的?(?:那个|这个)?(?:修改|改动|操作)?)?|((?:全部|都)(?:用|恢复成?|改回)原话|(?:撤销|撤回|恢复)(?:全部|所有)的?(?:修改|改动)?))(?=[${STOP}.]|$)`, "gu");
+/** Corrections taken back by a word: the last one before it, or all. */
+function undone(doc: Doc, from: number): Found | null {
+  const on = doc.marks.some((m) => m.on);
+  const m = matches(UNDO, doc.text).find((x) => x.at + 1 >= from && x.at > 0);
+  return m && on ? { kind: "delete", at: m.at, old: m.text, now: "", from: m.at + m.text.length, to: m.at + m.text.length, undo: m.groups[2] ? Number.POSITIVE_INFINITY : 1 } : null;
 }
 
 function again(text: string, from: number): Found | null {
@@ -430,6 +618,13 @@ export function find(text: string, s: Said, from = 0): Found | null {
   if (at < 0 || at + s.old.length > start) return null;
   const flat = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const said = flat(s.said);
+  // The same word with more beside it: only that is put in.
+  if (s.kind !== "delete" && s.now.includes(s.old)) {
+    const ahead = s.now.endsWith(s.old);
+    const more = ahead ? s.now.slice(0, -s.old.length) : s.now.startsWith(s.old) ? s.now.slice(s.old.length) : "";
+    const word_ = flat(more).replace(/^[和与跟及]|[和与跟及]$/gu, "");
+    return word_ && said.includes(word_) ? { kind: "insert", at: ahead ? at : at + s.old.length, old: "", now: more, from: start, to: start + s.said.length } : null;
+  }
   const grounded = s.kind === "delete" ? s.now === "" : s.kind === "char" ? [...flat(s.now)].every((c) => said.includes(c) || s.old.includes(c)) : said.includes(flat(s.now));
   if (!grounded || (s.kind !== "delete" && !flat(s.now))) return null;
   return { kind: s.kind, at, old: s.old, now: s.now, from: start, to: start + s.said.length };
@@ -437,14 +632,16 @@ export function find(text: string, s: Said, from = 0): Found | null {
 
 /** The marks around the words that asked go with them, so that what is left reads on. */
 function tidy(text: string, f: Found): Found {
+  if (f.exact) return f;
   const lead = new RegExp(`[${STOP}.\\s]*$`, "u").exec(text.slice(f.at + f.old.length, f.from))?.[0].length ?? 0;
   let from = f.from - lead;
   const open = new RegExp(`^[${STOP}.\\s]*`, "u").exec(text.slice(from, f.to))![0];
   // Nothing behind it: the sentence before keeps the stop it had.
   const stop = open.match(/^\s*[。！!？?.]/u)?.[0];
-  if (f.to >= text.length && stop && f.kind !== "delete") from += stop.length;
+  const beside = f.kind === "delete" && f.at + f.old.length >= from;
+  if (f.to >= text.length && stop && !beside) from += stop.length;
   // A whole sentence that is gone leaves no stop of its own.
-  const whole = f.kind === "delete" && new RegExp("(?:^|[。！!？?\\n.])\\s*$", "u").test(text.slice(0, f.at));
+  const whole = beside && new RegExp("(?:^|[。！!？?\\n.])\\s*$", "u").test(text.slice(0, f.at));
   const close = whole ? new RegExp(`^[${STOP}.]?\\s*`, "u").exec(text.slice(f.to))![0].length : 0;
   return { ...f, from, to: f.to + close };
 }
@@ -455,22 +652,37 @@ const isOwn = (doc: Doc, f: Found) =>
 
 /**
  * A text with the corrections said in it made. `from`: only what is asked for from here on, which is the part that was
- * spoken. `named`: those a model found. `later`: as many characters at the end may still change, and ask for nothing yet.
+ * spoken. `named`: those a model found. `live`: more is being said, so the last words may still change: one thing said
+ * instead of another is made at once and grows with them; to take words back, or spell one, they must be over.
+ * `rules`: what is understood.
  */
-export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc {
+export function correct(doc: Doc, from = 0, named_: Said[] = [], live = false, rules: readonly Rule[] = KEPT): Doc {
+  const on = (rule: Rule, find_: () => Found | null) => (rules.includes(rule) ? find_() : null);
   let now = doc;
   let at = from;
   for (let n = 0; n < 40; n++) {
     const text = now.text;
     const inOwn = (f: Found) => isOwn(now, f);
-    const all = [named(text, at), takenBack(text, at), again(text, at), spelled(text, at), ...named_.map((s) => find(text, s, at))].filter((f): f is Found => !!f);
-    const open = all.map((f) => tidy(text, f)).filter((f) => f.from < text.length - later || !later).sort((a, b) => a.from - b.from || b.to - a.to);
+    const all = [on("again", () => named(text, at, rules)), on("back", () => takenBack(text, at, from)), on("again", () => again(text, at)), on("spelled", () => spelled(text, at)), on("character", () => character(text, at)), on("form", () => form(text, at)), on("added", () => added(text, at)), on("undone", () => undone(now, at)), ...named_.filter((s) => rules.includes(RULE_OF[s.kind])).map((s) => find(text, s, at))].filter((f): f is Found => !!f);
+    const open = all.map((f) => tidy(text, f)).filter((f) => !live || f.kind === "fix" || /[\p{L}\p{N}]/u.test(text.slice(f.to))).sort((a, b) => a.from - b.from || b.to - a.to);
     const next = open.find((f) => !inOwn(f));
     if (!next) {
       // What the person took their words back from stays theirs: on behind it.
       const own = open[0];
       if (!own) return now;
       at = own.to;
+      continue;
+    }
+    if (next.undo) {
+      const was = now.text.length;
+      for (let n_ = next.undo; n_ > 0; n_--) {
+        const last = now.marks.findLastIndex((m) => m.on);
+        if (last < 0) break;
+        now = toggle(now, last);
+      }
+      const by = now.text.length - was;
+      now = apply(now, { ...next, at: next.at + by, from: next.from + by, to: next.to + by });
+      at = next.from + by - next.old.length;
       continue;
     }
     now = apply(now, next);
@@ -481,28 +693,32 @@ export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc
 
 /** One correction that was named later, when the person may have written since. */
 export const correctNamed = (doc: Doc, said: Said[]): Doc =>
-  said.reduce((d, s) => {
+  said.filter((s) => KEPT.includes(RULE_OF[s.kind])).reduce((d, s) => {
     const f = find(d.text, s);
     return f && !isOwn(d, f) ? apply(d, tidy(d.text, f)) : d;
   }, doc);
 
-const HINTS = [
-  /不对|说错|错了|口误|更正|纠正|应该是|我是说/u,
-  /不是[^，。,.]{1,16}[，,]?\s*(?:而是|是)/u,
-  /(?:改成|改为|换成|替换成)/u,
-  /(?:算了|不要了?|删掉|删了|去掉|不算)(?=[，。,.！!\s]|$)/u,
-  /拼写|拼作|拼成|字母/u,
-  new RegExp(`(?:^|[^A-Za-z])${LETTER}(?:[\\s,，、.·-]+${LETTER}){2,}`, "u"),
+const HINTS: [Rule, RegExp][] = [
+  // At the start of a clause: 这个方案不对 and 这应该是前端的问题 correct nothing.
+  ["again", /(?:^|[，。,.;；、！!？?…\s啊哦噢呃])(?:不对|我?说错|错了|口误|更正|纠正|应该是|我是说)/u],
+  ["again", /(?:^|[，。,.;；、！!？?…])\s*不是[^，。,.]{1,16}[，,]?\s*(?:而是|是)/u],
+  ["again", /[,.;!?]\s*(?:no|sorry|actually|i mean|correction|make that|wait)(?=[\s,.]|$)/iu],
+  ["spelled", /拼写|拼作|拼成|字母|(?:^|[\s,.])spelled(?=[\s,.]|$)/iu],
+  ["spelled", new RegExp(`(?:^|[^A-Za-z])${LETTER}(?:[\\s,，、.·-]+${LETTER}){2,}`, "u")],
+  ["named", /(?:改成|改为|换成|替换成)/u],
+  ["back", /(?:算了|不要了?|删掉|删了|去掉|不算)(?=[，。,.！!\s]|$)|(?:删掉|删除|去掉)(?:这|那)(?:一)?(?:句|段|个词|个字)/u],
+  ["back", /(?:^|[\s,.])(?:scratch that|strike that|never ?mind)(?=[\s,.]|$)/iu],
+  // Something put beside a word of the text.
+  ["added", /(?:^|[，。,.！？])\s*(?:在)?(?:最)?前面(?:再)?(?:加上|补上)|(\p{sc=Han}{2,5})[\s\S]{0,120}\1的?(?:前面|后面|之前|之后)(?:再)?(?:加上|补上)/u],
   // "the Wei of Weida": which character it is.
-  /([\p{sc=Han}])[\p{sc=Han}]?的\1|[\p{sc=Han}]([\p{sc=Han}])的\2/u,
-  /弓长张|立早章|木子李|双木林|口天吴|耳东陈|草头黄|三横王|言午许|人可何|古月胡/u,
-  /(?:^|[\s,.])(?:no|sorry|actually|i mean|scratch that|strike that|never ?mind|correction|make that|spelled|instead)(?=[\s,.]|$)/iu,
+  ["character", /([\p{sc=Han}])[\p{sc=Han}]?的\1|[\p{sc=Han}]([\p{sc=Han}])的\2/u],
+  ["character", /弓长张|立早章|木子李|双木林|口天吴|耳东陈|草头黄|三横王|言午许|人可何|古月胡/u],
 ];
 /** Whether the spoken part may still hold a correction that is not made: worth a question to a model. */
-export function unsure(doc: Doc, from = 0): boolean {
+export function unsure(doc: Doc, from = 0, rules: readonly Rule[] = KEPT): boolean {
   let text = doc.text;
   // What the person has back as they said it is no question.
   for (const m of doc.marks) if (!m.on) for (const a of [...m.asks, ...(m.asks.some((x) => x.said) ? [] : [{ at: m.at, said: m.old }])]) text = text.slice(0, a.at) + " ".repeat(a.said.length) + text.slice(a.at + a.said.length);
   const spoken = text.slice(from);
-  return spoken.trim().length > 3 && HINTS.some((h) => h.test(spoken));
+  return spoken.trim().length > 3 && HINTS.some(([rule, h]) => rules.includes(rule) && h.test(spoken));
 }

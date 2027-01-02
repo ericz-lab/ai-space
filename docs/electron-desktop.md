@@ -1340,17 +1340,18 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
 
 ### Spoken corrections
 
-Corrections said while holding the key are made before the words go, by the rules of the message box
-([develop.md](develop.md#spoken-corrections)). A text pasted into another app can no longer be changed from here, so the overlay
-shows it first:
+Corrections said while holding the key are drawn on the card as they are said, and hesitations left out, by the rules
+of the message box ([develop.md](develop.md#spoken-corrections)). Results come about once a second; new words fade in
+one after another. A text pasted into another app can no longer be changed from here, so a corrected one waits:
 
-- **The card stays 3 s** with the struck words in place, then the corrected text is pasted, or the note sent. Text
-  without a correction goes at once, as before.
+- **The card stays 1.5 s** after the key is let go when its corrections were on show by then, 3 s when the last words
+  brought another; then the corrected text is pasted, or the note sent. Text without a correction goes at once.
 - **A click on struck words brings them back**; "As I said it" brings back all of them and goes. The wait starts
   again after each click and stands still while the pointer is on the card.
 - **"Insert now"**, or the key pressed and let go again, goes at once. It goes when the key is let go, as a paste with the
   key down would be another shortcut.
-- **When the rules cannot tell** and the words hint at a correction, the Space's model is asked for at most 7 s, with "Insert now" beside it.
+- **When the rules cannot tell** and the words hint at a correction, the Space's model is asked: already during
+  a pause, else after the key is let go, for at most 7 s, with "Insert now" beside it.
 
 The overlay takes the pointer only then, and only while it is on the card (on Linux, for as long as the card waits); it never takes the keyboard. The Space says in
 its `ready` whether corrections are on; an earlier Space does not, and a clip sent without the live route has no `ready`, so their words

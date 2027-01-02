@@ -414,15 +414,23 @@ it sends its words:
 
 ### Spoken corrections
 
-Someone who says "meet tomorrow at 3, no, 4" wants the 4. Once the speaker pauses (0.7 s without new words), the box
-strikes the 3 through, puts the 4 behind it, and takes "no, 4" out. What is sent is the text without the struck words.
+Someone who says "meet tomorrow at 3, no, 4" wants the 4. As soon as the 4 is heard, the box strikes the 3 through, puts
+the 4 behind it, and takes "no, 4" out, while the speaker goes on. What is sent is the text without the struck words.
 
 - **A click on struck words brings them back**, and the words that asked for the change return to their place. The
   line under the box lists each correction as a button that does the same, makes it after all, or brings back all of them.
-- **What counts** (`src/web/spoken-edits.ts`, no model): saying something again ("no", "I mean", 不对, 说错了, 应该是)
-  where the new words and the old are of one kind (a time, a day, an amount, a name repeated in part); "not A but B"
-  and 把前面的A改成B; taking back (算了, 后半句不要); a word spelled letter by letter, also as the recognizer
-  runs letters together ("AI 空格 SPACE").
+- **What counts** (`src/web/spoken-edits.ts`, no model): a thing said again ("no, 4", 不对，是4点, 说错了, "I mean", 不是A，是B),
+  where the new words and the old are of one kind: a time, a day, an amount, a name repeated in part; and a word spelled
+  letter by letter (拼写是 C L A U D E, cloud 应该是 C L A U D E, "AI 空格 SPACE").
+- **Written but off** (`KEPT` there lists the rules in use): deleting (把最后这一句删掉), replacing and adding by name, which
+  character is meant (弓长张), new lines, signs and capitals, 撤销. Too much of what people say was heard as one of them.
+  These words stay in the text, and no model is asked about them.
+- **While more is said** only a thing said again is corrected; a spelled word waits until something follows
+  it or the speaker pauses (1.5 s without new words). Everything is read anew with each result, so a correction grows
+  with its last word.
+- **Hesitations are not written** (`src/web/spoken-words.ts`): um, uh, 嗯, 呃, a searching 那个 or 就是说 between commas,
+  words begun twice. An answer that is only 嗯 stays. A recognizer ends a segment at any silence with a full stop; behind
+  a few words that becomes a comma (明天九点。开个会。 is one sentence).
 - **When in doubt nothing is changed.** If the words hint at a correction the rules cannot place, the Space's model is asked
   ([speech.md](speech.md#spoken-corrections)). It names words, never writes text, and only what is found in the text is used.
 - **A spelled word** can be added to the Space's [terms](speech.md#terms) from the same line.

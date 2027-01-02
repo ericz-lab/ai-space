@@ -40,7 +40,7 @@ export function SpokenLayer({ box, layer, doc }: { box: RefObject<HTMLTextAreaEl
   if (!drawn) return null;
   return (
     <div ref={layer} className="spoken-layer" dir="auto" aria-hidden="true">
-      {pieces(doc).map((p, i) => (p.struck ? <s key={i} data-mark={p.mark}>{p.text}</s> : p.mark !== undefined ? <mark key={i}>{p.text}</mark> : p.text))}
+      {pieces(doc).map((p, i) => (p.struck ? <s key={`s${p.mark}`} data-mark={p.mark}>{p.text}</s> : p.mark !== undefined ? <mark key={i}>{p.text}</mark> : p.text))}
       {/* A last empty line has its height in the field. */}
       {"\u200b"}
     </div>
@@ -74,12 +74,13 @@ export function SpokenNote({ doc, onDoc }: { doc: Doc; onDoc: (doc: Doc) => void
     <div className="spoken-note" role="status">
       <span>{t("develop.spoken.title")}</span>
       {doc.marks.map((m, i) => {
-        const what = m.now ? t("develop.spoken.change", { old: m.old.trim(), now: m.now }) : t("develop.spoken.gone", { old: m.old.trim() });
+        const now = m.now.trim() || (m.now ? t("develop.spoken.break") : "");
+        const what = !m.old ? (m.now.trim() ? t("develop.spoken.put", { now }) : now) : m.now ? t("develop.spoken.change", { old: m.old.trim(), now: m.now }) : t("develop.spoken.gone", { old: m.old.trim() });
         const label = t(m.on ? "develop.spoken.undo" : "develop.spoken.redo", { what });
         return (
           <button key={i} type="button" className={m.on ? "" : "off"} aria-pressed={m.on} title={label} aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={() => onDoc(toggle(doc, i))}>
-            {m.on ? <s>{m.old.trim()}</s> : <span>{m.old.trim()}</span>}
-            {m.now && <span className={m.on ? "now" : ""}>{m.on ? m.now : `→ ${m.now}`}</span>}
+            {m.old && (m.on ? <s>{m.old.trim()}</s> : <span>{m.old.trim()}</span>)}
+            {now && <span className={m.on ? "now" : ""}>{m.on ? (m.old ? now : `+ ${now}`) : `→ ${now}`}</span>}
           </button>
         );
       })}

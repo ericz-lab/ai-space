@@ -1,5 +1,6 @@
 import { isFields } from "../space/decode.ts";
 import { isRefusal, micRefused } from "./mic.ts";
+import { joined } from "./spoken-words.ts";
 import { stored } from "./storage.ts";
 
 /** Provisional text replaces its segment; final events commit even an empty correction. */
@@ -8,7 +9,7 @@ export class VoiceTranscript {
   constructor(private prefix: string) {}
   update(id: number, text: string, final: boolean): string {
     if (!this.segments.get(id)?.final) this.segments.set(id, { text, final });
-    return [this.prefix.trimEnd(), ...[...this.segments].sort(([a], [b]) => a - b).map(([, s]) => s.text.trim())].filter(Boolean).join(" ");
+    return [this.prefix.trimEnd(), joined([...this.segments].sort(([a], [b]) => a - b).map(([, s]) => s.text))].filter(Boolean).join(" ");
   }
 }
 

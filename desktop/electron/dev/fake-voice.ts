@@ -37,6 +37,8 @@ export type VoiceState = {
   framesPerPartial: number;
   /** What is heard instead of `FAKE_HEARD`, and that corrections said in it are made. */
   heard: string[] | null;
+  /** What is heard segment by segment as its results come, the last one final; one every `framesPerPartial`. */
+  results: string[][] | null;
   corrections: boolean;
   /** What its model names as corrections, after `editsMs`. */
   edits: unknown[] | null;
@@ -46,7 +48,7 @@ export type VoiceState = {
 /** A live socket's data; `kind` lets dev/fake-space.ts tell it from its own sockets in one handler. */
 export type WsData = { kind: "realtime"; i: number; rec: LiveRec; lang: "zh" | "en"; frames: number; seg: number; text: string };
 
-export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], targets: TARGETS, noTargets: false, framesPerPartial: 4, heard: null, corrections: false, edits: null, editsMs: 0 });
+export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], targets: TARGETS, noTargets: false, framesPerPartial: 4, heard: null, results: null, corrections: false, edits: null, editsMs: 0 });
 
 /** What the fake transcriber "hears", by the language of the `start`. */
 export const FAKE_HEARD = {
@@ -175,6 +177,19 @@ export function voiceSocket(st: VoiceState) {
       }
       rec.audioBytes += msg.byteLength;
       d.frames++;
+      if (st.results) {
+        const parts = st.results[d.seg];
+        if (!parts || d.frames % st.framesPerPartial !== 0) return;
+        const at = parts.indexOf(d.text) + 1;
+        const last = at >= parts.length - 1;
+        d.text = parts[at]!;
+        ws.send(JSON.stringify({ type: last ? "final" : "partial", segment_id: d.seg, text: d.text }));
+        if (last) {
+          d.seg++;
+          d.text = "";
+        }
+        return;
+      }
       const heard = st.heard ?? FAKE_HEARD[d.lang];
       if (d.frames % st.framesPerPartial === 0 && d.seg < heard.length) {
         d.text = heard[d.seg]!;

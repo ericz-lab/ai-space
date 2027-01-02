@@ -11,12 +11,14 @@
  *   `POST /api/voice/transcribe` when the live route will not answer.
  * - The words go into the field in front (`field`), to the note's app (`note`:
  *   `POST /api/capture/text|image?to=`), or back to Preferences (`try`).
- * - Corrections said in them ("at 3, no, 4") are made first and shown on the card for a moment,
- *   where the person has any of them back; the key pressed again, or the button, sends at once.
+ * - Corrections said in them ("at 3, no, 4") are made and drawn as they are said, and hesitations
+ *   left out. Corrected words wait on the card for a moment, where the person has any of them back;
+ *   the key pressed again, or the button, sends at once.
  * - A press of either key while something is on its way is ignored; only the key that started a
  *   recording ends it. One Space only: the one on show; it never falls over to another.
  */
-import { asSaid, correct, type Doc, toggle, unsure } from "../../../../src/web/spoken-edits.ts";
+import { asSaid, correct, type Doc, type Said, toggle, unsure } from "../../../../src/web/spoken-edits.ts";
+import { unfilled } from "../../../../src/web/spoken-words.ts";
 import { SpaceError } from "../core/check.ts";
 import { canTranscribe, LiveSession, startMessage, uploadFields, type VoiceFailure } from "../core/voice.ts";
 import { rmsOfPcm16 } from "../shared/audio.ts";
@@ -41,6 +43,7 @@ import {
   type Route,
   route as routeFor,
   saidOf,
+  SEEN_MS,
   SHOT_WAIT_MS,
   shows,
   smooth,
@@ -125,8 +128,18 @@ type Run = {
   ended: boolean;
   timers: Set<() => void>;
   arm?: () => void;
+  /** What was heard last, and it with the corrections said so far made. */
+  heard?: string;
+  live?: Doc;
+  /** When nothing new has come for `PAUSE_MS`. */
+  quiet?: () => void;
+  /** What a model named, and the words it was asked about last. */
+  named: Said[];
+  asked?: { words: string; answer: Promise<void> };
   /** Phase "review": the corrected words, and what they wait for. */
   doc?: Doc;
+  /** How long they show. */
+  ms?: number;
   checking?: boolean;
   /** The pointer is on the card; the key that is down again. */
   over?: boolean;
@@ -134,6 +147,12 @@ type Run = {
   round: number;
   wait?: () => void;
 };
+
+/** How long nothing new is heard before the person has paused: words come about every second. */
+const PAUSE_MS = 1500;
+/** The words of a text: a stop more is no new question to a model. */
+const wordsOf = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
+const marksOf = (doc: Doc | undefined) => JSON.stringify(doc?.marks.map((m) => [m.old, m.now]) ?? []);
 
 const failureOf = (e: unknown) => (e instanceof SpaceError ? { network: e.kind === "network", status: e.status, message: e.message } : { network: false, status: 0, message: e instanceof Error ? e.message : String(e) });
 
@@ -169,7 +188,7 @@ export class VoiceFlow {
     if (this.run) return;
     const sp = this.d.space();
     if (!sp) return this.note(dest, undefined, this.d.say("voiceNoSpace"));
-    const r: Run = { seq: ++this.seq, dest, phase: "asking", conn: sp.id, space: sp.name, opts, levels: [], level: 0, lastLevelAt: 0, ended: false, round: 0, timers: new Set() };
+    const r: Run = { seq: ++this.seq, dest, phase: "asking", conn: sp.id, space: sp.name, opts, levels: [], level: 0, lastLevelAt: 0, ended: false, named: [], round: 0, timers: new Set() };
     this.run = r;
     if (sp.status === "signin") return this.endWith(r, this.d.say("voiceSignIn", { space: sp.name }));
     if (sp.status === "unpaired") return this.endWith(r, this.d.say("unpairedFirst", { space: sp.name }));
@@ -351,51 +370,92 @@ export class VoiceFlow {
       return;
     }
     if (s.state === "finishing") r.phase = "finishing";
+    if (s.corrections && s.text !== (r.heard ?? "")) {
+      r.heard = s.text;
+      r.live = this.read(r, s.text, true);
+      this.again(r, "quiet", PAUSE_MS, () => this.paused(r));
+    }
     this.show(r, {});
+  }
+
+  /** What was heard, as it was meant. `live`: more is being said. */
+  private read(r: Run, heard: string, live: boolean): Doc {
+    return correct({ text: unfilled(heard), marks: [] }, 0, r.named, live);
+  }
+
+  /** The person paused: the words until now are over, and a model is asked about what the rules cannot tell. */
+  private paused(r: Run): void {
+    if (this.run !== r || r.phase !== "recording" || !r.heard) return;
+    r.live = this.read(r, r.heard, false);
+    if (unsure(r.live)) void this.ask(r, r.live.text).then(() => {
+      if (this.run !== r || r.phase === "review" || !r.heard) return;
+      r.live = this.read(r, r.heard, true);
+      this.show(r, {});
+    });
+    this.show(r, {});
+  }
+
+  /** A model of the Space about these words, once. */
+  private ask(r: Run, text: string): Promise<void> {
+    const words = wordsOf(text);
+    if (r.asked?.words !== words) {
+      const answer = this.d.postJson(r.conn, "/api/voice/corrections", { text }).then((a) => void r.named.push(...saidOf(a)), () => {});
+      r.asked = { words, answer };
+    }
+    return r.asked.answer;
+  }
+
+  /** A timer of the run's own, in place of the one it has. */
+  private again(r: Run, which: "quiet" | "wait", ms: number, fn: (() => void) | null): void {
+    const was = r[which];
+    if (was) {
+      was();
+      r.timers.delete(was);
+      delete r[which];
+    }
+    if (!fn) return;
+    const next = this.d.after(ms, fn);
+    r[which] = next;
+    r.timers.add(next);
   }
 
   // ------------------------------------------------------------ where the words go
 
   private deliver(r: Run, heard: string): void {
     if (this.run !== r) return;
-    const said: Doc = { text: heard, marks: [] };
-    const doc = r.session?.corrections ? correct(said) : said;
-    if (r.dest === "try" || !r.session?.corrections) return void this.hand(r, doc.text);
+    if (!r.session?.corrections) return void this.hand(r, heard);
+    const doc = this.read(r, heard, false);
+    if (r.dest === "try") return void this.hand(r, doc.text);
     const asks = unsure(doc);
     if (!asks && !doc.marks.length) return void this.hand(r, doc.text);
+    this.again(r, "quiet", 0, null);
     r.phase = "review";
     r.doc = doc;
+    r.ms = marksOf(doc) === marksOf(r.live) ? SEEN_MS : REVIEW_MS;
     r.checking = asks;
     this.hold(r);
-    if (asks) void this.check(r, doc);
+    if (asks) void this.check(r, doc, heard);
   }
 
   /** What the rules could not tell, a model of the Space says, if it does in time. */
-  private async check(r: Run, doc: Doc): Promise<void> {
-    const late = new Promise<null>((res) => r.timers.add(this.d.after(CHECK_MS, () => res(null))));
-    const answer = await Promise.race([this.d.postJson(r.conn, "/api/voice/corrections", { text: doc.text }).catch(() => null), late]);
+  private async check(r: Run, doc: Doc, heard: string): Promise<void> {
+    await Promise.race([this.ask(r, doc.text), new Promise<void>((res) => r.timers.add(this.d.after(CHECK_MS, res)))]);
     if (this.run !== r || !r.checking) return;
     r.checking = false;
     // Words the person had back meanwhile stay so.
-    if (r.doc === doc) r.doc = correct(doc, 0, saidOf(answer));
+    if (r.doc === doc) r.doc = this.read(r, heard, false);
+    if (marksOf(r.doc) !== marksOf(doc)) r.ms = REVIEW_MS;
     if (!r.doc!.marks.length) return this.settle(r);
     this.hold(r);
   }
 
   /** Shows the corrected words, and starts the wait again unless something holds it. */
   private hold(r: Run): void {
-    if (r.wait) {
-      r.wait();
-      r.timers.delete(r.wait);
-      delete r.wait;
-    }
     const held = !!r.over || r.again !== undefined;
+    const ms = r.ms ?? REVIEW_MS;
     r.round++;
-    if (!held && !r.checking) {
-      r.wait = this.d.after(REVIEW_MS, () => this.settle(r));
-      r.timers.add(r.wait);
-    }
-    this.show(r, { review: { doc: r.doc!, checking: !!r.checking, held, round: r.round } });
+    this.again(r, "wait", ms, held || r.checking ? null : () => this.settle(r));
+    this.show(r, { review: { doc: r.doc!, checking: !!r.checking, held, round: r.round, ms } });
   }
 
   /** What the person did on the card. */
@@ -510,6 +570,7 @@ export class VoiceFlow {
       space: r.space,
       ...(r.target ? { app: targetTitle(r.target, this.d.lang()) } : {}),
       text: r.session?.text ?? "",
+      ...(r.live && (r.phase === "recording" || r.phase === "finishing") ? { live: r.live } : {}),
       ...(r.startedAt ? { startedAt: r.startedAt } : {}),
       ...(r.session ? { maxSeconds: r.session.maxSeconds } : {}),
       levels: r.levels,
