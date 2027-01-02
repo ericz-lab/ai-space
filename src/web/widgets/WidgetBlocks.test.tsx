@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ARC, Blocks, arcPath, arcShares, fmt, fmtParts, type WidgetBlock } from "./WidgetBlocks.tsx";
+import { ARC, type BlockCtx, Blocks, arcPath, arcShares, fmt, fmtParts, type WidgetBlock } from "./WidgetBlocks.tsx";
 
 const hero: WidgetBlock = { type: "metric", label: "Today", value: 12 };
 const render = (blocks: WidgetBlock[], size = "1x1") => renderToStaticMarkup(<Blocks blocks={blocks} size={size} />);
@@ -91,4 +91,18 @@ test("bars are also drawn as boxes for capsules, and a toned value uses the text
   const delta = render([{ type: "metric", label: "x", value: 1, delta: { value: 2, tone: "positive" } }]);
   expect(delta).toContain('data-tone="positive"');
   expect(delta).toContain("var(--tone-positive-text, var(--tone-positive))");
+});
+
+test("a check that is done is drawn ticked and can be pressed; on its way it shows what it turns to", () => {
+  const check = (done?: boolean): WidgetBlock => ({ type: "status", label: "Milk", value: "2", action: { id: "milk", kind: "check", label: "Bought", ...(done === undefined ? {} : { done }) } });
+  const ctx: BlockCtx = { live: true, acts: true, actLive: true, busy: null, ticked: new Map(), onAction: () => {} };
+  const draw = (b: WidgetBlock, over: Partial<BlockCtx> = {}) => renderToStaticMarkup(<Blocks blocks={[hero, b]} size="1x1" ctx={{ ...ctx, ...over }} />);
+  const ticked = (html: string) => [html.includes('aria-checked="true"'), html.includes("wb-done"), html.includes("disabled")];
+  expect(ticked(draw(check()))).toEqual([false, false, false]);
+  expect(ticked(draw(check(true)))).toEqual([true, true, false]);
+  expect(ticked(draw(check(true), { busy: "milk", ticked: new Map([["milk", false]]) }))).toEqual([false, false, false]);
+  expect(ticked(draw(check(), { busy: "milk", ticked: new Map([["milk", true]]) }))).toEqual([true, true, false]);
+  expect(ticked(draw(check(true), { busy: "other" }))).toEqual([true, true, true]);
+  // A peer's card has no controls: neither the check nor its strike.
+  expect(draw(check(true), { acts: false })).not.toContain("wb-done");
 });
