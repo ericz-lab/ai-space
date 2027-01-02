@@ -60,6 +60,9 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 
 .vo-meter { flex: none; width: 140px; height: 18px; display: flex; align-items: center; justify-content: space-between; }
 .vo-meter i { width: 2px; border-radius: 999px; background: var(--text); transition: height 0.06s linear; }
+/* The whole line is the meter's, up to the key; while corrections are looked for it shares the line with the buttons. */
+.vo-foot:not(:has(.vo-acts)) .vo-meter { flex: 1 1 200px; width: auto; min-width: 0; overflow: hidden; }
+.vo-foot:not(:has(.vo-acts)) .vo-hint { flex: 0 1 auto; }
 .vo-meter.idle i { height: 3px !important; opacity: 0.35; }
 .vo-progress { position: relative; width: 64px; height: 2px; border-radius: 999px; overflow: hidden; background: var(--fill-on); }
 .vo-progress i { position: absolute; inset: 0 auto 0 0; width: 38%; animation: vo-run 1.1s ease-in-out infinite; }

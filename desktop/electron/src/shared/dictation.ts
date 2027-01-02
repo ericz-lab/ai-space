@@ -337,8 +337,8 @@ export function shows(s: Pick<OverlayState, "phase" | "clipboard">): number | nu
   return null;
 }
 
-/** The meter's bars, and how often the level moves them (at most 20 times a second). */
-export const METER_BARS = 36;
+/** The levels the meter keeps (it draws each on both sides of its middle), and how often they move (at most 20 times a second). */
+export const METER_BARS = 48;
 export const LEVEL_MS = 50;
 
 /** A buffer's RMS (0…1 of full scale) as the meter's 0…1: −50 dB is silence, −10 dB full. */
@@ -350,7 +350,7 @@ export function meterLevel(rms: number): number {
 /** A louder sample is taken almost at once, a quieter one eased toward. */
 export const smooth = (previous: number, sample: number) => previous + (sample - previous) * (sample > previous ? 0.7 : 0.25);
 
-/** The meter's history: the newest level on the right, the oldest dropped. */
+/** The meter's history: the newest level last, the oldest dropped. */
 export function pushLevel(levels: readonly number[], level: number, count = METER_BARS): number[] {
   const all = [...levels, Math.min(1, Math.max(0, level))].slice(-count);
   return [...Array<number>(Math.max(0, count - all.length)).fill(0), ...all];
