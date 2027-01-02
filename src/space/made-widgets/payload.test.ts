@@ -30,6 +30,15 @@ describe("a made widget's content", () => {
     expect(readPayload(JSON.stringify(kept))).toEqual(kept);
   });
 
+  test("a name every object has, and a nesting without end, are refused as any other mistake", () => {
+    for (const type of ["constructor", "toString", "__proto__"]) expect(why({ blocks: [{ type, label: "x", value: 1 }] })).toContain("blocks[0].type must be one of metric");
+    expect(why({ blocks: [{ type: "metric", label: "x", value: 1, action: { id: "a", kind: "check", label: "x", constructor: 1 } }] })).toBe("blocks[0].action.constructor is not a field here");
+    const deep: unknown = JSON.parse("[".repeat(100_000) + "]".repeat(100_000));
+    expect(why({ blocks: [{ type: "metric", label: deep, value: 1 }] })).toMatch(/^blocks\[0\]\.label(\[0\])+ is nested too deeply$/);
+    const words = { en: "x" };
+    expect(why({ views: ["a", "b"].map((id) => ({ id, label: words, blocks: [{ type: "tanks", label: words, tanks: [{ label: words, value: 1, max: 2 }] }] })) })).toBe("accepted");
+  });
+
   test("what the sanitizers would drop in silence is refused by name", () => {
     const cases: [unknown, string][] = [
       [[], "the content must be a JSON object"],

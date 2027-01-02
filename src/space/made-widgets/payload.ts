@@ -79,7 +79,7 @@ const COMMON = ["type", "label", "caption", "url", "tone", "copy", "action"];
 /** The lists inside a block, whose entries the sanitizers drop one by one. */
 const LISTS = ["points", "zones", "tanks"];
 
-const wanted = (path: string, key: string, type?: unknown) => `${path}.${key} ${type === "status" && key === "value" ? TEXT : (WANTED[key] ?? "is not a field here")}`;
+const wanted = (path: string, key: string, type?: unknown) => `${path}.${key} ${type === "status" && key === "value" ? TEXT : Object.hasOwn(WANTED, key) ? WANTED[key] : "is not a field here"}`;
 
 /** Refuses the first field of `raw` that `kept`, its cleaned copy, does not hold as it was given. */
 function refuseLost(raw: Fields, kept: object, path: string, type?: unknown): void {
@@ -104,8 +104,8 @@ function action(raw: unknown, path: string): void {
 
 function block(raw: unknown, path: string): WidgetBlock {
   if (!isFields(raw)) return refuse(`${path} must be an object with type and label`);
-  const fields = FIELDS[raw.type as WidgetBlock["type"]] as string[] | undefined;
-  if (!fields || typeof raw.type !== "string") return refuse(`${path}.type must be one of ${Object.keys(FIELDS).join(", ")}`);
+  const fields = typeof raw.type === "string" && Object.hasOwn(FIELDS, raw.type) ? FIELDS[raw.type as WidgetBlock["type"]] : undefined;
+  if (!fields) return refuse(`${path}.type must be one of ${Object.keys(FIELDS).join(", ")}`);
   for (const key of Object.keys(raw)) if (![...COMMON, ...fields].includes(key)) refuse(`${path}.${key} is not a field of a ${raw.type} block, which has ${[...COMMON, ...fields].join(", ")}`);
   link(raw, path);
   action(raw.action, `${path}.action`);
@@ -194,11 +194,23 @@ function items(raw: unknown): WidgetItem[] {
 
 // ------------------------------------------------------------------ the whole
 
+/** The deepest there is: a text by language, in a tank, in a block, in a view. */
+const MAX_DEPTH = 8;
+
+/** Looks at every value before anything recurses into the content by itself (`JSON.stringify` ends at some depth with an error of its own). */
+function look(v: unknown, path: string, depth = 0): void {
+  if (typeof v !== "object" || v === null) return;
+  if (depth >= MAX_DEPTH) refuse(`${path} is nested too deeply`);
+  const at = (key: string) => (Array.isArray(v) ? `${path}[${key}]` : path ? `${path}.${key}` : key);
+  for (const [key, x] of Object.entries(v)) look(x, at(key), depth + 1);
+}
+
 const KNOWN = ["items", "blocks", "views", "asOf", "staleAfter"];
 
 /** The content as it is kept; whatever does not pass is refused by name. */
 export function checkPayload(content: unknown): MadePayload {
   if (!isFields(content)) return refuse("the content must be a JSON object with blocks, views or items");
+  look(content, "");
   const json = JSON.stringify(content);
   if (Buffer.byteLength(json) > MAX_PAYLOAD_BYTES) refuse(`the content must be at most ${MAX_PAYLOAD_BYTES / 1024} KiB of JSON`, 413);
   // A copy: links are written in it as they are kept.
