@@ -1868,6 +1868,29 @@ cases:
       - see: .sh-pane
       - js: location.hash === window.__talk
 
+  - id: shell-made-widget-app-beside
+    title: An agent's widget in a conversation opens the app it links to beside it
+    tags: [shell, apps, chat]
+    apps: [scribe]
+    timeout: 12000
+    steps:
+      - goto: "/#/"
+      - js: |
+          (async () => {
+            if (window.__made) return true;
+            window.__made = "busy";
+            const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+            const { widget } = await (await post("/api/made-widgets", { title: "E2E notes", payload: { items: [{ text: "Open my notes", url: "/#/app/scribe" }] } })).json();
+            const r = await post("/api/agents/space/director/chat", { message: "look\n[[show widget:space/made-" + widget.id + "]]\nthere", interactive: true });
+            void r.body.cancel();
+            location.hash = window.__talk = "#/talk/" + encodeURIComponent(r.headers.get("x-conversation-id"));
+            return true;
+          })()
+      - text: Open my notes
+      - js: "([...document.querySelectorAll('.tk-show a')].find((a) => a.textContent.includes('Open my notes')).click(), true)"
+      - see: role=tab[name="Scribe"]
+      - js: location.hash === window.__talk
+
   - id: shell-app-talk
     title: A new conversation opens beside the app, knows what it shows, and the app hears that its agent answered
     tags: [shell, apps, chat]

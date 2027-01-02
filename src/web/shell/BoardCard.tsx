@@ -210,6 +210,8 @@ export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?:
     const own = w.app === "space" ? parseRoute((link.getAttribute("href") ?? "").replace(/^\//, "")) : null;
     if (own) {
       e.preventDefault();
+      // An app opens beside the conversation here as well, as from any other card.
+      if (beside && own.at === "app" && !(route.at === "app" && route.id === own.id)) return openTab({ kind: "app", id: own.id });
       return go(own);
     }
     // The title and More are the card's own app, wherever its manifest links them.
