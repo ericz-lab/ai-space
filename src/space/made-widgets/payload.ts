@@ -195,11 +195,20 @@ function items(raw: unknown): WidgetItem[] {
 
 // ------------------------------------------------------------------ the whole
 
+/**
+ * What no text of a widget may hold: half a character, for which an iPhone refuses the whole answer and with it
+ * every widget of the Space, and control and reordering characters, which a terminal obeys (`space widget show`)
+ * and which make a text read as another one.
+ */
+export const unreadable = (text: string): boolean => !text.isWellFormed() || /[^\P{Cc}\n\r\t]|[\u202a-\u202e\u2066-\u2069]/u.test(text);
+export const UNREADABLE = "holds a broken, control or reordering character";
+
 /** The deepest there is: a text by language, in a tank, in a block, in a view. */
 const MAX_DEPTH = 8;
 
 /** Looks at every value before anything recurses into the content by itself (`JSON.stringify` ends at some depth with an error of its own). */
 function look(v: unknown, path: string, depth = 0): void {
+  if (typeof v === "string" && unreadable(v)) refuse(`${path} ${UNREADABLE}`);
   if (typeof v !== "object" || v === null) return;
   if (depth >= MAX_DEPTH) refuse(`${path} is nested too deeply`);
   const at = (key: string) => (Array.isArray(v) ? `${path}[${key}]` : path ? `${path}.${key}` : key);

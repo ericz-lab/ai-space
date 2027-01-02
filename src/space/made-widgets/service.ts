@@ -3,7 +3,7 @@ import type { BoardNews } from "../dashboards/types.ts";
 import { WIDGET_SIZES, type WidgetSize } from "../manifest/manifest.ts";
 import type { WidgetActResult, WidgetView } from "../panel/widgets.ts";
 import { SPACE_APP } from "../space-app.ts";
-import { checkPayload, checksOf, itemsOf, readPayload, withDone } from "./payload.ts";
+import { UNREADABLE, checkPayload, checksOf, itemsOf, readPayload, unreadable, withDone } from "./payload.ts";
 import type { Kept, MadeRow, MadeWidgetStore } from "./store.ts";
 import { type MadePayload, type MadeWidget, type MadeWidgetView, madeName, madeWidgetId } from "./types.ts";
 
@@ -173,6 +173,7 @@ function view(row: MadeRow): WidgetView {
 function titleOf(raw: unknown): string {
   const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (!t || t.length > 80) throw new BoardError(400, "title must be 1 to 80 characters");
+  if (unreadable(t)) throw new BoardError(400, `title ${UNREADABLE}`);
   return t;
 }
 

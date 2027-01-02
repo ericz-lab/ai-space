@@ -69,6 +69,7 @@ describe("made widgets", () => {
     const { call } = made();
     const post = async (body: object) => (await call("POST", "", { title: "T", payload: list({ id: "a" }), ...body })).body.error;
     expect(await post({ title: "" })).toContain("title must be 1 to 80");
+    for (const title of ["a\ud83d", "a\x1b[2J", "a\u202eb"]) expect(await post({ title })).toContain("title holds a broken, control");
     for (const icon of ["https://evil.example/x.png", "abc", "<b>", "🛒🛒", ""]) expect(await post({ icon })).toBe("icon must be one emoji");
     for (const icon of ["☀️", "☀", "👨‍👩‍👧", "🇫🇷"]) expect(await post({ icon })).toBeUndefined();
     expect(await post({ size: "3x3" })).toContain("size must be one of 1x1");

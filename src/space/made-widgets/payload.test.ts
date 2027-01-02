@@ -45,6 +45,15 @@ describe("a made widget's content", () => {
     expect(why({ views: ["a", "b"].map((id) => ({ id, label: words, blocks: [{ type: "tanks", label: words, tanks: [{ label: words, value: 1, max: 2 }] }] })) })).toBe("accepted");
   });
 
+  test("half a character, and one a terminal or a reader's eye obeys, are refused; a text in any language passes", () => {
+    const bad = "holds a broken, control or reordering character";
+    for (const c of ["\ud83d", "\x1b[31m", "\0", "\x85", "\u202e", "\u2067"]) expect(why(status({ caption: `a${c}b` }))).toBe(`blocks[0].caption ${bad}`);
+    expect(why({ items: [{ text: "ok" }, { text: "\x1b]0;x\x07" }] })).toBe(`items[1].text ${bad}`);
+    expect(why(status({ label: { en: "x", zh: "\udc00" } }))).toBe(`blocks[0].label.zh ${bad}`);
+    for (const c of ["👨‍👩‍👧", "你好", "مرحبا", "नमस्ते", "می‌خواهم"]) expect(why(status({ caption: c }))).toBe("accepted");
+    expect(why(status({ copy: "one\ttwo\r\nthree" }))).toBe("accepted");
+  });
+
   test("what the sanitizers would drop in silence is refused by name", () => {
     const cases: [unknown, string][] = [
       [[], "the content must be a JSON object"],
