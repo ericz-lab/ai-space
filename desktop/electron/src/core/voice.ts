@@ -152,7 +152,7 @@ function concat(chunks: readonly Uint8Array[]): Uint8Array {
 
 export type VoiceEvent =
   | { type: "loading" }
-  | { type: "ready"; /** How long this recording may be, as the Space is set; an older one does not say. */ dictationSeconds?: number }
+  | { type: "ready"; /** How long this recording may be, as the Space is set; an older one does not say. */ dictationSeconds?: number; /** Corrections said while dictating are made (docs/speech.md#spoken-corrections); an earlier Space does not say. */ corrections?: boolean }
   | { type: "partial" | "final"; segment_id: number; text: string }
   | { type: "done" }
   | { type: "error"; code?: string; message?: string };
@@ -169,7 +169,7 @@ export function decodeVoiceEvent(text: string): VoiceEvent | undefined {
   const o = v as Record<string, unknown>;
   switch (o.type) {
     case "ready":
-      return { type: "ready", ...(typeof o.dictation_seconds === "number" && o.dictation_seconds > 0 ? { dictationSeconds: o.dictation_seconds } : {}) };
+      return { type: "ready", ...(typeof o.dictation_seconds === "number" && o.dictation_seconds > 0 ? { dictationSeconds: o.dictation_seconds } : {}), ...(typeof o.corrections === "boolean" ? { corrections: o.corrections } : {}) };
     case "loading":
     case "done":
       return { type: o.type };
@@ -233,6 +233,8 @@ export class LiveSession {
   private recordedBytes = 0;
   /** How long this recording may be. */
   maxSeconds = MAX_SECONDS;
+  /** The Space makes corrections said while dictating. */
+  corrections = false;
   private readonly frames = new PcmFrames();
   private readonly transcript = new VoiceTranscript();
 
@@ -301,6 +303,7 @@ export class LiveSession {
       case "ready":
         if (this.ready) return;
         this.ready = true;
+        this.corrections = e.corrections === true;
         if (e.dictationSeconds && this.state === "recording") {
           this.maxSeconds = e.dictationSeconds;
           this.io.arm(Math.max(1, this.maxSeconds - this.recordedBytes / BYTES_PER_SECOND));

@@ -1,6 +1,6 @@
 /**
  * The voice overlay (docs/electron-desktop.md#voice-in-any-app): a window that never takes the keyboard or
- * the pointer, over every app and every desktop, at the bottom of the screen under the pointer:
+ * the pointer (but for a card with corrections to look at, and there only on the card), over every app and every desktop, at the bottom of the screen under the pointer:
  * the listening card (src/renderer/voice/overlay.tsx), in the web panel's tokens. Left out of
  * screenshots (`setContentProtection`), so a note's screenshot never shows it.
  *
@@ -9,9 +9,10 @@
  * process. It runs in a session of its own (`voice-overlay`, in memory) that grants the microphone
  * to that page only, once the system allows it.
  */
-import { BrowserWindow, ipcMain, type IpcMainEvent, nativeTheme, screen, session } from "electron";
+import { BrowserWindow, ipcMain, type IpcMainEvent, screen, session } from "electron";
 import { join } from "node:path";
-import type { OverlayView } from "../shared/dictation.ts";
+import { type OverlayView, type ReviewAct, reviewAct } from "../shared/dictation.ts";
+import type { FloatLook } from "../shared/panel-look.ts";
 import type { Platform } from "../shared/platform.ts";
 import { VO } from "../shared/voice-overlay.ts";
 import { microphoneAllowed } from "./microphone.ts";
@@ -22,22 +23,30 @@ export const OVERLAY_PARTITION = "voice-overlay";
 const WIDTH = 640;
 const HEIGHT = 300;
 
-export type OverlayMessage = { view: OverlayView | null; dark: boolean; platform: Platform; shot?: boolean };
+export type OverlayMessage = FloatLook & { view: OverlayView | null; platform: Platform; shot?: boolean };
 
 export class VoiceOverlay {
   private win: BrowserWindow | null = null;
   private ready: Promise<void> | null = null;
   private mic: MicEvents | null = null;
   private last: OverlayMessage | null = null;
+  /** Whose the pointer is: the apps behind, those until it is on the card, or the card's. */
+  private pointer: "through" | "watched" | "here" = "through";
 
   constructor(
-    private readonly o: { distDir: string; platform: Platform; quiet: boolean; log: (line: string) => void },
+    private readonly o: { distDir: string; platform: Platform; quiet: boolean; log: (line: string) => void; look(): FloatLook; act(act: ReviewAct): void },
   ) {
     ipcMain.on(VO.mic, (e: IpcMainEvent, m: unknown) => {
       if (!this.own(e) || !this.mic || !m || typeof m !== "object") return;
       const x = m as { kind?: string; detail?: unknown };
       if (x.kind === "open") this.mic.open();
       else if (x.kind === "denied" || x.kind === "missing" || x.kind === "failed") this.mic.fail(x.kind, String(x.detail ?? "").slice(0, 300));
+    });
+    ipcMain.on(VO.act, (e: IpcMainEvent, m: unknown) => {
+      const act = this.own(e) && this.last?.view?.review ? reviewAct(m) : null;
+      if (!act) return;
+      if (act.kind === "hold") this.point(act.on ? "here" : "watched");
+      this.o.act(act);
     });
     ipcMain.on(VO.audio, (e: IpcMainEvent, data: unknown) => {
       if (!this.own(e) || !this.mic) return;
@@ -98,6 +107,7 @@ export class VoiceOverlay {
     win.on("closed", () => {
       this.win = null;
       this.ready = null;
+      this.pointer = "through";
     });
     this.win = win;
     this.ready = win.loadFile(join(this.o.distDir, "renderer", "voice", "overlay.html")).then(
@@ -107,15 +117,27 @@ export class VoiceOverlay {
     return this.ready;
   }
 
+  /** The card takes the pointer only while it is on it; where the system does not tell of one passing through (Linux), all along. */
+  private point(to: typeof this.pointer): void {
+    const win = this.win;
+    if (!win || win.isDestroyed() || this.pointer === to || this.o.quiet) return;
+    this.pointer = to;
+    if (to === "through") win.setIgnoreMouseEvents(true);
+    else if (to === "here" || this.o.platform === "linux") win.setIgnoreMouseEvents(false);
+    else win.setIgnoreMouseEvents(true, { forward: true });
+  }
+
   /** Draws the card (or hides it). */
   async show(view: OverlayView | null, shot = false): Promise<void> {
-    const msg: OverlayMessage = { view, dark: nativeTheme.shouldUseDarkColors, platform: this.o.platform, ...(shot ? { shot } : {}) };
+    const msg: OverlayMessage = { view, ...this.o.look(), platform: this.o.platform, ...(shot ? { shot } : {}) };
     this.last = msg;
     if (!view && (!this.win || this.win.isDestroyed())) return;
     await this.ensure();
     const win = this.win;
     if (!win || win.isDestroyed() || this.last !== msg) return;
     win.webContents.send(VO.view, msg);
+    if (!view?.review) this.point("through");
+    else if (this.pointer === "through") this.point("watched");
     if (!view) {
       // The page fades the card out, then the window goes.
       setTimeout(() => {

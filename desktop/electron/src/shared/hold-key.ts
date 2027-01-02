@@ -164,13 +164,14 @@ export class HoldRules {
  * starts a recording, the next stops it; while the text is on its way a press does nothing, and a
  * press while the Space is still being asked cancels (the native Linux client's rule).
  */
-export function toggleAction(busy: "idle" | "asking" | "recording" | "finishing"): "start" | "stop" | "cancel" | "none" {
+export function toggleAction(busy: "idle" | "asking" | "recording" | "finishing" | "review"): "start" | "stop" | "cancel" | "none" {
   switch (busy) {
     case "idle":
       return "start";
     case "asking":
       return "cancel";
     case "recording":
+    case "review":
       return "stop";
     case "finishing":
       return "none";
