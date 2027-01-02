@@ -262,9 +262,10 @@ process.exit(await p.exited);
   });
 
   test("the first turn of a scheduled order updates the widget its text names, and a turn of another order does not", async () => {
-    const b = await boot({ FAKE_LIVE_SESSION: "unique" }, standIn);
+    const hub = "hub-token-of-the-test";
+    const b = await boot({ FAKE_LIVE_SESSION: "unique", SPACE_HUB_TOKEN: hub }, standIn);
     const call = async <T>(method: string, path: string, body: unknown, token?: string) => {
-      const r = await fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+      const r = await fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", "x-space-caller": "hub/space", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
       return { status: r.status, body: (await r.json()) as T };
     };
     const payload = (value: number) => ({ blocks: [{ type: "metric", label: "Pages", value }] });
@@ -287,6 +288,12 @@ process.exit(await p.exited);
     };
     const other = await tokenOf(await schedule("wait"));
     expect((await call("PATCH", widget, { payload: payload(2) }, other)).status).toBe(403);
+    // An order from a hub's person is not one the person here wrote, whatever it says of itself.
+    const theirs = { text: `Keep made-${made.body.widget.id} current.\nwait`, id: crypto.randomUUID() };
+    const from = (via: string) => call("POST", "/api/peer/call/space/order", { ...theirs, via }, hub);
+    expect((await from("schedule")).status).toBe(400);
+    const sent = await tokenOf(() => from("type"));
+    expect((await call("PATCH", widget, { payload: payload(2) }, sent)).status).toBe(403);
     const named = await tokenOf(await schedule(`Keep made-${made.body.widget.id} current.\nwait`));
     expect((await call("PATCH", widget, { payload: payload(3) }, named)).status).toBe(200);
     expect((await call("DELETE", widget, {}, named)).status).toBe(403);

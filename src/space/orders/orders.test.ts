@@ -825,6 +825,8 @@ describe("capture target and routes", () => {
     await refused(post(JSON.stringify({ text: "x", id: "nope" }), { "content-type": "application/json" }), 400, "UUID");
     await refused(post(JSON.stringify({ text: " ", id: uuid() }), { "content-type": "application/json" }), 400, "empty");
     await refused(post(JSON.stringify({ text: "x", via: "telepathy", id: uuid() }), { "content-type": "application/json" }), 400, "via");
+    await refused(post(JSON.stringify({ text: "x", via: "schedule", id: uuid() }), { "content-type": "application/json" }, "hub/space"), 400, "a scheduled order's own");
+    await refused(handle(new Request("http://x/", { method: "POST", headers: { "x-space-caller": "hub/space" }, body: form({ file: new Blob([JPEG]), text: "x", via: "schedule", id: uuid() }) })), 400, "a scheduled order's own");
     await refused(post(JSON.stringify({ text: "x", id: uuid() }), { "content-type": "application/json" }, "notes"), 403, "panel's clients");
     await refused(post(JSON.stringify({ text: "x", id: uuid() }), { "content-type": "application/json" }, "consumer:bot"), 403, "panel's clients");
     await refused(post("x", { "content-type": "text/plain" }), 415, "JSON");
@@ -838,6 +840,7 @@ describe("capture target and routes", () => {
       const key = Object.keys(routes).find((k) => new RegExp(`^${k.replace(/:[a-z]+/g, "[^/]+")}$`).test(path.split("?")[0]!))!;
       return routes[key]![method as "GET"]!(Object.assign(new Request(`http://space.local${path}`, { method, ...(body !== undefined ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) }), { params }));
     };
+    expect((await call("/api/orders", "POST", { text: "x", via: "schedule" })).status).toBe(400);
     const typed = await call("/api/orders", "POST", { text: "typed order", image: { mediaType: "image/png", data: Buffer.from(PNG).toString("base64") } });
     expect(typed.status).toBe(201);
     expect(await typed.json()).toMatchObject({ ok: true, order: { id: 1, label: "Order #1", via: "type", image: { mime: "image/png", url: "/api/orders/1/image" } }, url: "/#order=1" });
