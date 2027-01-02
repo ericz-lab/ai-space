@@ -177,13 +177,24 @@ export function servesOf(p: Pick<GatewayProvider, "messages" | "openai" | "prese
   return { ...forwarded, asr: speech, tts: speech };
 }
 
+/** OpenAI's own models, wherever they are served; the open ones (`gpt-oss`) are like any other vendor's. */
+export const byOpenai = (model: string): boolean => /(?:^|\/)(?:gpt-\d|chatgpt|o\d|codex)[^/]*$/i.test(model);
+
+const textApiSet = (p: Pick<GatewayProvider, "textApi">, model: string): TextApi | undefined => (typeof p.textApi === "string" ? p.textApi : p.textApi?.[model]);
+
 /**
- * The API a provider's text model is asked through: what `textApi:` says, else Messages where there is a base for it,
- * else Responses at OpenAI itself and Chat Completions, which every other vendor copies, anywhere else.
+ * The API a provider's text model is asked through: what `textApi:` says, else Responses for OpenAI's own models, also
+ * behind another gateway (since GPT-6.2 they take tools in no other, and a gateway's Messages
+ * base is translated into Chat Completions; seen 2027-01-01), else Messages where there is a base for it, else Chat
+ * Completions, which every other vendor copies.
  */
 export function textApiOf(p: Pick<GatewayProvider, "messages" | "openai" | "preset" | "textApi">, model: string): TextApi | undefined {
-  const set = typeof p.textApi === "string" ? p.textApi : p.textApi?.[model];
-  return set ?? (p.messages ? "messages" : p.openai ? (p.preset === "openai" ? "responses" : "chat") : undefined);
+  return textApiSet(p, model) ?? (p.openai && (p.preset === "openai" || byOpenai(model)) ? "responses" : p.messages ? "messages" : p.openai ? "chat" : undefined);
+}
+
+/** A model that Claude Code is not offered for: no `messages` base, or `textApi:` names another API. */
+export function onlySpaceHarness(p: Pick<GatewayProvider, "messages" | "openai" | "textApi">, model: string): boolean {
+  return talksOf(p) === "space-harness" || (textApiSet(p, model) ?? "messages") !== "messages";
 }
 
 /** What runs a provider's text models in a conversation: either harness, only ai-space's own (no `messages` base), or nothing. */

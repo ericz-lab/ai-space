@@ -492,21 +492,22 @@ describe("failover", () => {
 describe("the API of a text model", () => {
   const of = (yaml: string) => serve(yaml, { K: "k" }).gateway.link;
 
-  test("Messages where there is a base for it, Responses at OpenAI, Chat Completions elsewhere; gateway.yaml may say another", () => {
+  test("Responses for OpenAI's own models, else Messages where there is a base for it, else Chat Completions; gateway.yaml may say another", () => {
     const link = of(`providers:
   ds: { preset: deepseek, apiKeyEnv: K, models: [deepseek-flash] }
   oa: { preset: openai, apiKeyEnv: K, models: [gpt-6-sol, whisper-1] }
   gr: { preset: groq, apiKeyEnv: K, models: [openai/gpt-oss-120b] }
-  both: { messages: 'http://x/a', openai: 'http://x/v1', models: [glm, gpt-6-sol], textApi: { gpt-6-sol: responses } }
+  both: { messages: 'http://x/a', openai: 'http://x/v1', models: [glm, gpt-6-sol], textApi: { glm: chat } }
+  na: { messages: 'http://y/a', openai: 'http://y/v1', models: [gpt-6.2-sol, gpt-oss-20b, claude-x] }
   live: { realtime: 'wss://x/live', models: [talk] }
 groups:
   mixed: [oa/gpt-6-sol, ds/deepseek-flash]
   open: [oa/gpt-6-sol, gr/openai/gpt-oss-120b]
   gpt: [oa/gpt-6-sol, both/gpt-6-sol]
 `);
-    const apis = Object.fromEntries(["ds/deepseek-flash", "oa/gpt-6-sol", "gr/openai/gpt-oss-120b", "both/glm", "both/gpt-6-sol", "live/talk", "no/such", "mixed", "open", "gpt"].map((id) => [id, link.textApi(id)]));
-    expect(apis).toEqual({ "ds/deepseek-flash": "messages", "oa/gpt-6-sol": "responses", "gr/openai/gpt-oss-120b": "chat", "both/glm": "messages", "both/gpt-6-sol": "responses", "live/talk": undefined, "no/such": undefined, mixed: "messages", open: "chat", gpt: "responses" });
-    expect(link.chatModels().map((m) => [m.id, m.only])).toEqual([["ds/deepseek-flash", undefined], ["oa/gpt-6-sol", "space-harness"], ["gr/openai/gpt-oss-120b", "space-harness"], ["both/glm", undefined], ["both/gpt-6-sol", undefined]]);
+    const apis = Object.fromEntries(["ds/deepseek-flash", "oa/gpt-6-sol", "gr/openai/gpt-oss-120b", "both/glm", "both/gpt-6-sol", "na/gpt-6.2-sol", "na/gpt-oss-20b", "na/claude-x", "live/talk", "no/such", "mixed", "open", "gpt"].map((id) => [id, link.textApi(id)]));
+    expect(apis).toEqual({ "ds/deepseek-flash": "messages", "oa/gpt-6-sol": "responses", "gr/openai/gpt-oss-120b": "chat", "both/glm": "chat", "both/gpt-6-sol": "responses", "na/gpt-6.2-sol": "responses", "na/gpt-oss-20b": "messages", "na/claude-x": "messages", "live/talk": undefined, "no/such": undefined, mixed: "messages", open: "chat", gpt: "responses" });
+    expect(link.chatModels().map((m) => [m.id, m.only])).toEqual([["ds/deepseek-flash", undefined], ["oa/gpt-6-sol", "space-harness"], ["gr/openai/gpt-oss-120b", "space-harness"], ["both/glm", "space-harness"], ["both/gpt-6-sol", undefined], ["na/gpt-6.2-sol", undefined], ["na/gpt-oss-20b", undefined], ["na/claude-x", undefined]]);
   });
 
   test("textApi must be one of the three and have its base", () => {

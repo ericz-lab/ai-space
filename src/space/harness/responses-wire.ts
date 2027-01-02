@@ -7,7 +7,8 @@
  */
 import { type Fields, fieldsOrNull, isFields } from "../decode.ts";
 import type { ModelAnswer } from "./types.ts";
-import { AnswerEvents, byOpenai, cacheKey, effortFor, parameters, pictureUrl, plainName, type Seal, textOf, type Wire, type WireReader, type WireRequest } from "./wire.ts";
+import { byOpenai } from "../gateway/kinds.ts";
+import { AnswerEvents, cacheKey, effortFor, parameters, pictureUrl, plainName, type Seal, textOf, type Wire, type WireReader, type WireRequest } from "./wire.ts";
 
 export const responsesWire: Wire = { path: "/v1/responses", body, reader };
 

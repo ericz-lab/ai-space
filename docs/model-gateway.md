@@ -72,17 +72,17 @@ tiers:                            # optional: what answers each tier for Claude 
 
 ### The API of a text model
 
-Which API a provider's text models are asked in: Messages where it has a `messages` base, else OpenAI Responses for the preset `openai`, else OpenAI Chat Completions. `textApi` says another, for the whole provider or for single models:
+Which API a provider's text models are asked in: OpenAI Responses for OpenAI's own models (`gpt-6…`, not `gpt-oss`) where it has an `openai` base, else Messages where it has a `messages` base, else OpenAI Chat Completions. OpenAI's models come first because, since GPT-6.2, they take tools in Responses alone (Chat Completions refuses them at every effort), and other gateways translate Messages into Chat Completions. `textApi` says another, for the whole provider or for single models:
 
 ```yaml
   router:
     messages: https://llm.example.com
     openai: https://llm.example.com/v1
-    models: [glm-5, gpt-6-sol]
-    textApi: { gpt-6-sol: responses }   # or one word for all: messages, chat, responses
+    models: [glm-5, gpt-6.2-sol]
+    textApi: { gpt-6.2-sol: responses }   # or one word for all: messages, chat, responses
 ```
 
-Each needs its base. It is written by hand only; Settings keeps it. Only the Space harness reads it: the gateway itself forwards what arrives. A group is asked in Messages if one of its members speaks it, else in Chat Completions, else in Responses, and only the members that speak the group's API should be in it. An ai-space from before this key refuses a `gateway.yaml` that has it.
+Each needs its base. It is written by hand only; Settings keeps it. The Space harness asks in it; the gateway itself forwards what arrives. A model for which it says another API than Messages is not offered on Claude Code: say `responses` for a GPT model whose gateway cannot answer Claude Code for it. A group is asked in Messages if one of its members speaks it, else in Chat Completions, else in Responses, and only the members that speak the group's API should be in it. An ai-space from before this key refuses a `gateway.yaml` that has it.
 
 ### Kinds
 

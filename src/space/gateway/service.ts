@@ -6,7 +6,7 @@ import { carriesSealed, downstreamHeaders, errorText, readUsage, tapStream, upst
 import { GatewayTokens } from "./tokens.ts";
 import { costOf, pricedAnswer, type Price, type PriceBook } from "../prices/index.ts";
 import { TraceStore } from "./trace.ts";
-import { forwardsOf, kindOf, realtimeServes, talksOf, textApiOf } from "./kinds.ts";
+import { forwardsOf, kindOf, onlySpaceHarness, realtimeServes, talksOf, textApiOf } from "./kinds.ts";
 import { keyVerdict, testProvider, testVerdict, vendorNames } from "./vendors.ts";
 import type { Usage } from "../runtimes/types.ts";
 import { TEXT_APIS, type GatewayBase, type GatewayConfig, type GatewayKind, type GatewayLink, type GatewayProvider, type GatewayTiers, type RealtimeTarget, type TextApi } from "./types.ts";
@@ -175,7 +175,7 @@ export class ModelGateway {
     const vendors = vendorNames(on);
     return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({
       id: `${p.name}/${m}`, vendor: vendors.get(p.name)!,
-      ...(talksOf(p) === "space-harness" ? { only: "space-harness" as const } : {}),
+      ...(onlySpaceHarness(p, m) ? { only: "space-harness" as const } : {}),
       ...(this.refusals.get(p.name)?.at.has(textApiOf(p, m) === "messages" ? "messages" : "openai") ? { refused: true as const } : {}),
     })));
   }

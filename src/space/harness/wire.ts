@@ -8,6 +8,7 @@ import { type Decoder, type Fields, fieldsOrNull, isFields, lenient, object, one
 import { readUsage } from "../gateway/forward.ts";
 import { TEXT_APIS, type TextApi } from "../gateway/types.ts";
 import type { Effort, ModelAnswer, TokenUsage, ToolSpec } from "./types.ts";
+import { byOpenai } from "../gateway/kinds.ts";
 
 export type WireMessage = { role: "user" | "assistant"; content: Fields[] };
 /** One request, cleaned (`model.ts`). A block `{ type: "sealed", seal }` stands where a thinking block was that holds what this model gave to be sent back, with the block's `thinking`. */
@@ -40,8 +41,6 @@ export type Taught = {
 };
 
 export const plainName = (model: string): string => model.replace(/\[1m\]$/i, "").replace(/^.*\//, "");
-/** OpenAI's own models, wherever they are served; the open ones (`gpt-oss`) are like any other vendor's. */
-export const byOpenai = (model: string): boolean => /^(gpt-\d|chatgpt|o\d|codex)/i.test(plainName(model));
 
 /** Which API each model is asked through, from `SPACE_HARNESS_API`: one word for all, or JSON with the models that do not speak Messages. */
 export function apisOf(raw: string | undefined): (model: string) => TextApi {
