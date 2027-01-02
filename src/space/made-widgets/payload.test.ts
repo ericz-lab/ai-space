@@ -73,6 +73,8 @@ describe("a made widget's content", () => {
       [status({ value: "x".repeat(161) }), "blocks[0].value must be text of 1 to 160"],
       [{ blocks: Array.from({ length: 13 }, () => status({}).blocks[0]) }, "blocks holds at most 12 blocks"],
       [{ views: [{ id: "a", label: "A", blocks: status({}).blocks }] }, "views must be a list of 2 to 4"],
+      [{ views: ["a", "b"].map((id) => ({ id, label: "x".repeat(161), blocks: status({}).blocks })) }, "views[0].label must be text of 1 to 160"],
+      [{ views: ["a", "b"].map((id) => ({ id, label: { en: "All", nowhere_1: "x" }, blocks: status({}).blocks })) }, "views[0].label.nowhere_1 is not a field here"],
       [{ views: [{ id: "a", label: "A", blocks: status({}).blocks }, { id: "a", label: "B", blocks: status({}).blocks }] }, "the id of each view must be its own"],
       [{ views: [{ id: "a", label: "A", blocks: status({}).blocks }, { id: "b", label: "B", blocks: status({ tone: "x" }).blocks }] }, "views[1].blocks[0].tone must be"],
       [{ items: [{ text: "" }] }, "items[0].text must be text"],

@@ -167,7 +167,8 @@ function views(raw: unknown): WidgetViewDef[] {
     const path = `views[${i}]`;
     if (!isFields(v)) return refuse(`${path} must be { id, label, blocks }`);
     for (const key of Object.keys(v)) if (!["id", "label", "blocks"].includes(key)) refuse(`${path}.${key} is not a field of a view, which has id, label, blocks`);
-    if (!sanitizeBlock({ type: "status", label: v.label, value: "x" })) refuse(wanted(path, "label"));
+    const named = sanitizeBlock({ type: "status", label: v.label, value: "x" }) ?? refuse(wanted(path, "label"));
+    refuseLost({ label: v.label }, { label: named.label }, path);
     const held = blocks(v.blocks, `${path}.blocks`);
     if (!held.length) refuse(`${path}.blocks must have at least one block`);
     return { ...v, blocks: held };
