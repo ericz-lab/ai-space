@@ -30,6 +30,8 @@ class TicketHosts(private val space: URI) {
         fun isEntry(url: URI, space: URI): Boolean =
             Urls.scheme(url) == "https" && url.rawUserInfo == null && ConnectionRules.sameOrigin(url, space) && ENTRY.matches(url.rawPath ?: "")
 
+        fun isAppName(label: String): Boolean = LABEL.matches(label)
+
         /** Whether an address is at a host an app may have; it says nothing about whose. */
         fun mayBeApp(url: URI): Boolean = Urls.scheme(url) == "https" && url.rawUserInfo == null &&
             Urls.host(url)?.let { it.contains('.') && LABEL.matches(it.substringBefore('.')) } == true

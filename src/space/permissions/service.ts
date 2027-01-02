@@ -24,6 +24,12 @@ const DOING: Record<SwitchName, string> = { children: "start other conversations
 /** How long a command waits for the person before it tells the agent to run it again: shorter than the agents' own command timeouts. */
 const WAIT_MS = 60_000;
 
+/** What an agent reads then. Left to itself it takes two such answers for a no and makes something else, which the person did not ask for. */
+const stillWaiting = ({ title, zh }: AskWords) =>
+  `the person has not answered yet, which is not a no: "${title}"${zh ? ` ("${zh.title}" on a page in Chinese)` : ""} is waiting for them in this conversation. Nothing was done so far. ` +
+  "Run the same command again to go on waiting, and again as often as it takes: they may be away for some minutes. Do not make something else in its place. " +
+  "After about ten minutes without an answer, end your turn and say what they have to allow; the question closes with the turn, and you ask again when they are back";
+
 export type PermissionDeps = {
   store: PermissionStore;
   team: Pick<TeamStore, "byAgent" | "list" | "update">;
@@ -101,7 +107,7 @@ export class PermissionService {
     });
     const answer = await Promise.race([question.answer, late]);
     clearTimeout(timer);
-    if (answer === "waiting" || gone?.aborted) return { ok: false, reason: "waiting", error: `the person has not answered yet: "${ask.title}" is waiting for them in this conversation. Run the same command again to go on waiting; nothing was done so far` };
+    if (answer === "waiting" || gone?.aborted) return { ok: false, reason: "waiting", error: stillWaiting(ask) };
     // One answer is for one go: the next time the switch asks again.
     if (this.questions.get(key) === question) this.questions.delete(key);
     if (answer === "allow" && makes !== undefined) this.making.set(covered(makes), { runId: run.runId });

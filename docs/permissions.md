@@ -43,7 +43,7 @@ Claude Code would ask about the command and ai-space about the action, so a turn
 
 - **Allow** is for that one time. A yes to making an app also covers building and installing that app for the rest of the turn; the question says so (`makes` and `made` in `app-rules.ts`). A later turn that changes the app asks.
 - **Always allow** (scope `always`) also sets the switch to Allow for that agent; the page says it came from an answer.
-- **A slow answer.** Agents end a command after a minute or two. After 60 seconds the route answers 409 `permission: "waiting"` and tells the agent to run the same command again. The question stays open meanwhile, and the next run of the command waits on it or takes the answer it already has. A command that was cut off meanwhile (its request is gone) does nothing.
+- **A slow answer.** Agents end a command after a minute or two. After 60 seconds the route answers 409 `permission: "waiting"` and tells the agent to run the same command again, for about ten minutes, and to make nothing else in its place: it read two such answers as a no once, and left the person a page on a port instead of the app. The question stays open meanwhile, and the next run of the command waits on it or takes the answer it already has. A command that was cut off meanwhile (its request is gone) does nothing.
 
 ## The microphone
 

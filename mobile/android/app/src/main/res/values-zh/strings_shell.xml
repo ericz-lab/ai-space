@@ -59,6 +59,8 @@
 
     <string name="shell_trying_again">Space 没有应答，正在重试…</string>
     <string name="shell_slow">比平时慢：网络较慢，或 Space 正忙。</string>
+    <string name="shell_stopped">这个页面没有在运行</string>
+    <string name="shell_stopped_hint">它是在这台手机上临时启动的，不是 Space 里的应用，现在已经停了。可以在对话里让它重新启动，或者装成应用。</string>
     <string name="shell_offline">这台设备没有网络</string>
     <string name="shell_offline_hint">网络恢复后，页面会自动载入。</string>
     <string name="shell_no_answer">Space 没有应答</string>

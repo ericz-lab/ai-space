@@ -210,7 +210,11 @@ describe("a switch in a running turn", () => {
 
   test("a slow answer: the command is told to run again, waits on the same question, and takes an answer given meanwhile", async () => {
     const { service, asks, running } = setup();
-    expect(await service.allow(run, "apps", ask)).toMatchObject({ ok: false, reason: "waiting" });
+    const zh = { title: "安装 Notes" };
+    // It is told that this is no refusal, the words the person sees, and not to go around them.
+    for (const words of ["Run the same command again", "not a no", ask.title, zh.title, "Do not make something else"]) {
+      expect(await service.allow(run, "apps", { ...ask, zh })).toMatchObject({ ok: false, reason: "waiting", error: expect.stringContaining(words) });
+    }
     expect(await service.allow(run, "apps", ask)).toMatchObject({ ok: false, reason: "waiting" });
     expect(asks).toHaveLength(1);
     asks[0]!.answer("allow");
