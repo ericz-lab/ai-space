@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { removeTemp } from "../../testing.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
-import { findChrome } from "./chrome.ts";
+import { findChrome, startChrome } from "./chrome.ts";
 import { screenshotTool } from "./screenshot.ts";
 
 const made: { root: string; home: string }[] = [];
@@ -47,7 +47,7 @@ test("what a call is about to do", async () => {
   expect(access({ url: "site" })).toEqual({ kind: "read", paths: [join(ctx.root, "site/index.html")] });
   expect(access({ page: "a.html#plan" })).toEqual({ kind: "read", paths: [join(ctx.root, "a.html")] });
   // Beside a page elsewhere lie its styles and pictures, which are read too.
-  expect(access({ page: "/etc/x.html" })).toEqual({ kind: "read", paths: ["/etc"] });
+  expect(access({ page: "/etc/x.html" })).toEqual({ kind: "read", paths: [resolve("/etc")] });
   expect(access({ page: "a.html", online: true })).toMatchObject({ kind: "network", paths: [join(ctx.root, "a.html")], anywhere: true });
   expect(access({ page: "localhost:3000/x" })).toEqual({ kind: "network", url: "http://localhost:3000/x" });
   expect(access({ page: "https://example.com", script: "fetch('https://evil.example')" })).toContain("script works only in files");
@@ -65,7 +65,14 @@ test("the browser is named by this process's environment, never by a project", a
   expect(await findChrome({ CHROME: process.execPath })).toBe(process.execPath);
 });
 
-describe.skipIf(!(await findChrome()))("with a browser", () => {
+const browser = await findChrome();
+describe.skipIf(!browser)("with a browser", () => {
+  // A machine's first start of Chrome can take longer than one test may. Should it fail, the tests say so.
+  beforeAll(async () => {
+    const chrome = await startChrome(browser!, "files", AbortSignal.timeout(60_000)).catch(() => null);
+    await chrome?.close();
+  }, 90_000);
+
   const pictures = (r: { content: unknown }) => (Array.isArray(r.content) ? r.content.filter((b) => b.type === "image").length : 0);
 
   test("a long page comes screen by screen, and goes on where the call says", async () => {

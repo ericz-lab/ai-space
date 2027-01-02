@@ -69,7 +69,8 @@ export type Chrome = {
   close(): Promise<void>;
 };
 
-const START_MS = 20_000;
+/** The first start after a machine's own takes far longer than the next ones: over 20 seconds on a Windows runner. */
+const START_MS = 40_000;
 
 /** Starts the browser; when `signal` says so it is ended at once, and what waits for it fails. */
 export async function startChrome(path: string, reach: Reach, signal: AbortSignal): Promise<Chrome> {
