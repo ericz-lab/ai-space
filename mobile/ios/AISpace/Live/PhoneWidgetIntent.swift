@@ -53,7 +53,7 @@ struct PhoneWidgetQuery: EntityStringQuery {
 
     @MainActor
     func entities(matching text: String) async throws -> IntentItemCollection<PhoneWidgetEntity> {
-        await sections { $0.title.localizedCaseInsensitiveContains(text) }
+        await sections { PhoneWidgetRules.matches($0.title, text) }
     }
 
     /// What a place shows until someone picks for it: the widget the app was asked to put there, else the first there

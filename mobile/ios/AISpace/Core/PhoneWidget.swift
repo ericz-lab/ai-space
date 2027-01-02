@@ -80,6 +80,12 @@ struct PhoneWidgetNote: Codable, Equatable {
 }
 
 enum PhoneWidgetRules {
+    /// Whether the picker's search finds a title. The keyboard puts a space after a word it suggests.
+    static func matches(_ title: String, _ search: String) -> Bool {
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty || title.localizedCaseInsensitiveContains(words)
+    }
+
     /// How often iOS is asked to read again; it gives a widget some forty to seventy turns a day.
     static let interval: TimeInterval = 30 * 60
     /// What one widget read counts for the others of its Space.

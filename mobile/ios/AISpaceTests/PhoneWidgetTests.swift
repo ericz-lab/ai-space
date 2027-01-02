@@ -16,6 +16,13 @@ private func todo(done: Bool = false, extra: String = "") -> String {
 private func list(_ widgets: String...) -> Data { Data(#"{"ok":true,"widgets":[\#(widgets.joined(separator: ","))]}"#.utf8) }
 
 struct PhoneWidgetRulesTests {
+    @Test func theSearchOfThePickerForgivesASpaceAtTheEnd() {
+        #expect(PhoneWidgetRules.matches("Shopping", "shopping "))
+        #expect(PhoneWidgetRules.matches("今天要做的事", "要做"))
+        #expect(PhoneWidgetRules.matches("Shop numbers", " "))
+        #expect(!PhoneWidgetRules.matches("Shop numbers", "shopping"))
+    }
+
     @Test func theFirstViewLeadsThenTheBlocksThenTheList() throws {
         let views = #","views":[{"id":"a","label":"A","blocks":[{"type":"metric","label":"First","value":1}]},{"id":"b","label":"B","blocks":[{"type":"metric","label":"Second","value":2}]}]"#
         guard case .block(let first) = try #require(PhoneWidgetRules.lines(widget(todo(extra: views))).first) else { return #expect(Bool(false)) }
