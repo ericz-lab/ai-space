@@ -105,7 +105,7 @@ An agent makes a widget from data, without an app behind it: the payload an app'
 
 **It is data.** Text is drawn as text, never as HTML. A link leads to an `http` or `https` address or to a place in this Space (`/#/talk/ID`, `/#/app/NAME`, `/#/dashboard/ID`, `/#/inbox` and the other pages); anything else is refused. The icon is one emoji, never an address.
 
-**Checks.** A block may carry an `action` of kind `check`; `button` and `input` are refused, since no app is there to answer them. Ticking one is kept by the Space and shown as `done: true`; the same press again unticks it. `space widget show` tells the agent what is ticked. New content replaces the old, and a tick stays on a check whose `id` is still there, unless the content says `done` itself. Only the person ticks.
+**Checks.** A block may carry an `action` of kind `check`; `button` and `input` are refused, since no app is there to answer them. Ticking one is kept by the Space and shown as `done: true`; the same press again unticks it. The request says which state the person wants (`done`), so a card that is behind, as one on a phone's Home Screen may be, never undoes a tick made elsewhere. `space widget show` tells the agent what is ticked. New content replaces the old, and a tick stays on a check whose `id` is still there, unless the content says `done` itself. Only the person ticks.
 
 **Keeping one current.** A widget shows what was last written; the page has a change at once, a phone within about half an hour, when it next reads. For one that should stay current the person gets a scheduled order ([orders.md](orders.md#scheduled-orders)) whose text says where the data comes from and runs `space widget update made-<id>`. Another agent than the widget's maker carries out that order (the Director, or the team member it hands the work to), so an agent of the Space (`space/…`) may also update a widget that a scheduled order of its topic names by `made-<id>`. The person wrote or approved that text. It may not delete the widget, and an app's agent never changes another agent's.
 
@@ -158,7 +158,7 @@ space widget create "Shopping" shopping.json --size 2x1 --icon 🛒
 | `GET`, `PUT /api/components/:id/state` | `{state, by?}` |
 | `GET`, `POST /api/made-widgets` | the made widgets without their content; make one `{title, payload, icon?, size?}` |
 | `GET`, `PATCH`, `DELETE /api/made-widgets/:id` | one with its content and ticks; `{title?, icon?, size?, payload?}` |
-| `POST /api/widgets/space/made-<id>/action` | `{action}`: ticks or unticks a check, and answers the card |
+| `POST /api/widgets/space/made-<id>/action` | `{action, done?}`: sets a check as `done` says, or without it ticks or unticks it; answers the card |
 
 ## Data
 

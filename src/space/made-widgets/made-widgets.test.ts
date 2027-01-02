@@ -124,6 +124,13 @@ describe("made widgets", () => {
     expect(seen.updatedAt).toBe(before);
     expect(doneIn(service.refresh(id))).toEqual([true, false]);
     expect(doneIn(service.act(id, "a"))).toEqual([false, false]);
+    // A card that is behind says what the person wants, and cannot undo a tick made elsewhere.
+    expect(doneIn(service.act(id, "b", true))).toEqual([false, true]);
+    const told = news.length;
+    expect(doneIn(service.act(id, "b", true))).toEqual([false, true]);
+    expect(news.length).toBe(told);
+    expect(doneIn(service.act(id, "b", false))).toEqual([false, false]);
+    expect(service.act(id, "b", "yes")).toMatchObject({ ok: false, status: 400 });
     expect(service.act(id, "gone")).toMatchObject({ ok: false, status: 404 });
     expect(service.act(id, 1)).toMatchObject({ ok: false, status: 404 });
     expect(service.act("nobody", "a")).toMatchObject({ ok: false, status: 404 });

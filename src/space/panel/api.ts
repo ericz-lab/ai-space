@@ -76,7 +76,7 @@ export type PanelApiOptions = {
   /** The Space's own cards (docs/work.md): for its panel, not for its peers nor an app. */
   ownWidgets?: (req: Request) => Promise<WidgetView[]>;
   /** The checks of the widgets agents made, which have no source to forward to (docs/dashboards.md#made-widgets). */
-  madeWidgets?: { act(req: Request, id: string, action: unknown): Promise<WidgetActResult>; refresh(id: string): WidgetActResult };
+  madeWidgets?: { act(req: Request, id: string, action: unknown, done: unknown): Promise<WidgetActResult>; refresh(id: string): WidgetActResult };
   /** The Space's own mood (agent turns, approvals, inbox, feedback); absent = always idle. */
   mood?: SpaceMood;
   health: HealthProbe;
@@ -384,9 +384,9 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     "/api/widgets/:app/:name/action": {
       POST: wrap(async (req, server) => {
         const body = await bodyFields(req);
-        if (!body || typeof body !== "object") return error(400, "body must be { action, value? }");
+        if (!body || typeof body !== "object") return error(400, "body must be { action, value?, done? }");
         const made = madeOf(req);
-        if (made !== null && opts.madeWidgets) return widgetAnswer(req, await opts.madeWidgets.act(req, made, body.action));
+        if (made !== null && opts.madeWidgets) return widgetAnswer(req, await opts.madeWidgets.act(req, made, body.action, body.done));
         return widgetAnswer(req, await widgets.act(name(req.params.app), name(req.params.name), body, isLocal(req, server)));
       }),
     },

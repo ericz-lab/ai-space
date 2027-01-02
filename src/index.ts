@@ -887,7 +887,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     layout,
     widgets,
     ownWidgets: async (req) => (work && (await callerApp(req)) === null ? [work.widget(), ...madeWidgets.views()] : []),
-    madeWidgets: { act: async (req, id, action) => ((await widgetOwner(req)) === undefined ? madeWidgets.act(id, action) : { ok: false, status: 403, error: "only the person ticks a check" }), refresh: (id) => madeWidgets.refresh(id) },
+    madeWidgets: { act: async (req, id, action, done) => ((await widgetOwner(req)) === undefined ? madeWidgets.act(id, action, done) : { ok: false, status: 403, error: "only the person ticks a check" }), refresh: (id) => madeWidgets.refresh(id) },
     // The Space's mood for the desk pets (docs/app-spec.md#space-mood); `feedback` is made below and read on a request.
     mood: new SpaceMood({
       running: () => agentRuns.running(),

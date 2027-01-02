@@ -94,12 +94,19 @@ export class MadeWidgetService {
     return this.list().map((w) => ({ id: madeWidgetId(w.id), size: w.size, title: w.title }));
   }
 
-  /** The person's press on a check: ticked when it was not, and the other way round. */
-  act(id: string, action: unknown): WidgetActResult {
+  /**
+   * The person's press on a check: as `wanted` says, or without it ticked when it was not and the other way round.
+   * A card may be older than the last tick, so a client that says what the person wants cannot undo one made elsewhere.
+   */
+  act(id: string, action: unknown, wanted?: unknown): WidgetActResult {
     const row = this.opts.store.get(id);
     if (!row) return { ok: false, status: 404, error: `no widget ${madeName(id)}` };
     if (typeof action !== "string" || !checksOf(readPayload(row.kept.json)).has(action)) return { ok: false, status: 404, error: "the widget has no such check (it may have changed meanwhile)" };
-    const done = row.kept.done.includes(action) ? row.kept.done.filter((d) => d !== action) : [...row.kept.done, action];
+    if (wanted !== undefined && typeof wanted !== "boolean") return { ok: false, status: 400, error: "done must be true or false" };
+    const was = row.kept.done.includes(action);
+    const now = wanted ?? !was;
+    if (now === was) return { ok: true, widget: view(row) };
+    const done = now ? [...row.kept.done, action] : row.kept.done.filter((d) => d !== action);
     this.opts.store.setDone(id, done);
     this.opts.tell({ type: "widget", id });
     return { ok: true, widget: view({ ...row, kept: { ...row.kept, done } }) };
