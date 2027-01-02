@@ -94,9 +94,9 @@ const cards = async (ctx: Ctx, argv: string[]) => {
   const { positional } = parseArgs(argv, {});
   noMore(positional, 1);
   const c = await turnClient(ctx);
-  const [offered, made] = await Promise.all([c.get<{ apps: string[]; widgets: { id: string }[] }>("/api/dashboards/cards"), c.get<{ components: { id: string; title: string }[] }>("/api/components")]);
+  const [offered, made] = await Promise.all([c.get<{ apps: string[]; widgets: { id: string; title?: string }[] }>("/api/dashboards/cards"), c.get<{ components: { id: string; title: string }[] }>("/api/components")]);
   const word = positional[0]?.toLowerCase() ?? "";
-  const all = [...offered.widgets.map((w) => ({ ref: `widget:${w.id}`, title: "" })), ...offered.apps.map((a) => ({ ref: `app:${a}`, title: "" })), ...made.components.map((x) => ({ ref: `component:${x.id}`, title: x.title }))].filter((x) => `${x.ref} ${x.title}`.toLowerCase().includes(word));
+  const all = [...offered.widgets.map((w) => ({ ref: `widget:${w.id}`, title: w.title ?? "" })), ...offered.apps.map((a) => ({ ref: `app:${a}`, title: "" })), ...made.components.map((x) => ({ ref: `component:${x.id}`, title: x.title }))].filter((x) => `${x.ref} ${x.title}`.toLowerCase().includes(word));
   if (ctx.flags.json) return ctx.print.data({ ok: true, cards: all }), 0;
   for (const x of all) ctx.print.line(x.title ? `${x.ref}  ${x.title}` : x.ref);
   return 0;

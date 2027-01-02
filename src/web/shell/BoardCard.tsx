@@ -18,6 +18,7 @@ import { type ShellApi, useShell } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
 import { type Route, parseRoute } from "./route.ts";
 import { useFraming } from "./client-frames.ts";
+import { useClientWidgets, widgetLink } from "./client-widgets.ts";
 import { isPackage } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
 
@@ -147,6 +148,20 @@ export default function BoardCard({ item, cell, thing, ready, flow, live, onLive
   }
 }
 
+/** In a phone's app that has widgets: the way to put this one on the Home Screen. The app takes the link; nothing else here opens it. `words`: with its name beside the picture. */
+export function ToPhone({ id, words }: { id: string; words?: boolean }) {
+  const { t } = useLang();
+  return (
+    <a className={words ? "btn2 sm bd-phone-line" : "icon-btn bd-phone"} href={widgetLink(id)} {...(words ? {} : { "aria-label": t("board.toPhone"), title: t("board.toPhone") })}>
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 6.4V3.2C12 2.3 11.4 1.6 10.4 1.6H5.6C4.6 1.6 4 2.3 4 3.2V12.8C4 13.7 4.6 14.4 5.6 14.4H8" />
+        <path d="M12 9.4V14.4M9.5 11.9H14.5" />
+      </svg>
+      {words && t("board.toPhone")}
+    </a>
+  );
+}
+
 /** The least a widget is made smaller for what it has to say, before its end is cut. */
 const LEAST_FIT = 0.7;
 
@@ -167,6 +182,8 @@ export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?:
     if (asked.current !== asks) reloadWidgets();
     asked.current = asks;
   }, [asks]);
+  // In a conversation it stands under the card, in words (ShowCard.tsx).
+  const toPhone = useClientWidgets() && !beside && w?.kind === "items";
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -193,6 +210,8 @@ export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?:
     const own = w.app === "space" ? parseRoute((link.getAttribute("href") ?? "").replace(/^\//, "")) : null;
     if (own) {
       e.preventDefault();
+      // An app opens beside the conversation here as well, as from any other card.
+      if (beside && own.at === "app" && !(route.at === "app" && route.id === own.id)) return openTab({ kind: "app", id: own.id });
       return go(own);
     }
     // The title and More are the card's own app, wherever its manifest links them.
@@ -207,8 +226,9 @@ export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?:
     else go({ at: "app", id: to.id });
   };
   return (
-    <div ref={box} className={`bd-widget${size ? " sized" : ""}`} style={{ "--scale": scale } as CSSProperties} onClickCapture={intercept}>
+    <div ref={box} className={`bd-widget${size ? " sized" : ""}${toPhone ? " to-phone" : ""}`} style={{ "--scale": scale } as CSSProperties} onClickCapture={intercept}>
       <Widget w={w} theme={scheme} onUpdate={updateWidget} {...(size ? { frame: { style: {}, sizeClass: size } } : {})} />
+      {toPhone && <ToPhone id={id} />}
     </div>
   );
 }

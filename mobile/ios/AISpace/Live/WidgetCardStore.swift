@@ -165,7 +165,7 @@ final class WidgetCardStore: ObservableObject {
         guard busy == nil, Self.acts(w), w.declaredActions.contains(a.id) else { return }
         if a.kind == .check { ticked.insert(a.id) }
         busy = a.id
-        let answer = await post(WidgetRequest.path(app: w.app, name: w.name, "action"), WidgetRequest.actionBody(a.id, value: value))
+        let answer = await post(WidgetRequest.path(app: w.app, name: w.name, "action"), WidgetRequest.actionBody(a, value: value))
         busy = nil
         if a.kind == .check { ticked.remove(a.id) }
         switch answer {

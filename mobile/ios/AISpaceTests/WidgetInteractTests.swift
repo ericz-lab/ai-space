@@ -19,6 +19,17 @@ private func widgets(_ items: String, layout: String? = nil) -> Catalogue? {
 }
 
 struct WidgetInteractTests {
+    @Test func aCheckSaysWhetherItIsTicked() {
+        func check(_ done: String, kind: String = "check") -> WidgetAction? {
+            blocks(#"[{"type":"status","label":"Milk","value":"x","action":{"id":"a","kind":"\#(kind)","label":"Milk"\#(done)}}]"#).first?.action
+        }
+        #expect(check(#","done":true"#)?.done == true)
+        #expect(check(#","done":false"#)?.done == false && check("")?.done == false)
+        // Anything else leaves the check as it was; a button has nothing to tick.
+        #expect(check(#","done":"yes""#)?.done == false)
+        #expect(check(#","done":true"#, kind: "button")?.done == false)
+    }
+
     @Test func nearestIndexIsTheSlotUnderThePointer() {
         #expect(WidgetInteract.nearestIndex(0, width: 200, count: 10) == 0)
         #expect(WidgetInteract.nearestIndex(19.9, width: 200, count: 10) == 0)

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widgets on the phone's home screen, choosing one, and adding one from the Space's page. -->
+<resources>
+    <string name="home_widget_description">显示 Space 里的一个小组件：数字、列表，或可以勾选的事项。</string>
+    <string name="home_widget_choose">点按，选择一个小组件。</string>
+    <string name="home_widget_loading">正在载入…</string>
+    <string name="home_widget_sign_in">已退出登录，点按重新登录。</string>
+    <string name="home_widget_unpaired">这部手机已不再连接这个 Space，点按重新连接。</string>
+    <string name="home_widget_space_removed">这个 Space 已从手机上移除。</string>
+    <string name="home_widget_gone">Space 里已经没有这个小组件。</string>
+    <string name="home_widget_away">Space 没有应答。</string>
+    <string name="home_widget_empty">现在没有内容。</string>
+    <string name="home_widget_no_data">暂无数据</string>
+    <string name="home_widget_from">%1$s 的数据</string>
+    <string name="home_widget_old">数据已过期</string>
+    <string name="home_widget_more">还有 %1$d 项</string>
+    <string name="home_widget_not_saved">没有保存，请再试一次。</string>
+    <string name="home_widget_offline">没有保存：手机没有网络。</string>
+    <string name="home_widget_ticked">%1$s，已完成</string>
+    <string name="home_widget_not_ticked">%1$s，未完成</string>
+    <string name="home_widget_setup_title">选择小组件</string>
+    <string name="home_widget_setup_none">这个 Space 还没有小组件。可以在对话里说：“帮我做一个显示……的小组件”。</string>
+    <string name="home_widget_setup_no_space">请先打开 ai-space，连接一个 Space。</string>
+    <string name="home_widget_setup_sign_in">已退出登录，请先在 ai-space 里登录。</string>
+    <string name="home_widget_setup_open">打开 ai-space</string>
+    <string name="home_widget_setup_chosen">已选择</string>
+    <string name="home_widget_add_title">把“%1$s”添加到桌面</string>
+    <string name="home_widget_add_intro">这个桌面不支持由应用添加小组件，请手动完成三步：</string>
+    <string name="home_widget_add_step_1">1. 长按桌面空白处，点“小组件”。</string>
+    <string name="home_widget_add_step_2">2. 找到 ai-space，把它的小组件拖到桌面上。</string>
+    <string name="home_widget_add_step_3">3. 选择“%1$s”。</string>
+    <string name="home_widget_add_failed">没能添加小组件</string>
+    <string name="home_widget_add_gone">Space 里没有可以放到桌面的这个小组件。</string>
+    <string name="home_widget_sample_title">待办</string>
+    <string name="home_widget_sample_label">今天</string>
+    <string name="home_widget_sample_value">还剩 2 件</string>
+    <string name="home_widget_sample_1">给植物浇水</string>
+    <string name="home_widget_sample_2">给妈妈打电话</string>
+    <string name="home_widget_sample_3">订火车票</string>
+</resources>

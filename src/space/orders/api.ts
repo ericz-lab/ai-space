@@ -71,6 +71,15 @@ export type OrdersApiOptions = {
   groups?: GroupService;
 };
 
+/**
+ * `via` as a request says it. Not `schedule`: that is the ticker's word for an order the person wrote here, and lets
+ * the topic's turns update a widget the order names (docs/dashboards.md#made-widgets).
+ */
+function saidVia(raw: string): string {
+  if (raw === "schedule") throw new OrdersError(400, "via schedule is a scheduled order's own; make one with POST /api/orders/schedules");
+  return raw;
+}
+
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
 const MAX_TYPED_BODY = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 
@@ -228,7 +237,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
           ...(body.when !== undefined ? { when: body.when as "now" } : {}),
           text: typeof body.text === "string" ? body.text : "",
           ...(typeof body.id === "string" ? { clientId: body.id } : {}),
-          via: typeof body.via === "string" ? body.via : "type",
+          via: typeof body.via === "string" ? saidVia(body.via) : "type",
           ...(image ? { image } : {}),
           ...(topic !== undefined ? { topicId: topic } : {}),
           ...(typeof body.model === "string" ? { model: body.model } : {}),
@@ -442,12 +451,12 @@ export function captureHandler(service: OrdersService): (req: Request) => Promis
         if (typeof text !== "string" || !text.trim()) return error(400, "a picture needs the words of the order with it");
         if (file.size > MAX_IMAGE_BYTES) return error(413, `the picture is ${file.size} bytes; the limit is ${MAX_IMAGE_BYTES}`);
         if (typeof id !== "string") return error(400, "id must be a UUID, the same on every retry");
-        input = { clientId: id, text, ...(typeof via === "string" && via ? { via } : {}), image: { bytes: new Uint8Array(await file.arrayBuffer()) } };
+        input = { clientId: id, text, ...(typeof via === "string" && via ? { via: saidVia(via) } : {}), image: { bytes: new Uint8Array(await file.arrayBuffer()) } };
       } else if (type === "application/json") {
         const body = await bodyFields(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { text, via?, id }");
         if (typeof body.id !== "string") return error(400, "id must be a UUID, the same on every retry");
-        input = { clientId: body.id, text: typeof body.text === "string" ? body.text : "", ...(typeof body.via === "string" ? { via: body.via } : {}) };
+        input = { clientId: body.id, text: typeof body.text === "string" ? body.text : "", ...(typeof body.via === "string" ? { via: saidVia(body.via) } : {}) };
       } else return error(415, "send JSON (words) or multipart form data (a picture and words)");
       const { order } = await service.submit(input);
       return json({ ok: true, url: orderUrl(order.id), label: orderLabel(order.id) });

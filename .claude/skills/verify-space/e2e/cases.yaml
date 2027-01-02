@@ -1798,6 +1798,50 @@ cases:
       - text: "at /?note=2#part"
       - shot: phone
 
+  - id: shell-made-widget
+    title: A widget an agent made is shown in a conversation and on a dashboard; a tick is kept, and only a phone's app offers the Home Screen
+    tags: [shell, chat, dashboards]
+    timeout: 12000
+    steps:
+      - goto: "/#/"
+      - js: |
+          (async () => {
+            if (window.__made) return true;
+            window.__made = "busy";
+            const post = async (path, body) => (await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+            const check = (id, label) => ({ type: "status", label, value: "today", action: { id, kind: "check", label: "Bought" } });
+            const { widget } = await (await post("/api/made-widgets", { title: "E2E shopping", icon: "🛒", size: "2x1", payload: { blocks: [{ type: "metric", label: "To buy", value: 2 }, check("milk", "Milk"), check("bread", "Bread")] } })).json();
+            sessionStorage.made = widget.id;
+            const { dashboard } = await (await post("/api/dashboards", { title: "E2E made", items: [{ ref: "widget:space/made-" + widget.id, w: 2, h: 2 }] })).json();
+            sessionStorage.board = dashboard.id;
+            const r = await post("/api/agents/space/director/chat", { message: "look\n[[show widget:space/made-" + widget.id + "]]\nthere", interactive: true });
+            void r.body.cancel();
+            location.hash = "#/talk/" + encodeURIComponent(r.headers.get("x-conversation-id"));
+            return true;
+          })()
+      - see: .tk-show .widget-title
+      - text: E2E shopping
+      - js: "(document.querySelector('.tk-show .wb-row .wb-check').click(), true)"
+      - js: "fetch('/api/made-widgets/' + sessionStorage.made).then((r) => r.json()).then((d) => d.widget.payload.blocks.map((b) => !!b.action?.done).join() === 'false,true,false')"
+      - see: .tk-show .wb-row.wb-done .wb-check[aria-checked="true"]
+      - gone: text="Add to Home Screen"
+      - shot: talk
+      - viewport: 375
+      - js: "document.documentElement.setAttribute('data-client-widgets', '1') === undefined"
+      - see: text="Add to Home Screen"
+      - js: "document.querySelector('.bd-phone-line').getAttribute('href') === 'aispace://widget?id=space%2Fmade-' + sessionStorage.made"
+      - shot: phone
+      - js: "(location.hash = '#/dashboard/' + sessionStorage.board, true)"
+      - see: role=link[name="Add to Home Screen"]
+      - see: .bd-widget .wb-row.wb-done .wb-check
+      # New content from the agent is there without a reload, and the tick with it.
+      - js: "fetch('/api/made-widgets/' + sessionStorage.made, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ payload: { blocks: [{ type: 'metric', label: 'Still to buy', value: 1 }, { type: 'status', label: 'Milk', value: 'tomorrow', action: { id: 'milk', kind: 'check', label: 'Bought' } }] } }) }).then((r) => r.ok)"
+      - text: Still to buy
+      - see: .bd-widget .wb-row.wb-done .wb-check
+      - js: "fetch('/api/made-widgets/' + sessionStorage.made, { method: 'DELETE' }).then((r) => r.ok || r.status === 404)"
+      - gone: .bd-widget
+      - js: "fetch('/api/dashboards').then((r) => r.json()).then((d) => d.dashboards.find((x) => x.id === sessionStorage.board).items.length === 0)"
+
   - id: shell-widget-links-beside
     title: A widget shown in a conversation opens its app beside it, by its title and by a link in its body
     tags: [shell, apps, chat]
@@ -1822,6 +1866,29 @@ cases:
       - gone: .sh-pane
       - click: .tk-show a.widget-title
       - see: .sh-pane
+      - js: location.hash === window.__talk
+
+  - id: shell-made-widget-app-beside
+    title: An agent's widget in a conversation opens the app it links to beside it
+    tags: [shell, apps, chat]
+    apps: [scribe]
+    timeout: 12000
+    steps:
+      - goto: "/#/"
+      - js: |
+          (async () => {
+            if (window.__made) return true;
+            window.__made = "busy";
+            const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+            const { widget } = await (await post("/api/made-widgets", { title: "E2E notes", payload: { items: [{ text: "Open my notes", url: "/#/app/scribe" }] } })).json();
+            const r = await post("/api/agents/space/director/chat", { message: "look\n[[show widget:space/made-" + widget.id + "]]\nthere", interactive: true });
+            void r.body.cancel();
+            location.hash = window.__talk = "#/talk/" + encodeURIComponent(r.headers.get("x-conversation-id"));
+            return true;
+          })()
+      - text: Open my notes
+      - js: "([...document.querySelectorAll('.tk-show a')].find((a) => a.textContent.includes('Open my notes')).click(), true)"
+      - see: role=tab[name="Scribe"]
       - js: location.hash === window.__talk
 
   - id: shell-app-talk

@@ -211,6 +211,8 @@ export type WidgetInfo = {
   link: string;
   kind: "items" | "embed";
   size: string;
+  /** A made widget: the conversation it was made in (docs/dashboards.md#made-widgets). */
+  conversation?: string;
   /** The stepless layout's frame the operator gave the card (src/web/widgets/widget-layout.ts); absent = drawn from `size`. */
   frame?: { w: number; h: number };
 } & ({ ok: true; items: WidgetItem[]; blocks?: WidgetBlock[]; views?: WidgetViewDef[]; actions?: CardAction[]; asOf?: string; staleAfterMs?: number } | { ok: false; error: string });

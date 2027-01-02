@@ -28,7 +28,7 @@ export function saveView(widgetId: string, viewId: string): void {
 export type WidgetAnswer = { ok: true; widget: WidgetInfo; message?: unknown } | { ok: false; error: string };
 
 /** POST /api/widgets/:app/:name/action or /refresh; a network or HTTP failure is an `{ ok: false }`. */
-export async function postWidget(w: Pick<WidgetInfo, "app" | "name">, what: "action" | "refresh", body?: { action: string; value?: string }): Promise<WidgetAnswer> {
+export async function postWidget(w: Pick<WidgetInfo, "app" | "name">, what: "action" | "refresh", body?: { action: string; value?: string; done?: boolean }): Promise<WidgetAnswer> {
   try {
     const r = await fetch(`/api/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/${what}`, {
       method: "POST",

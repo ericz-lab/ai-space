@@ -13,6 +13,7 @@ import type { PeerModelInfo } from "./client.ts";
 import { gzipped } from "../compress.ts";
 import { json } from "../http.ts";
 import type { OpsView } from "../ops/types.ts";
+import { madeIdOf } from "../made-widgets/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 
 /**
@@ -332,8 +333,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           ...(opts.id ? { id: opts.id } : {}),
           apps: own(apps.apps as { peer?: string }[]),
           services: own(services.services as { peer?: string }[]),
-          // The Space's own cards show what the `agents` scope grants, not `panel` (docs/work.md).
-          widgets: own(widgets.widgets as { peer?: string; app?: string }[]).filter((w) => w.app !== SPACE_APP),
+          // The Space's own card shows what the `agents` scope grants, not `panel` (docs/work.md); a widget an agent made is a widget as an app's.
+          widgets: own(widgets.widgets as { peer?: string; app?: string; name?: string }[]).filter((w) => w.app !== SPACE_APP || madeIdOf(w.name ?? "") !== null),
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
           agents: met.filter((a) => !a.implicit),
           // Beside the list, not in it: a hub that does not know them shows the same agents as before.

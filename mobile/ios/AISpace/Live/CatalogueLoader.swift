@@ -23,6 +23,8 @@ final class CatalogueLoader: ObservableObject {
     @Published private(set) var isLastKnown = false
     private(set) var isRefreshing = false
     var onCatalogue: (Catalogue) -> Void = { _ in }
+    /// The answer of `/api/widgets` in it, as the Space sent it.
+    var onWidgets: (Data, Date) -> Void = { _, _ in }
 
     private let cache: CatalogueCache
     /// Counts the sign-outs; see `forget()`.
@@ -84,6 +86,7 @@ final class CatalogueLoader: ObservableObject {
             try Task.checkCancellation()
             guard session == self.session else { return }
             cache.saveInBackground(payload, connection.id)
+            onWidgets(payload.widgets, payload.fetchedAt)
             catalogue = fresh
             outcome = .ok
         } catch SpaceAPIError.authenticationRequired {

@@ -1,6 +1,6 @@
 # AGENTS.md - AI Agent Coding Guide
 
-Read this before changing code. The detail lives in `docs/`.
+Read this before changing code. Details are in `docs/`.
 
 ## Project Snapshot
 
@@ -53,7 +53,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `skills/` - skills apps share, `space:<name>`
 - `src/` - source; entry `src/index.ts`; tests sit beside code as `*.test.ts`
 - `src/cli/` - the `space` command; docs/cli.md
-- `src/cli/__golden__/` - golden transcripts; docs/testing.md
+- `src/cli/__golden__/` - transcripts; docs/testing.md
 - `src/cli/code/` - chat in the terminal; docs/cli.md
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services
@@ -64,7 +64,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - chats in apps; docs/chat.md
 - `src/space/checks/` - a manifest's `checks:`; docs/app-spec.md
-- `src/space/components/` - agents' components; docs/dashboards.md
+- `src/space/components/` - components; docs/dashboards.md
 - `src/space/conversations/` - conversations; docs/unified-shell.md
 - `src/space/dashboards/` - dashboards, rail; docs/dashboards.md
 - `src/space/deploy/` - `space app deploy`; docs/app-spec.md
@@ -78,6 +78,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/interface/` - the shell's look and parts; docs/interface.md
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
+- `src/space/made-widgets/` - made widgets; docs/dashboards.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
 - `src/space/mesh/` - the Tailscale network; docs/mesh.md
 - `src/space/messengers/` - Feishu chat; docs/messengers.md
@@ -153,7 +154,7 @@ Or all of it: `bun run check`. A lint rule that only flags deliberate code is tu
 
 A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temp HOME), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
-Some directories have checks of their own, outside `bun run check`; their caveats and what CI adds are in the directory's section of docs/repository-map.md:
+Some directories have checks of their own; caveats and what CI adds are in their section of docs/repository-map.md:
 
 | if you changed | also run |
 | --- | --- |

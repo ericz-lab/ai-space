@@ -206,6 +206,8 @@ final class AppModel: ObservableObject {
     private var cookieSessions: [UUID: WebCookieSession] = [:]
     private var shareSignedOut = Set<UUID>()
     @Published var sharedCapture: SharedCaptureModel?
+    /// The widget of the Space on show whose way to the Home Screen is shown.
+    @Published var placingWidget: PhoneWidgetPick?
 
     /// Publish addresses separately from the device-only Keychain session.
     func prepareSharing() async {
@@ -307,6 +309,8 @@ final class AppModel: ObservableObject {
         #if !targetEnvironment(macCatalyst)
         session.onCookies = { [weak self] cookies in
             guard let self, !self.shareSignedOut.contains(id), let connection = self.store.connection(id) else { return }
+            let isNew = (try? ShareAccess.session(for: connection, .widgets)) == nil
+            defer { if isNew { PhoneWidgets.draw() } }
             do { try ShareAccess.publish(cookies, for: connection) }
             catch { NSLog("ai-space: share session: %@", error.localizedDescription) }
         }
@@ -320,6 +324,7 @@ final class AppModel: ObservableObject {
         let cookieSession = cookieSession(connection.id)
         let l = CatalogueLoader(connection: connection, cache: cache) { await cookieSession.cookies() }
         l.api.onUnpaired = { [weak self] in self?.unpaired(connection.id) }
+        l.onWidgets = { PhoneWidgets.take($0, at: $1, of: connection) }
         l.onCatalogue = { [weak self] catalogue in
             guard let self else { return }
             self.screens.seed(connection.id, from: catalogue.panelScreens)
@@ -659,6 +664,7 @@ final class AppModel: ObservableObject {
         page = nil
         showingSettings = false
         showingSpaces = false
+        placingWidget = nil
         selectedID = id
         query = ""
         homePage = Screens.home
@@ -765,12 +771,14 @@ final class AppModel: ObservableObject {
         shareSignedOut.insert(id)
         cookieSessions[id]?.invalidateSharedCookies()
         if let connection = store.connection(id) { try? ShareAccess.clear(connection) }
+        PhoneWidgets.forget(id)
         let cookies = cookieSession(id)
         discard(id)
         ShellGround.forget(id)
         screens.forget(id)
         store.remove(id)
         try? ShareAccess.store().publish(store.connections)
+        PhoneWidgets.draw()
         if selectedID == id { selectedID = store.defaultConnection?.id }
         // What it holds goes at once; its empty files once WebKit has let go of them.
         Task { await cookies.empty() }
@@ -796,6 +804,7 @@ final class AppModel: ObservableObject {
         shareSignedOut.insert(connection.id)
         cookieSessions[connection.id]?.invalidateSharedCookies()
         try? ShareAccess.clear(connection)
+        PhoneWidgets.forget(connection.id)
         omniboxes[connection.id]?.clear()
         query = ""
         let data = dataStore(connection.id)
@@ -920,7 +929,7 @@ final class AppModel: ObservableObject {
         Task { await prepareSharing() }
         screenshots.recheck()
         // The switch may have been turned in Settings, or the question about it just answered.
-        for shell in shells.values { shell.sayMicrophone() }
+        for shell in shells.values { shell.sayClient() }
         for store in terminals.values { store.wake() }
         guard let c = selected else { return }
         panels[c.id]?.recoverIfFailed()
@@ -1047,11 +1056,22 @@ final class AppModel: ObservableObject {
 
     func handle(_ url: URL) {
         guard let link = DeepLink(url) else { return }
+        // A widget on the Home Screen leads into its own Space; into one that has been removed since, nowhere.
+        guard show(DeepLink.space(of: url)) else { return }
         handle(link)
     }
 
+    /// Brings the Space a link or a quick action is for to the front; false for one that is gone.
+    private func show(_ space: UUID?) -> Bool {
+        guard let space else { return true }
+        guard store.connection(space) != nil else { return false }
+        if selected?.id != space { select(space) }
+        return true
+    }
+
     /// `aispace://` links and home-screen quick actions. A link only ever shows something: it
-    /// cannot send a message or change the Space, since any web page can open one.
+    /// cannot send a message, since any web page can open one. Nor can a page change the Space with it: that takes
+    /// the saved Space's ID (`DeepLink.space`), which this app's own links carry and no page knows.
     func handle(_ link: DeepLink) {
         guard let connection = selected else { return }
         if showsShell(connection) { return handleInShell(link, connection) }
@@ -1099,7 +1119,23 @@ final class AppModel: ObservableObject {
                 return
             }
             if let entry = catalogue.app(named: app) { open(entry) }
+        case .widget(let id): placingWidget = PhoneWidgetPick(space: connection.id, widget: id)
+        case .widgetRow(let id, let mark): openRow(mark, of: id, link, in: connection)
         }
+    }
+
+    /// The page a row of a widget on the Home Screen leads to, by the rules of any address of the Space; the widget's
+    /// own place when it has no such row any more. Which hosts are the Space's is known with its catalogue.
+    private func openRow(_ mark: String, of id: String, _ link: DeepLink, in connection: Connection) {
+        guard let catalogue = loader(for: connection).catalogue else {
+            pendingLink = (link, connection.id)
+            return
+        }
+        guard let widget = (try? ShareAccess.widgets().content(connection.id)?.widget(id)) ?? catalogue.widgets.first(where: { $0.id == id }) else { return }
+        guard let url = PhoneWidgetLink.address(mark, in: widget, of: connection.url) else {
+            return handle(PhoneWidgetLink.open(widget, space: connection.id))
+        }
+        open(url, title: widget.displayTitle(), in: connection)
     }
 
     /// The same links where the main screen is the shell: a place in it, or one of the app's own parts.
@@ -1123,6 +1159,8 @@ final class AppModel: ObservableObject {
             // A link app's page is another site's, which Safari opens.
             if let url = entry.pageURL(space: connection.url), !hosts(for: connection).contains(url) { return openInBrowser(url) }
             showShell(ShellAddress.app(entry.ref), in: connection)
+        case .widget(let id): afterCovers { $0.placingWidget = PhoneWidgetPick(space: connection.id, widget: id) }
+        case .widgetRow(let id, let mark): openRow(mark, of: id, link, in: connection)
         }
     }
 
@@ -1147,11 +1185,7 @@ final class AppModel: ObservableObject {
     /// A home-screen quick action opens the app of the Space it was made for, whichever Space is
     /// on show; one for a Space that has been removed since does nothing.
     func handle(_ action: QuickAction.Target) {
-        if let space = action.space {
-            guard store.connection(space) != nil else { return }
-            if selected?.id != space { select(space) }
-        }
-        handle(action.url)
+        if show(action.space) { handle(action.url) }
     }
 
     private func publishQuickActions() {

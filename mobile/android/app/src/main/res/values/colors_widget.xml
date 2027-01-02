@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widgets on the home screen: the shell's own look (ThemePreset.shell), with tones dark enough to read as small text on it. They follow the system's light or dark. -->
+<resources>
+    <color name="widget_ground">#FFFFFF</color>
+    <color name="widget_text">#1A1C1F</color>
+    <color name="widget_secondary">#5E6166</color>
+    <color name="widget_track">#1F1A1C1F</color>
+    <color name="widget_pill">#141A1C1F</color>
+    <color name="widget_accent">#0169CC</color>
+    <color name="widget_on_accent">#FFFFFF</color>
+    <color name="widget_positive">#1B7A3A</color>
+    <color name="widget_negative">#C4312F</color>
+    <color name="widget_warning">#955600</color>
+    <!-- The same tones for what is drawn, not read. -->
+    <color name="widget_fill_positive">#2FA35A</color>
+    <color name="widget_fill_negative">#E0484A</color>
+    <color name="widget_fill_warning">#E79A12</color>
+</resources>

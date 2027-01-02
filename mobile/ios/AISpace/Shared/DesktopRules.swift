@@ -14,6 +14,11 @@ enum DeepLink: Equatable {
     case spaces
     case terminal
     case desktop
+    /// How to put one of the Space's widgets on the Home Screen, by its id.
+    case widget(id: String)
+    /// What a row of a widget on the Home Screen leads to, by the mark of its address (PhoneWidgetLink): the address
+    /// itself is looked up in the widget, so a link from anywhere else opens nothing it could name.
+    case widgetRow(id: String, mark: String)
 
     static let scheme = "aispace"
 
@@ -41,9 +46,18 @@ enum DeepLink: Equatable {
         case "spaces": self = .spaces
         case "terminal": self = .terminal
         case "desktop": self = .desktop
+        case "widget":
+            // `<app>/<name>`, behind `<peer>/` for a peer's.
+            guard let id = q("id"), id.count <= 400, Self.matches(id, #"[^/\s\p{C}]+(?:/[^/\s\p{C}]+){1,2}"#) else { return nil }
+            self = q("row").map { .widgetRow(id: id, mark: $0) } ?? .widget(id: id)
         case "", "show": self = .show
         default: return nil
         }
+    }
+
+    /// The saved Space a link is for, which only the app's own links name; one without it is for the Space on show.
+    static func space(of url: URL) -> UUID? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "space" }?.value.flatMap(UUID.init(uuidString:))
     }
 
     /// The fragment of `/#/talk/7`, for the places a link may open (desktop/electron/src/core/desktop.ts `PLACE`).

@@ -11,6 +11,7 @@ import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceCheck
 import dev.aispace.android.core.Urls
+import dev.aispace.android.core.WidgetAction
 import dev.aispace.android.core.WidgetAnswer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -168,12 +169,18 @@ class CatalogueLoader(
     }
 
     /**
-     * `POST /api/widgets/:app/:name/action` (`{ action, value? }`) or `/refresh` (docs/app-spec.md#views-copy-and-actions):
-     * on success the card the Space read again is put in place of this one.
+     * `POST /api/widgets/:app/:name/action` (`{ action, value?, done? }`) or `/refresh` (docs/app-spec.md#views-copy-and-actions):
+     * on success the card the Space read again is put in place of this one. A check says what it is to become, the
+     * opposite of what [widget] shows, so a card that is behind undoes no tick made elsewhere.
      */
     suspend fun postWidget(widget: CatalogWidget, what: String, action: String? = null, value: String? = null): WidgetAnswer {
         val body = org.json.JSONObject()
-        action?.let { body.put("action", it) }
+        action?.let { id ->
+            body.put("action", id)
+            val check = (widget.blocks.orEmpty() + widget.views.orEmpty().flatMap { it.blocks })
+                .firstNotNullOfOrNull { b -> b.action?.takeIf { it.id == id && it.kind == WidgetAction.Kind.check } }
+            check?.let { body.put("done", !it.done) }
+        }
         value?.let { body.put("value", it) }
         val path = "/api/widgets/${Urls.encodeComponent(widget.app)}/${Urls.encodeComponent(widget.name)}/$what"
         val answer = try {

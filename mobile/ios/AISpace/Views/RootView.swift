@@ -171,6 +171,11 @@ struct SpaceCovers: ViewModifier {
                         .preferredColorScheme(scheme)
                 }
             }
+            .background {
+                Color.clear.sheet(item: $model.placingWidget) { pick in
+                    PlaceWidgetSheet(pick: pick, connection: connection, loader: loader).preferredColorScheme(scheme)
+                }
+            }
     }
 }
 

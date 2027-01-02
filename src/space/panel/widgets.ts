@@ -44,6 +44,8 @@ export type WidgetView = {
   kind: "items" | "embed";
   size: ManifestWidget["size"];
   refreshMs: number;
+  /** A made widget: the conversation it was made in (docs/dashboards.md#made-widgets). */
+  conversation?: string;
 } & WidgetResult;
 
 const MAX_ITEMS = 20;

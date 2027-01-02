@@ -65,6 +65,40 @@
             </intent-filter>
         </activity>
 
+        <!-- The widgets on the phone's home screen. Only the system sends to them and starts them: nothing here is open to another app. -->
+        <receiver
+            android:name=".widget.SpaceWidget"
+            android:exported="false"
+            android:label="@string/home_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/space_widget" />
+        </receiver>
+        <service
+            android:name=".widget.WidgetJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <activity
+            android:name=".ui.shell.WidgetSetupActivity"
+            android:exported="false"
+            android:label="@string/home_widget_setup_title"
+            android:taskAffinity=""
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".ui.shell.WidgetOpenActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Downloads of a Space page are handed to the share sheet through this provider and not kept. -->
         <provider
             android:name="androidx.core.content.FileProvider"

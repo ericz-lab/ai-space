@@ -177,6 +177,11 @@ export class OrdersStore {
     return this.db.query<OrderRow, []>("SELECT * FROM orders WHERE topic_id IS NULL ORDER BY id").all().map(orderOf);
   }
 
+  /** What the scheduled orders of a topic say, as the person wrote or approved it. */
+  scheduledTexts(topicId: number): string[] {
+    return this.db.query<{ text: string }, [number]>("SELECT text FROM orders WHERE topic_id = ? AND via = 'schedule' ORDER BY id").all(topicId).map((r) => r.text);
+  }
+
   /** A topic's orders, oldest first. */
   ofTopic(topicId: number): Order[] {
     return this.db.query<OrderRow, [number]>("SELECT * FROM orders WHERE topic_id = ? ORDER BY id").all(topicId).map(orderOf);
