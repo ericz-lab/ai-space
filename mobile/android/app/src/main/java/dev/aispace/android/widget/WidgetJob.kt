@@ -33,6 +33,8 @@ class WidgetJob : JobService() {
                 }
             } else {
                 widgets.read()
+                // What a process that ended left: an action on its way, which is asked about, or one that waited too long.
+                widgets.send()
             }
             jobFinished(params, false)
         }
