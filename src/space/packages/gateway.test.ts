@@ -681,7 +681,9 @@ test("a framed app opens inside the panel that asked and nowhere else, with a se
   expect(policyOf(f.response)).toEndWith(`frame-ancestors ${PANEL}`);
   expect(f.html).toContain('location.replace("/api/echo?day=1")');
   const set = f.response.headers.get("set-cookie")!;
-  for (const part of ["__Host-", "HttpOnly", "Secure", "Path=/", "SameSite=None", "Partitioned"]) expect(set).toContain(part);
+  for (const part of ["HttpOnly", "Secure", "Path=/", "SameSite=None", "Partitioned"]) expect(set).toContain(part);
+  // A phone's WebView refuses a prefixed cookie over plain http, also on this machine's own names.
+  expect(set).toStartWith("__space-package-frame-");
   // The page, what it loads and what it writes carry the policy.
   const page = await f.request("/api/echo", frameLoad("same-origin"));
   expect(page.status).toBe(200);
@@ -798,6 +800,9 @@ test("a framed app over a connection opens at its owner for the asking panel, en
   const l = await link(owner, opener);
   const f = await frame(opener.gateway, l.target, { port: owner.port });
   expect(f.url.hostname).toEndWith(".apps.owner.test");
+  // On a domain another host could set a cookie without the prefix: one counts for nothing.
+  expect(f.cookie).toStartWith("__Host-space-package-frame-");
+  expect((await f.request("/api/echo", { ...OWN_PAGE, cookie: f.cookie.replace("__Host-", "__") })).status).toBe(401);
   expect(l.sent).toEqual([{ operation: "open", app: "notes", path: "/", frame: PANEL }]);
   expect(policyOf(await f.request("/api/echo", frameLoad("same-origin")))).toBe(`frame-ancestors 'self' ${PANEL}`);
   owner.connections.update(l.incoming.id, { apps: [] });
