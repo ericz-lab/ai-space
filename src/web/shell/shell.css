@@ -123,6 +123,8 @@
 .sh-head { flex: none; display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: var(--sh-top); padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); }
 .sh-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
 .sh-head-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+/* The way back over an app: always in one place, so a second press goes on from the first. */
+.sh-back { flex: none; margin: 0 -14px 0 8px; }
 /* What the app puts in the bar (docs/app-spec.md#the-system-bar), in the shell's look; what does not fit scrolls. */
 .sh-bar-items { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; }
 .sh-bar-items > * { flex: none; }
@@ -306,6 +308,7 @@
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
 .phone .sh-app .sh-head > :not(.sh-bar-items) { margin-block: 10px; }
+.phone .sh-app .sh-head > .sh-back { width: 44px; height: 44px; margin: 0 -8px; }
 .phone .win-head:has(> .sh-bar-items) > :not(.sh-bar-items) { min-height: 28px; align-items: center; margin-block: 12px 8px; }
 .phone .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
 .phone .sh-bar-items::after { display: none; }
