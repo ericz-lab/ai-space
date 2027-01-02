@@ -224,6 +224,17 @@ class PhoneWidgetsTests {
         assertEquals(listOf("placed.json"), dir.list()!!.toList())
     }
 
+    @Test fun aSpaceRemovedWhileItIsReadIsNotAskedAgain() = runBlocking {
+        onRead = {
+            spaces = emptyList()
+            widgets.forget(space.id)
+            MockResponse().setBody("""{"ok":true,"widgets":[${row()}]}""")
+        }
+        widgets.read()
+        assertEquals(1, asked.size)
+        assertEquals(listOf("placed.json"), dir.list()!!.toList())
+    }
+
     @Test fun aWidgetJustChosenHasItsContentAtOnce() = runBlocking {
         val listed = widgets.list(space) as PhoneWidgets.Listed.Widgets
         assertEquals(listOf("todo/a", "todo/b"), listed.widgets.map { it.id })

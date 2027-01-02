@@ -97,7 +97,8 @@ class PhoneWidgets(
     /** Whether the Space answered. */
     private suspend fun read(space: Connection): Boolean {
         for (attempt in 1..3) {
-            if (isSigningOut(space)) return false
+            // Removed meanwhile, it is not asked again: that would bring its data back.
+            if (isSigningOut(space) || !isSaved(space)) return false
             val turn = turns[space.id]
             val answer = ask(space)
             // Something was sent, or the person signed out, while this was on its way.
@@ -114,6 +115,8 @@ class PhoneWidgets(
         }
         return false
     }
+
+    private fun isSaved(space: Connection): Boolean = spaces().any { it.id == space.id }
 
     private sealed class Answer {
         data class Body(val text: String) : Answer()
