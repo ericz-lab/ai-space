@@ -152,13 +152,17 @@ class PhoneWidgets(
     }
 
     /** A Space's widgets, to choose one from. */
-    suspend fun list(space: Connection): Listed = when (val a = ask(space)) {
-        is Answer.Away -> Listed.Away
-        is Answer.Shut -> if (a.access == SpaceWidgets.Access.Unpaired) Listed.Unpaired else Listed.SignIn
-        is Answer.Body -> SpaceWidgets.rows(a.text)?.let { rows ->
-            listed[space.id] = a.text
-            Listed.Widgets(rows.values.mapNotNull { CatalogWidget.from(it) }.filter { WidgetFace.fits(it) })
-        } ?: Listed.Away
+    suspend fun list(space: Connection): Listed {
+        val turn = turns[space.id]
+        return when (val a = ask(space)) {
+            is Answer.Away -> Listed.Away
+            is Answer.Shut -> if (a.access == SpaceWidgets.Access.Unpaired) Listed.Unpaired else Listed.SignIn
+            is Answer.Body -> SpaceWidgets.rows(a.text)?.let { rows ->
+                // Not from before the person signed out.
+                if (turns[space.id] == turn) listed[space.id] = a.text
+                Listed.Widgets(rows.values.mapNotNull { CatalogWidget.from(it) }.filter { WidgetFace.fits(it) })
+            } ?: Listed.Away
+        }
     }
 
     // Acting

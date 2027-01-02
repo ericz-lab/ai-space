@@ -237,6 +237,26 @@ class PhoneWidgetsTests {
         assertEquals(2, asked.size)
     }
 
+    @Test fun anActionAnsweredAfterTheSignOutLeavesNothing() = runBlocking {
+        widgets.read()
+        widgets.tap(1, "run")
+        onAction = {
+            widgets.shut(space.id, SpaceWidgets.Access.SignIn)
+            MockResponse().setBody("""{"ok":true,"message":"Paid 12 invoices","widget":${row()}}""")
+        }
+        widgets.send()
+        assertEquals(WidgetFace.SignIn, widgets.face(1))
+        assertFalse(dir.walk().filter { it.isFile }.any { "invoices" in it.readText() })
+    }
+
+    @Test fun aListFromBeforeTheSignOutIsNotKept() = runBlocking {
+        val answer = onRead
+        onRead = { widgets.shut(space.id, SpaceWidgets.Access.SignIn); answer() }
+        widgets.list(space)
+        widgets.place(2, space.id, "todo/b")
+        assertEquals(WidgetFace.SignIn, widgets.face(2))
+    }
+
     @Test fun anAnswerFromBeforeATapIsAskedForAgain() = runBlocking {
         widgets.read()
         var times = 0

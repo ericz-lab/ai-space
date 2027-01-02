@@ -98,8 +98,11 @@ data class SpaceWidgets(
         return copy(ticks = ticks.map { if (it == t) sent else it }) to sent
     }
 
-    /** The action arrived: the widget as the Space read it again, with the app's [message] when it said one. */
-    fun done(tick: WidgetTick, fresh: String?, message: String?, now: Instant): SpaceWidgets = copy(
+    /**
+     * The action arrived: the widget as the Space read it again, with the app's [message] when it said one. Nothing
+     * changes for a [tick] that is not waited for any more: the person signed out, or took the widget away.
+     */
+    fun done(tick: WidgetTick, fresh: String?, message: String?, now: Instant): SpaceWidgets = if (tick !in ticks) this else copy(
         kept = if (fresh != null && tick.widget in kept) kept + (tick.widget to KeptWidget(fresh, now)) else kept,
         ticks = ticks - tick,
         notes = if (message.isNullOrEmpty()) notes else notes + (tick.widget to WidgetNote(false, message)),
@@ -108,7 +111,7 @@ data class SpaceWidgets(
 
     /** It did not: the control goes back to what it was, and [why] says so. */
     fun failed(tick: WidgetTick, why: String): SpaceWidgets =
-        copy(ticks = ticks - tick, notes = notes + (tick.widget to WidgetNote(true, why)))
+        if (tick !in ticks) this else copy(ticks = ticks - tick, notes = notes + (tick.widget to WidgetNote(true, why)))
 
     /** Whether what the Space shows now is what [tick] was to do, for one whose answer never came. */
     fun shows(tick: WidgetTick): Boolean {
