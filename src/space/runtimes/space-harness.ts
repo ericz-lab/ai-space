@@ -23,6 +23,16 @@ type Env = Record<string, string | undefined>;
 /** A process that may start: the model it gets, its environment, and the run its answers are traced under. */
 type Route = { model: string; run: string; env: (base: Env | undefined) => Env };
 
+/** The gateway's models that do not answer Messages, each with the API that is its own, as `space harness` reads them (docs/harness.md#the-model); undefined when all do. */
+function openaiModels(link: GatewayLink, named: string[]): string | undefined {
+  const ids = new Set([...named, ...link.chatModels().map((m) => m.id)]);
+  const apis = Object.fromEntries([...ids].flatMap((id) => {
+    const api = link.textApi(id);
+    return api && api !== "messages" ? [[id, api]] : [];
+  }));
+  return Object.keys(apis).length ? JSON.stringify(apis) : undefined;
+}
+
 /** `own`: the runtime of the gateway's own models (gateway-models.ts), whose every call goes to the one model the turn names. */
 export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModels }, deps: { gateway?: GatewayLink; own?: boolean } = {}): RuntimeAdapter {
   const cli = spec.bin ?? spaceHarnessCommand();
@@ -40,7 +50,8 @@ export function createSpaceHarness(spec: SpaceHarnessSpec & { models?: TierModel
     if (!model) return { error: `runtime ${spec.name} has no model: choose the model gateway's tiers in Settings, or pin one under models: in runtimes.yaml` };
     if (!link.kindsOf(model)?.includes("text")) return { error: gatewayModelGone(model) };
     const { run, token } = link.issue();
-    return { model, run, env: (base) => ({ ...gatewayClaudeEnv(url, token, tiers, base ?? process.env), SPACE_HARNESS_HOME: home() }) };
+    const apis = openaiModels(link, [model, ...Object.values(tiers)]);
+    return { model, run, env: (base) => ({ ...gatewayClaudeEnv(url, token, tiers, base ?? process.env), SPACE_HARNESS_HOME: home(), SPACE_HARNESS_API: apis }) };
   };
   const routed = (turn: ChatTurn, r: Route): ChatTurn => ({ ...turn, model: r.model, env: r.env(turn.env) });
   const openLive = (turn: ChatTurn, r: Route) => new ClaudeLive(cli, turn, [], undefined, gatewayFingerprint, turnCosts(deps.gateway!, r.run), true);

@@ -14,7 +14,7 @@ import { Who } from "./Start.tsx";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkSteps from "./TalkSteps.tsx";
-import { harnessNow, modelItems, modelNow, onLastHarness, refusal } from "./ModelPill.tsx";
+import { harnessNow, modelItems, modelNow, onLastHarness, refusal, whyNot } from "./ModelPill.tsx";
 
 const agents: AgentInfo[] = [{ id: "space/engineer", app: "space", name: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, avatar: "", appIcon: "", runtime: "claude" }];
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents, conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
@@ -160,6 +160,21 @@ test("the harness: the one in force, then the person's last, then the machine's 
   expect(page(gateway).items.map((i) => [i.label, i.says, !!i.selected, !!i.onPick])).toEqual([["Space", "talk.runBuiltIn", false, true], ["Claude Code", "talk.runKeys", true, true]]);
   const [space, claude] = page(lacks).items;
   expect([space!.selected, claude!.body, claude!.onPick]).toEqual([true, "INSTALL", undefined]);
+});
+
+test("a model that only ai-space's own harness can run stays on it, and is not for a conversation in Claude Code", () => {
+  const of: GatewayChoices = { ...gateway, models: [...gateway.models, { value: "space_harness/oa/gpt-6-sol", model: "oa/gpt-6-sol", vendor: "OpenAI", only: "space-harness" }] };
+  const gpt = "space_harness/oa/gpt-6-sol";
+  const got: string[] = [];
+  const items = (now: string, locked: string | null = null) => modelItems([], now, "", locked, t0, (v) => got.push(v), of, { kind: harnessNow(now, of, "claude-code"), onPick: noop });
+  items("model_gateway/anthropic/claude-opus-5-6").at(-1)!.onPick!();
+  expect(got).toEqual([gpt]);
+  expect(items("model_gateway/anthropic/claude-opus-5-6", "model_gateway").map((i) => !!i.disabled)).toEqual([false, false, false, true]);
+  expect(items("space_harness/anthropic/claude-opus-5-6", "space_harness").at(-1)!.disabled).toBe(false);
+  expect(items(gpt).find((i) => i.key === "harness")!.sub!.items.map((i) => [i.says, !!i.disabled, !!i.selected])).toEqual([["talk.runBuiltIn", false, true], ["talk.runNotThis", true, false]]);
+  expect(onLastHarness(gpt, of, "claude-code")).toBe(gpt);
+  expect(whyNot("model_gateway/oa/gpt-6-sol", [], of)).toBe("models.savedMissing");
+  expect(whyNot(gpt, [], of)).toBeNull();
 });
 
 test("with nothing but a key there is no part for subscriptions", () => {

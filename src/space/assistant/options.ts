@@ -102,6 +102,8 @@ function offered(m: MachineOptions, value: string): { runtime: string; unavailab
   const at = id ? m.gateway?.models.find((x) => x.model === id) : undefined;
   // An older peer has the one runtime its values name.
   if (!at || (at.value !== value && (!m.gateway?.runs?.[runtime] || m.gateway.runs[runtime] === m.gateway.missing))) return undefined;
+  // Claude Code does not speak the API of every vendor.
+  if (at.only && m.gateway?.runs?.[runtime] && m.gateway.runs[runtime] !== at.only) return undefined;
   return { runtime };
 }
 

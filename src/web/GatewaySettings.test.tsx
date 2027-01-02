@@ -6,7 +6,6 @@ import { addedText, AddProvider, PriceList, GroupsEditor, knownMessages, ModelCh
 import { GatewayLink } from "./MachineClis.tsx";
 import { translate } from "./messages.ts";
 import { GATEWAY_PRESETS } from "../space/gateway/config.ts";
-import { servesOf } from "../space/gateway/kinds.ts";
 import { presetList } from "../space/gateway/vendors.ts";
 import { VendorMark } from "./VendorMark.tsx";
 
@@ -78,28 +77,30 @@ test("adding: the vendors to pick from first, then the picked one's key; the res
   expect(own).toContain("Optional for a local server");
 });
 
-test("a provider without a Messages base: its line, its row and the form say it is not for conversations", () => {
+test("a provider without a Messages base: its line, its row and the form say what its models are for", () => {
   const presets: GatewayPreset[] = [
     { name: "deepseek", label: "DeepSeek", messages: "https://api.deepseek.com/anthropic", auth: "bearer", hasList: true, defaults: [] },
     { name: "openai", label: "OpenAI", openai: "https://api.openai.com/v1", auth: "bearer", hasList: true, defaults: [] },
   ];
   const p: GatewayProviderInfo = { ...base, name: "myoai", preset: undefined, label: undefined, messages: undefined, openai: "https://api.deepseek.com/v1", serves: { text: "no messages base", asr: true, tts: true, image: true } };
   const row = (over: Partial<GatewayProviderInfo> = {}, start = true, editable = true, say = t) => renderToStaticMarkup(<ProviderRow start={start} p={{ ...p, ...over }} presets={presets} editable={editable} busy={false} run={run} lang="en" t={say} />);
-  expect(row({}, false)).toContain('<span class="fold-value">1 models, not for conversations</span>');
-  expect(row()).toContain("Only for: speech to text, text to speech, pictures. Conversations need an Anthropic-style address (Messages base), and this provider has none.");
-  expect(row({}, true, true, zh)).toContain("对话需要 Anthropic 格式的地址（Messages 地址）");
+  expect(row({}, false)).toContain('<span class="fold-value">1 models</span>');
+  expect(row()).toContain("Its models run in conversations on Space&#x27;s own harness.");
+  expect(row({}, true, true, zh)).toContain("模型档位和应用的问答需要 Anthropic 格式的地址（Messages 地址）");
   // The vendor's own Messages base is one press away where the presets know it, in a file the page can edit.
   expect(row()).toContain(">Use https://api.deepseek.com/anthropic</button>");
   expect(row({}, true, false)).not.toContain(">Use https://");
   expect(row({ openai: "https://llm.example.com/v1" })).not.toContain(">Use https://");
   // Gemini's has a realtime socket and nothing else.
-  expect(row({ openai: undefined, serves: { text: "no messages base", asr: "none", tts: "none", image: "none" } })).toContain("Only for: realtime");
+  const realtime = { openai: undefined, serves: { text: "no messages base", asr: "none", tts: "none", image: "none" } };
+  expect(row(realtime)).toContain("Only for: realtime");
+  expect(row(realtime, false)).toContain('<span class="fold-value">1 models, not for conversations</span>');
   expect(renderToStaticMarkup(<ProviderRow start p={base} presets={presets} editable busy={false} run={run} lang="en" t={t} />)).not.toContain("onversations");
   const add = (start: string) => renderToStaticMarkup(<AddProvider presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} start={start} />);
-  expect(add("openai")).toContain("Conversations need an Anthropic-style address");
-  expect(add("deepseek")).not.toContain("Conversations need");
+  expect(add("openai")).toContain("need an Anthropic-style address");
+  expect(add("deepseek")).not.toContain("need an Anthropic-style address");
   // An address of one's own says it once there is one.
-  expect(add("")).not.toContain("Conversations need");
+  expect(add("")).not.toContain("need an Anthropic-style address");
 });
 
 test("the Messages base an OpenAI-style address goes with: by the presets' hosts, and none where one host has several", () => {
@@ -110,12 +111,10 @@ test("the Messages base an OpenAI-style address goes with: by the presets' hosts
   for (const typed of ["", "api.deepseek", undefined]) expect(knownMessages(typed, presets)).toBeUndefined();
 });
 
-test("what is said after adding: in use only with a Messages base and a model for conversations", () => {
-  const presets = presetList();
-  const of = (name: string) => presets.find((p) => p.name === name);
-  expect(addedText("ds", servesOf({ preset: "deepseek", messages: of("deepseek")!.messages }), true, t)).toBe("Added ds; the gateway uses it now.");
-  expect(addedText("ds", servesOf({ messages: "https://x.example/anthropic" }), false, t)).toBe("Added ds. Choose its models to use them in conversations.");
-  expect(addedText("myoai", servesOf({ openai: "https://x.example/v1" }), true, t)).toBe("Added myoai, not for conversations.");
+test("what is said after adding: in use only with an address and a model for conversations", () => {
+  expect(addedText("ds", true, true, t)).toBe("Added ds; the gateway uses it now.");
+  expect(addedText("ds", true, false, t)).toBe("Added ds. Choose its models to use them in conversations.");
+  expect(addedText("live", false, true, t)).toBe("Added live, not for conversations.");
 });
 
 test("vendor marks: every preset has its own, in the text's color and hidden from screen readers; any other address a globe", () => {

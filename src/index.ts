@@ -1103,7 +1103,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
   const gatewayPicks = () => {
     const g = runtimes.gatewayChoices();
-    return Object.entries(GATEWAY_RUNTIMES).filter(([kind]) => kind !== g?.missing).flatMap(([, runtime]) => (g?.models ?? []).map(({ model }) => ({ value: gatewayPick(model, runtime), runtime })));
+    return Object.entries(GATEWAY_RUNTIMES).filter(([kind]) => kind !== g?.missing).flatMap(([kind, runtime]) => (g?.models ?? []).filter((m) => !m.only || m.only === kind).map(({ model }) => ({ value: gatewayPick(model, runtime), runtime })));
   };
   const orders = new OrdersService({
     delegations,

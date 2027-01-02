@@ -18,8 +18,11 @@ export const isGatewayRuntime = (name: string | null | undefined): boolean => na
 
 /** What a conversation may pick from the gateway: each model with the vendor to show, or why there is none to pick. */
 export type GatewayChoices = {
-  /** `value` is the pick on the harness that runs them when nobody chose one. `unavailable`: its vendor refused the key, so it is shown and cannot be picked. */
-  models: { value: string; model: string; vendor: string; unavailable?: "key-refused" }[];
+  /**
+   * `value` is the pick on the harness that runs them when nobody chose one. `only`: the one harness that speaks its
+   * vendor's API. `unavailable`: its vendor refused the key, so it is shown and cannot be picked.
+   */
+  models: { value: string; model: string; vendor: string; only?: HarnessKind; unavailable?: "key-refused" }[];
   /** Every runtime here whose models are the gateway's, with the harness it is: those two, and the ones runtimes.yaml has. Absent from an older peer's, which has Claude Code only. */
   runs?: Record<string, HarnessKind>;
   /** The harness that is not on this machine and can be installed. */
@@ -34,6 +37,9 @@ const ID_RE = /^[a-z][a-z0-9-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 /** The pick for a gateway model. */
 export const gatewayPick = (id: string, runtime: string = GATEWAY_RUNTIME): string => `${runtime}/${id}`;
 
+/** The harness that runs a model of the gateway where `kind` was asked for: that one, unless another is the only one that can. */
+export const harnessFor = (id: string, kind: HarnessKind, gateway: GatewayChoices | undefined): HarnessKind => gateway?.models.find((m) => m.model === id)?.only ?? kind;
+
 /** The gateway's `provider/model` a pick names; undefined for a pick of another kind. */
 export function gatewayModelOf(value: string | null | undefined): string | undefined {
   const slash = value?.indexOf("/") ?? -1;
@@ -46,5 +52,7 @@ export const gatewayModelName = (id: string): string => id.slice(id.indexOf("/")
 
 /** Why a turn does not start: the model was removed or turned off, and nothing else answers in its place. */
 export const gatewayModelGone = (id: string): string => `${id} is no longer in the model gateway; pick another model`;
+/** Why a turn does not start in Claude Code: the model's vendor has no Anthropic Messages API there. */
+export const gatewayModelElsewhere = (id: string): string => `${id} answers OpenAI's API only, which Claude Code does not speak; start a new conversation with it in ai-space's own harness`;
 /** The `provider/model` such a refusal is about, for the panel to say it in the person's language. */
 export const goneGatewayModel = (error: string): string | undefined => /(\S+) is no longer in the model gateway;/.exec(error)?.[1];
