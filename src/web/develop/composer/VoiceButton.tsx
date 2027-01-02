@@ -6,23 +6,27 @@ import type { VoiceState } from "../../voice.ts";
 /**
  * The composer's microphone (docs/develop.md#composer): live dictation through the Space's speech
  * service (`WS /api/speech/live`, docs/speech.md#live-protocol), with the panel's recorder
- * (`voice.ts`, the command box's). Shown only when the Space has a live speech provider configured
+ * (`voice.ts`, the command box's). Shown only when the Space has a speech to text provider configured
  * (`GET /api/speech`) and the browser can record; the words land after what is already typed
  * (`dictation.ts`, which outlives the box).
  */
 
-let liveConfigured: Promise<boolean> | null = null;
-/** Whether this Space can dictate, asked once per page load. */
+let asked: Promise<boolean> | null = null;
+/** Whether this Space can dictate. A yes is kept for the page; a no is asked again, since a provider may be set up meanwhile. */
 function canDictate(): Promise<boolean> {
-  liveConfigured ??= fetch("/api/speech")
+  asked ??= fetch("/api/speech")
     .then((r) => r.json())
     .then((j: unknown) => {
       const s = decodeValue(j, object({ configured: boolean, default: object({ live: optional(string), asr: optional(string) }) }), "GET /api/speech");
-      // Live dictation defaults to the ASR provider when the file names none (docs/speech.md).
+      // Without a live provider the one for recordings answers, with the words at the end (docs/speech.md#live-protocol).
       return s.configured && !!(s.default.live || s.default.asr);
     })
-    .catch(() => false);
-  return liveConfigured;
+    .catch(() => false)
+    .then((ok) => {
+      if (!ok) asked = null;
+      return ok;
+    });
+  return asked;
 }
 
 const Turning = () => <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="30 14" className="omni-spinner" />;
@@ -35,9 +39,17 @@ export default function VoiceButton({ state, onPress, disabled }: { state: Voice
   useEffect(() => {
     if (typeof AudioWorkletNode === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
     let gone = false;
+    const ask = () => void (document.visibilityState === "visible" && canDictate().then((ok) => {
+      if (gone || !ok) return;
+      document.removeEventListener("visibilitychange", ask);
+      setShown(true);
+    }));
+    // Set up on another device or in another tab: seen when the person comes back to this one.
+    document.addEventListener("visibilitychange", ask);
     void canDictate().then((ok) => !gone && ok && setShown(true));
     return () => {
       gone = true;
+      document.removeEventListener("visibilitychange", ask);
     };
   }, []);
   if (!shown) return null;

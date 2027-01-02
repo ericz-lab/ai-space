@@ -382,7 +382,9 @@ removed when the message goes.
 A microphone beside attach, shown when `GET /api/speech` says speech is configured with a live (or
 ASR) default and the browser can record: the panel's recorder (`voice.ts`, the command box's) on
 `WS /api/speech/live` with the tag `voice-input`, the words added after what is typed. Hidden
-otherwise.
+otherwise; a provider set up meanwhile is seen when a message box opens or the person comes back to the
+page, without a reload. With a provider that only takes recordings the words come when the person stops,
+and a line under the box says so while it records ([speech.md](speech.md#live-over-files)).
 
 Drafts of what is said arrive while the person speaks; the corrected last words come after the recording
 stops, usually within a second, up to about 15 s when the recognizer has to load its model first. So a
