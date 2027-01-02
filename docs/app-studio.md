@@ -79,5 +79,5 @@ The host's Bun runs it. An app opens through the package gateway, so the Space n
   ([app-catalog.md](app-catalog.md#building-from-source)).
 - Making the app needs an agent runtime the Space can use (Claude Code, Codex, ...). Without one,
   the template is installed and the source can still be changed by hand.
-- Apps from `space app new` (spec 1, a Git repository and a deploy channel) are the other way to
-  make apps and stay as they are ([app-spec.md](app-spec.md)).
+- An app made here, spec 2, is the default for a new app. `space app new` (spec 1, a Git repository
+  and a deploy channel) is for one that needs those; such apps stay as they are ([app-spec.md](app-spec.md)).

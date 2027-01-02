@@ -2,7 +2,7 @@
 
 This document is the contract between ai-space and the apps that run inside it. It says what an app is, how it is laid out, what it declares in `space.yaml`, and what ai-space promises in return. Everything an app author (human or agent) needs to build a conforming app is here; the service design notes ([scheduler](scheduler.md), [storage](storage.md), [notify](notify.md)) explain how ai-space implements its side.
 
-Spec version: `1`. An app states the version it targets with `spec: 1` at the top of `space.yaml`. Breaking changes bump the number; ai-space keeps accepting older versions for at least one release.
+Spec version: `1`. An app states the version it targets with `spec: 1` at the top of `space.yaml`. Breaking changes bump the number; ai-space keeps accepting older versions for at least one release. A new app is a spec-2 package unless it needs a repository and deploy channel of its own ([app-studio.md](app-studio.md)).
 
 Time-related fields and behavior follow [Time and timezone conventions](time.md): distinguish instants from calendar dates, declare schedule zones, and use consistent user-timezone context across web, CLI and AI inputs. The document separates requirements for new work from existing implementation gaps.
 
