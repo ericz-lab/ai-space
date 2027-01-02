@@ -1,6 +1,6 @@
 # The Space harness
 
-Status: implemented, being tried. In a conversation it can run any model of the gateway, and does where Claude Code is not installed ([model-gateway.md](model-gateway.md#in-a-conversation)); as a runtime for apps and tasks it is opt-in. `src/space/harness/` is ai-space's own agent harness: the loop that asks a model, runs the tools it calls, and goes on until the work is done. The other runtimes ([runtimes.md](runtimes.md)) are agent CLIs that somebody else makes; this one needs only a model behind the [model gateway](model-gateway.md) or any address that speaks Anthropic Messages.
+Status: implemented, being tried. In a conversation it can run any model of the gateway, and does where Claude Code is not installed ([model-gateway.md](model-gateway.md#in-a-conversation)); as a runtime for apps and tasks it is opt-in. `src/space/harness/` is ai-space's own agent harness: the loop that asks a model, runs the tools it calls, and goes on until the work is done. The other runtimes ([runtimes.md](runtimes.md)) are agent CLIs that somebody else makes; this one needs only a model behind the [model gateway](model-gateway.md) or any address that speaks Anthropic Messages, or one of OpenAI's two APIs.
 
 Goal: as good to work with as Claude Code and Codex, measured, not claimed. [The eval](#the-eval) runs the same tasks with the same model through this harness and through Claude Code.
 
@@ -51,9 +51,19 @@ A turn is begun by a message, or by a background job's report or another session
 
 ## The model
 
-`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown. One answer of Read or Grep takes at most 15% of it, and Read says at which line to go on.
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them; `/v1/messages` is appended to the address. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown. One answer of Read or Grep takes at most 15% of it, and Read says at which line to go on.
 
 What a vendor refuses is learnt for as long as the process lives. An MCP tool it does not take is left out, and the person is told. A picture it does not take, or the oldest where it takes only so many (half of that number at once, so that its cache is not lost at every new one), is replaced by a line that says so; all pictures are left out only when the model takes none. A busy service or a lost line is tried again for about a minute and a half, an error nobody knows twice, and one that failed when nothing had come for minutes (it is given up after ten without a word of the answer, or two without a sign of life) once.
+
+### OpenAI's APIs
+
+A model that does not speak Messages is asked in OpenAI **Responses** (`/v1/responses`) or **Chat Completions** (`/v1/chat/completions`). `SPACE_HARNESS_API` says which: one word for all models (`messages`, `responses`, `chat`), or JSON that names the models that differ, `{"oa/gpt-6-sol":"responses"}`. Through the [model gateway](model-gateway.md#the-api-of-a-text-model) ai-space sets it. The key always goes as a bearer there.
+
+The session stays in Messages' shape, in the file and in memory, whatever the model speaks. Only the request is written and the answer read in the other API (`wire.ts`, `responses-wire.ts`, `chat-wire.ts`): the events that come out are those of Messages, so the panel, the retries and a conversation that changes its model are the same. [Magpie](https://github.com/yetone/magpie) (MIT) was read for what vendors differ in; no code of it is copied.
+
+- **Reasoning goes back to the model that gave it.** What a model wants returned (OpenAI's `encrypted_content` and `phase`, the field a vendor puts its thinking in, Gemini's `thought_signature`) is kept as the signature of a thinking block, with the API and the model it is for. Another model never gets it. Nothing is stored at OpenAI (`store: false`).
+- **What a vendor refuses is left out from then on**, for that model in that process: an effort it does not have becomes the nearest it names, `max_completion_tokens` becomes `max_tokens`, and reasoning summaries, `prompt_cache_key`, `stream_options` or `reasoning_content` go.
+- **Pictures of a tool** go in its result with Responses. Chat Completions has no place for them there, so they follow in the next message, and the result says so.
 
 ## Files
 

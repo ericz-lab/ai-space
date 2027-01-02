@@ -555,6 +555,7 @@ The conversation:
 - `engine.ts` (one conversation: its turns and what waits for the next, cards, subagent runs, `/compact`, `/btw`, `/status`) with `process.test.ts` (the real command over Claude Code's live protocol)
 - `loop.ts` (one turn: the model, its tool calls, the next step; a conversation, a side question and every subagent run on it)
 - `model.ts` (Anthropic Messages over SSE: retries, errors by kind, a model's limits)
+- `wire.ts` (what the two below share: the events they give, what goes back sealed, what a vendor refused), `responses-wire.ts` and `chat-wire.ts` (OpenAI Responses and Chat Completions; docs/harness.md#openais-apis)
 - `cost.ts` (tokens and money of the process, by model)
 - `protocol.ts` (Claude Code's `stream-json`, the lines read and written)
 - `session.ts` (conversations on disk: append-only, resumed, forked, rewound; `repair` makes a history the API takes)

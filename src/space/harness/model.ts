@@ -1,6 +1,7 @@
 /**
  * The harness's one way to a model: Anthropic Messages over SSE (`POST {base}/v1/messages`), at the model gateway,
- * DeepSeek, Anthropic or anything else that speaks it (docs/harness.md#the-model).
+ * DeepSeek, Anthropic or anything else that speaks it (docs/harness.md#the-model). A model that speaks one of OpenAI's
+ * APIs instead is asked in that one (`wire.ts`); its answer is read here as the others are.
  *
  * Vendors differ in what they refuse and how they say it. What is learnt from a refusal (a smaller `max_tokens`, no
  * pictures, no thinking settings) is kept for the model as long as the client lives, so it costs one failed call.
@@ -9,7 +10,11 @@ import { type Decoder, type Fields, fieldsOrNull, isFields, lenient, number, obj
 import { classifyFailure, resetsAt, tooLong } from "../model/failure.ts";
 import { fetchConfigured } from "../proxy-env.ts";
 import { clip } from "../text.ts";
+import type { TextApi } from "../gateway/types.ts";
+import { chatWire } from "./chat-wire.ts";
+import { responsesWire } from "./responses-wire.ts";
 import { type Block, type ImageBlock, type Message, type ModelAnswer, type ModelClient, ModelError, type ModelErrorKind, type ModelRequest, type TextBlock, type TokenUsage, type ToolSpec } from "./types.ts";
+import { isSealed, learnApi, plainName, sealIn, type Taught, type Wire, type WireMessage } from "./wire.ts";
 
 /** `status` is null when nothing answered at all. */
 export type ModelRetry = { attempt: number; maxRetries: number; delayMs: number; status: number | null; kind: ModelErrorKind; message: string };
@@ -19,6 +24,8 @@ export type ModelClientOptions = {
   token: string;
   /** `ANTHROPIC_AUTH_TOKEN` is a bearer, `ANTHROPIC_API_KEY` an `x-api-key`, as Claude Code sends them. */
   auth: "bearer" | "x-api-key";
+  /** The API of a model that does not speak Messages (`apisOf` in `wire.ts`). */
+  apiOf?: (model: string) => TextApi;
   /** How often a request that failed before it said anything is sent again; 8 when absent, about a minute and a half in all. */
   retries?: number;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -53,19 +60,20 @@ const SLOW_RETRIES = 1;
 export function createModelClient(options: ModelClientOptions): ModelClient {
   const { token, auth, retries = 8, idleMs = 120_000, stallMs = 600_000, backoffMs = 500 } = options;
   const send = options.fetch ?? (fetchConfigured as (url: string, init: RequestInit) => Promise<Response>);
-  const url = `${options.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/, "")}/v1/messages`;
-  const headers = {
+  const base = options.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  const headersFor = (wire: Wire | undefined) => ({
     "content-type": "application/json",
     accept: "text/event-stream",
-    "anthropic-version": "2023-06-01",
-    ...(auth === "bearer" ? { authorization: `Bearer ${token}` } : { "x-api-key": token }),
-  };
+    ...(wire ? {} : { "anthropic-version": "2023-06-01" }),
+    ...(auth === "bearer" || wire ? { authorization: `Bearer ${token}` } : { "x-api-key": token }),
+  });
   const learnt = new Map<string, Learnt>();
 
-  const once = async (request: ModelRequest, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void, progress: () => void): Promise<ModelAnswer> => {
+  const once = async (request: Asked, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void, progress: () => void): Promise<ModelAnswer> => {
     const watch = watchdog(request.signal, idleMs, stallMs);
+    const wire = WIRES[request.api];
     try {
-      const res = await watch.race(send(url, { method: "POST", headers, body: JSON.stringify(requestBody(request, known)), signal: watch.signal, ...({ timeout: false } as object) }));
+      const res = await watch.race(send(`${base}${wire?.path ?? "/v1/messages"}`, { method: "POST", headers: headersFor(wire), body: JSON.stringify(requestBody(request, known)), signal: watch.signal, ...({ timeout: false } as object) }));
       watch.heard();
       if (!res.ok) throw refusal(res.status, await watch.race(res.text()).catch(whenAborted), res.headers, token);
       if (!res.body) throw new Refusal("network", "the model service sent an empty response");
@@ -76,7 +84,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       // Held back until there is content: a request that fails before it is sent again, and nobody should see two starts.
       let held: Fields[] | null = [];
       const pass = (event: Fields) => {
-        if (!onEvent) return;
+        if (!onEvent || event.type === "sealed") return;
         if (held && !String(event.type).startsWith("content_block") && event.type !== "message_delta") return void held.push(event);
         if (held) {
           sent();
@@ -88,11 +96,20 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       };
       const reader = (res.body as ReadableStream<Uint8Array>).getReader();
       const events = new SseReader();
+      const other = wire?.reader(request.model);
+      const take = (came: Fields[]) => {
+        for (const event of came) {
+          if (event.type === "error") throw refusal(undefined, JSON.stringify(event), res.headers, token);
+          answer.add(event);
+          pass(event);
+        }
+      };
       try {
         while (!answer.done) {
           const { done, value } = await watch.race(reader.read());
           watch.heard();
           for (const data of done ? events.end() : events.push(value)) {
+            if (data === "[DONE]") take(other?.end(true) ?? []);
             if (data === "[DONE]" || answer.done) continue;
             const event = parsed(data);
             if (!event) throw new Refusal("network", "the model service sent a line that is not JSON");
@@ -101,10 +118,12 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
               watch.progress();
               progress();
             }
-            answer.add(event);
-            pass(event);
+            take(other ? other.read(event) : [event]);
           }
-          if (done) break;
+          if (done) {
+            take(other?.end(false) ?? []);
+            break;
+          }
         }
       } finally {
         void reader.cancel().catch(() => {});
@@ -117,8 +136,9 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
   };
 
   return {
-    async answer(request, onEvent) {
-      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>() };
+    async answer(plain, onEvent) {
+      const request: Asked = { ...plain, api: options.apiOf?.(plain.model) ?? "messages" };
+      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>(), without: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
       const refusals = { all: 0, pictures: 0 };
@@ -229,11 +249,15 @@ function watchdog(outer: AbortSignal, idleMs: number, stallMs: number) {
 
 // ---------------------------------------------------------------- the request
 
+const WIRES: Partial<Record<TextApi, Wire>> = { chat: chatWire, responses: responsesWire };
+/** A request and the API it goes through. */
+type Asked = ModelRequest & { api: TextApi };
+
 /** Refusals of one request until now that were answered by a changed one; `pictures`: those about a bad picture. */
 type Refusals = { all: number; pictures: number };
 
 /** What a model's refusals taught about it. */
-type Learnt = {
+type Learnt = Taught & {
   maxTokens?: number;
   /** Its vendor counts the answer's room into this window. `scale`: its count of an input for each token of our estimate. */
   shared?: { window: number; scale: number };
@@ -245,7 +269,7 @@ type Learnt = {
   badImages: Map<string, string>;
   /** Names of MCP tools it refused, mostly for their schema. */
   badTools: Set<string>;
-  /** It refuses `thinking` and `output_config`. */
+  /** It refuses `thinking` and `output_config`, or what the OpenAI APIs have for them. */
   plain?: boolean;
   /** Signatures of thinking it did not take back: another model wrote them, or what stood before them was edited. */
   refused: Set<string>;
@@ -253,7 +277,6 @@ type Learnt = {
   missing?: "filled" | "off";
 };
 
-const plainName = (model: string): string => model.replace(/\[1m\]$/i, "").replace(/^.*\//, "");
 const claude = (model: string): boolean => /^(claude|opus|sonnet|haiku|fable|mythos)\b/i.test(plainName(model));
 /** Claude up to 4.5 thinks by a budget; the newer ones refuse one. */
 const claudeByBudget = (model: string): boolean => /^claude-(3|(opus|sonnet|haiku)-4(-[015])?(-\d{8})?$)/i.test(plainName(model));
@@ -267,9 +290,11 @@ function outputLimit({ messages, system, tools, maxTokens }: ModelRequest, { max
 
 const toolsFor = (request: ModelRequest, known: Learnt): ToolSpec[] => request.tools.filter((t) => !known.badTools.has(t.name));
 
-function requestBody(request: ModelRequest, known: Learnt): Fields {
+function requestBody(request: Asked, known: Learnt): Fields {
   const maxTokens = outputLimit(request, known);
   const tools = toolsFor(request, known);
+  const other = WIRES[request.api];
+  if (other) return other.body({ model: request.model, maxTokens, system: request.system.filter((s) => s.trim()).map((s) => s.toWellFormed()), messages: wireMessages(request, known), tools, effort: request.effort, taught: known });
   const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text: text.toWellFormed() }));
   const messages = wireMessages(request, known);
   // Claude caches only up to these marks, at most four; vendors with a cache of their own ignore them. Tools come before
@@ -304,8 +329,6 @@ function thinking({ model, effort, maxTokens }: ModelRequest, known: Learnt): Fi
   return { thinking: { type: "adaptive", display: "summarized" }, ...(level ? { output_config: { effort: level } } : {}) };
 }
 
-type WireMessage = { role: "user" | "assistant"; content: Fields[] };
-
 /** JSON with half a character in it (a text cut within an emoji) is refused as invalid. */
 function wellFormed(value: unknown): unknown {
   if (typeof value === "string") return value.toWellFormed();
@@ -315,6 +338,8 @@ function wellFormed(value: unknown): unknown {
 
 /** The API takes letters, digits, `_` and `-` in the names and ids of calls. */
 const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
+/** OpenAI takes ids of 64 characters, and some vendors give longer ones. */
+const shortId = (s: string): string => (s.length <= 64 ? s : `${s.slice(0, 47)}_${new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 16)}`);
 
 /**
  * The conversation as this model takes it. What a vendor would refuse (half a character, a tool name or call id with
@@ -322,8 +347,9 @@ const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
  * with every later message, and stored conversations hold such things already. The same messages always give the same,
  * whatever comes after them, or the vendor's cache is lost.
  */
-function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
-  const isClaude = claude(model);
+function wireMessages({ messages, model, api }: Asked, known: Learnt): WireMessage[] {
+  const other = api !== "messages";
+  const isClaude = !other && claude(model);
   /**
    * Pictures at the beginning that are left out because the model takes only so many: as many as half of what it takes at
    * once, for each time the cache of all that comes after them is lost.
@@ -346,7 +372,7 @@ function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMes
   /** The ids of the last answer's calls, for the results that follow it: some vendors begin again with `call_0` in every answer. */
   let ids = new Map<string, string>();
   const newId = (id: string): string => {
-    const wanted = plainWord(id) || "call";
+    const wanted = (other ? shortId(id.toWellFormed()) : plainWord(id)) || "call";
     let free = wanted;
     for (let n = 2; taken.has(free); n++) free = `${wanted}_${n}`;
     taken.add(free);
@@ -360,8 +386,15 @@ function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMes
       case "image":
         return [image(block)];
       case "thinking": {
-        if (block.signature ? known.refused.has(block.signature) : isClaude) return [];
-        return [{ type: "thinking", thinking: block.signature ? block.thinking : block.thinking.toWellFormed(), signature: block.signature ?? "" }];
+        const sealed = isSealed(block.signature);
+        if (other) {
+          // Only what this model itself gave in this API: the thinking of another one is nothing it can use.
+          const seal = known.refused.has(block.signature ?? "") ? null : sealIn(block.signature);
+          return seal?.api === api && seal.model === model ? [{ type: "sealed", seal, thinking: block.thinking.toWellFormed() }] : [];
+        }
+        const signature = sealed ? "" : (block.signature ?? "");
+        if (signature ? known.refused.has(signature) : isClaude || (sealed && !block.thinking.trim())) return [];
+        return [{ type: "thinking", thinking: signature ? block.thinking : block.thinking.toWellFormed(), signature }];
       }
       case "redacted_thinking":
         return isClaude && !known.refused.has(block.data) ? [{ ...block }] : [];
@@ -376,16 +409,16 @@ function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMes
         // Claude refuses a result that has the flag and a picture.
         const flagged = block.is_error && !(typeof content !== "string" && content.some((b) => b.type === "image"));
         const said = block.is_error && !(isClaude && flagged) ? saidAsError(content) : content;
-        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? plainWord(block.tool_use_id), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
+        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? (other ? shortId(block.tool_use_id) : plainWord(block.tool_use_id)), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
       }
     }
   };
   return messages.map((message) => {
     if (message.role === "assistant") ids = new Map();
     const content = message.content.flatMap(wire);
-    if (known.missing === "filled" && message.role === "assistant" && !content.some((b) => b.type === "thinking")) content.unshift({ type: "thinking", thinking: "", signature: "" });
+    if (!other && known.missing === "filled" && message.role === "assistant" && !content.some((b) => b.type === "thinking")) content.unshift({ type: "thinking", thinking: "", signature: "" });
     // Something must stand there when every block fell away, or two of the person's messages meet.
-    return { role: message.role, content: content.length ? content : [{ type: "text", text: message.role === "assistant" ? "(no answer)" : "(empty)" }] };
+    return { role: message.role, content: content.some((b) => b.type !== "sealed") ? content : [{ type: "text", text: message.role === "assistant" ? "(no answer)" : "(empty)" }] };
   });
 }
 
@@ -413,7 +446,7 @@ const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maxi
 const PLACE = /messages[.[](\d+)\]?\.content[.[](\d+)\]?(?:(?:\.tool_result)?\.content[.[](\d+))?/;
 
 /** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. False when the request holds none. */
-function dropImages(said: string, request: ModelRequest, known: Learnt, before: Refusals): boolean {
+function dropImages(said: string, request: Asked, known: Learnt, before: Refusals): boolean {
   const messages = wireMessages(request, known);
   const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
   const all = byMessage.flat();
@@ -429,7 +462,8 @@ function dropImages(said: string, request: ModelRequest, known: Learnt, before: 
     known.images = most > 0 && most < all.length ? most : Math.floor(all.length / 2);
     return true;
   }
-  const place = PLACE.exec(said);
+  // The places that OpenAI's APIs name are those in their own shape.
+  const place = request.api === "messages" ? PLACE.exec(said) : null;
   const block = place ? messages[Number(place[1])]?.content[Number(place[2])] : undefined;
   const inner: unknown = place?.[3] && Array.isArray(block?.content) ? block.content[Number(place[3])] : block;
   const named = isFields(inner) ? picturesIn(inner) : [];
@@ -444,7 +478,7 @@ function dropImages(said: string, request: ModelRequest, known: Learnt, before: 
 }
 
 /** Changes what is sent from now on by what the refusal says; false when the same request would fail again. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: Refusals, note?: (text: string) => void): boolean {
+function adapt(failure: Refusal, request: Asked, known: Learnt, before: Refusals, note?: (text: string) => void): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
   const sentMax = outputLimit(request, known);
@@ -463,15 +497,16 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: R
   if (failure.kind === "overflow") return false;
 
   // "max_tokens: 64000 > 32000, which is the maximum allowed"; "the valid range of max_tokens is [1, 8192]".
-  const most = /max_tokens\D{0,20}\d+\s*>\s*(\d+)/i.exec(said) ?? /max_tokens[^[]{0,80}\[\s*\d+\s*,\s*(\d+)\s*\]/i.exec(said) ?? /max_tokens[\s\S]{0,60}?(?:at most|less than or equal to|<=|maximum(?: value)?(?: is| of)?)\s*(\d+)/i.exec(said);
+  const most = /max_(?:completion_|output_)?tokens\D{0,20}\d+\s*>\s*(\d+)/i.exec(said) ?? /max_(?:completion_|output_)?tokens[^[]{0,80}\[\s*\d+\s*,\s*(\d+)\s*\]/i.exec(said) ?? /max_(?:completion_|output_)?tokens[\s\S]{0,60}?(?:at most|less than or equal to|<=|maximum(?: value)?(?: is| of)?)\s*(\d+)/i.exec(said);
   if (most && Number(most[1]) > 0 && Number(most[1]) < sentMax) {
     known.maxTokens = Number(most[1]);
     return true;
   }
 
-  // "tools.3.custom.input_schema: …": somebody else's tool must not end the conversation.
+  // "tools.3.custom.input_schema: …", "Invalid schema for function 'mcp__x__y': …": somebody else's tool must not end the conversation.
   const at = /\btools[.[](\d+)/.exec(said);
-  const tool = at ? toolsFor(request, known)[Number(at[1])] : undefined;
+  const called = /\bfunction '([^']+)'/.exec(said)?.[1];
+  const tool = at ? toolsFor(request, known)[Number(at[1])] : called ? toolsFor(request, known).find((t) => t.name === called) : undefined;
   if (tool?.name.startsWith("mcp__")) {
     known.badTools.add(tool.name);
     note?.(`the model service does not take the tool ${tool.name}, so the agent works without it: ${said}`);
@@ -479,6 +514,11 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: R
   }
 
   const blocks = request.messages.flatMap((m) => m.content);
+  const signatures = blocks.flatMap((b) => (b.type === "thinking" && b.signature ? [b.signature] : b.type === "redacted_thinking" ? [b.data] : [])).filter((s) => !known.refused.has(s));
+  const forget = () => {
+    for (const s of signatures) known.refused.add(s);
+  };
+  if (request.api !== "messages" && learnApi(said, request.api, request, known, signatures.some(isSealed), forget)) return true;
   if (/image|\bvision|multimodal|picture|图片|图像/i.test(said) && dropImages(said, request, known, before)) return true;
   if (/thinking|reasoning/i.test(said)) {
     if (/pass(?:ed)? back|must be (?:provided|included)|is missing|expected.{0,20}thinking/i.test(said) && !/signature/i.test(said)) {
@@ -486,9 +526,8 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: R
       known.missing = known.missing === "filled" || claude(request.model) ? "off" : "filled";
       return true;
     }
-    const signatures = blocks.flatMap((b) => (b.type === "thinking" && b.signature ? [b.signature] : b.type === "redacted_thinking" ? [b.data] : [])).filter((s) => !known.refused.has(s));
     if (/signature|prefix|modified|encrypted|decrypt|conversation/i.test(said) && signatures.length) {
-      for (const s of signatures) known.refused.add(s);
+      forget();
       return true;
     }
   }
@@ -556,6 +595,7 @@ function mendStrings(json: string): string {
   return out;
 }
 
+/** Its place is that of its event; half a step for a block that only holds a seal. */
 type Part = { type: string; text: string; signature: string; id: string; name: string; json: string; input: unknown; data: string };
 const count = lenient(optional(number));
 const usageFields = object({ input_tokens: count, output_tokens: count, cache_read_input_tokens: count, cache_creation_input_tokens: count });
@@ -612,6 +652,13 @@ class AnswerBuilder {
         part.text += delta.text || delta.thinking;
         part.signature += delta.signature;
         part.json += delta.partial_json;
+        break;
+      }
+      case "sealed": {
+        const index = Number(event.index);
+        const part = this.parts.get(index) ?? { type: "thinking", text: "", signature: "", id: "", name: "", json: "", input: undefined, data: "" };
+        part.signature = String(event.signature);
+        this.parts.set(index, part);
         break;
       }
       case "message_delta": {
@@ -677,8 +724,17 @@ function checked(answer: ModelAnswer, request: ModelRequest): ModelAnswer {
 }
 
 /** A gateway that ignored `stream: true`: the whole message as one JSON, or an error said with a 200. */
-function whole(body: string, res: Response, request: ModelRequest, token: string): ModelAnswer {
+function whole(body: string, res: Response, request: Asked, token: string): ModelAnswer {
   const message = parsed(body);
+  const other = WIRES[request.api];
+  if (other) {
+    const events = (message && other.reader(request.model).whole(message)) ?? [];
+    const failed = events.find((e) => e.type === "error");
+    if (!events.length || failed) throw refusal(undefined, failed ? JSON.stringify(failed) : body, res.headers, token);
+    const answer = new AnswerBuilder(request.model);
+    for (const event of events) answer.add(event);
+    return checked(answer.finish(), request);
+  }
   if (!message || !Array.isArray(message.content)) throw refusal(undefined, body, res.headers, token);
   const answer = new AnswerBuilder(request.model);
   answer.add({ type: "message_start", message });
@@ -819,7 +875,10 @@ const SIZES: [RegExp, { window: number; output: number }][] = [
   [/^claude-(opus|sonnet|haiku)-4(-5)?(-\d{8})?$/, { window: 200_000, output: 64_000 }],
   [/^(claude|opus|sonnet|haiku|fable)/, { window: 1_000_000, output: 64_000 }],
   [/^gemini/, { window: 1_000_000, output: 64_000 }],
-  [/^gpt-[56]/, { window: 270_000, output: 64_000 }],
+  [/^gpt-[56]|^codex/, { window: 270_000, output: 64_000 }],
+  [/^gpt-4\.1/, { window: 1_000_000, output: 32_000 }],
+  [/^(gpt-4|chatgpt)/, { window: 128_000, output: 16_000 }],
+  [/^o\d/, { window: 200_000, output: 64_000 }],
   [/^kimi|^qwen3/, { window: 256_000, output: 32_000 }],
   [/^glm-[4-9]|^minimax/, { window: 200_000, output: 32_000 }],
 ];
