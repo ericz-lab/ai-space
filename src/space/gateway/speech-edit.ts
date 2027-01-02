@@ -301,6 +301,34 @@ export function setSpeechText(current: string | undefined, order: SpeechOrder, e
   return { text, before: before.config, after, changed: true };
 }
 
+/**
+ * `providers.yaml` with one more word in `speech.terms` (docs/speech.md#terms), everything else as it was. The same
+ * text when the word is in the list already; throws when there is no speech section to hold it, or the list is full.
+ */
+export function addTermText(current: string | undefined, term: string, env: Record<string, string | undefined>): { text: string; terms: readonly string[] } {
+  const before = parse(current, env, "absent");
+  if (current === undefined || before.source === "builtin") throw new GatewayEditError(`choose a speech provider in Settings first: ${PROVIDERS_FILE} has no speech section for the word list`);
+  const was = before.config.terms ?? [];
+  if (was.some((t) => t.toLowerCase() === term.toLowerCase())) return { text: current, terms: was };
+  const lines = current.replace(/\n+$/, "").split("\n");
+  const s = sections(lines)!;
+  const pad = " ".repeat(s.children[0]?.indent ?? padOf(lines).length);
+  const found = s.children.find((c) => c.name === "terms");
+  const terms = [...was, term];
+  // A list written one word a line gets a line more, so its comments stay; any other is written on one line.
+  const item = found && found.end > found.start && /^(\s*)- /.exec(lines[found.end]!);
+  if (item) lines.splice(found.end + 1, 0, `${item[1]}- ${scalar(term)}`);
+  else {
+    const line = `${pad}terms: [${terms.map(scalar).join(", ")}]${found ? (/\s+#.*$/.exec(lines[found.start]!)?.[0] ?? "") : ""}`;
+    if (found) lines.splice(found.start, found.end - found.start + 1, line);
+    else lines.splice(s.speech.last + 1, 0, line);
+  }
+  const text = `${lines.join("\n")}\n`;
+  const after = parse(text, env, "absent").config;
+  const rest = ({ terms: _, ...c }: SpeechConfig) => JSON.stringify(c);
+  if (rest(after) !== rest(before.config) || JSON.stringify(after.terms) !== JSON.stringify(terms)) throw new GatewayEditError(`could not write the word to ${PROVIDERS_FILE} safely; add it to terms by hand`);
+  return { text, terms };
+}
 const sorted = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a.localeCompare(b)));
 
 /** live keeps the provider it had: written out, so a new ASR default cannot carry it along. */

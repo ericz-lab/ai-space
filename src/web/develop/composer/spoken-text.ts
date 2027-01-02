@@ -49,6 +49,19 @@ export class SpokenText {
     return this.own + this.rest;
   }
 
+  /** How much of the text is the person's, and not the recognizer's to revise. */
+  get settled() {
+    return this.own.length;
+  }
+  /** All of it as it stands is the person's from now on. */
+  keep() {
+    this.heard = wordsOf(this.now).map((w) => w.word);
+    this.taken = this.heard.length;
+    this.own = this.text;
+    this.rest = "";
+    this.live = 0;
+  }
+
   /** Everything heard so far, as the recognizer has it now. */
   hear(now: string) {
     this.now = now;

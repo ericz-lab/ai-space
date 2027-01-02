@@ -12,7 +12,9 @@ import { type CommandItem, type PageCommand, allCommands, insertFor, matchComman
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
 import VoiceButton, { Spinner } from "./composer/VoiceButton.tsx";
-import { type Trouble, SEND_WAIT_MS, dictate, dictationAt, useDictation } from "./composer/dictation.ts";
+import { type Trouble, SEND_WAIT_MS, dictationAt, useDictation } from "./composer/dictation.ts";
+import { beginDictation } from "./composer/begin.ts";
+import { SpokenLayer, SpokenNote, struckAt } from "./composer/SpokenMarks.tsx";
 import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, isEdited, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
@@ -20,7 +22,8 @@ import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { boxStore } from "./composer/box-store.ts";
 import { Soon } from "./composer/soon.ts";
 import { atRisk, onLeaving } from "../leaving.ts";
-import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote } from "../voice.ts";
+import { type Doc, type Mark, correctNamed, shown as shownText, toggle, toShown, toText, typed, typedShown } from "../spoken-edits.ts";
+import type { VoiceNote } from "../voice.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
@@ -187,6 +190,12 @@ export default function DevelopComposer({
   const written = useRef({ text, images });
   written.current = { text, images };
   const input = useRef<HTMLTextAreaElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  // Corrections said into the box (docs/develop.md#spoken-corrections): they hold for the words they were made in, and `text` has them made.
+  const [fixed, setFixed] = useState<Doc>({ text: "", marks: [] });
+  const doc: Doc = fixed.text === text ? fixed : { text, marks: [] };
+  const docNow = useRef(doc);
+  docNow.current = doc;
   /** An input method is at work in the box. */
   const composing = useRef(false);
   const compose = (on: boolean) => {
@@ -342,33 +351,42 @@ export default function DevelopComposer({
     el.focus();
     return el;
   };
-  const place = (next: string, at: number) => {
+  const place = (next: string, at: number, marks: Mark[] = []) => {
     // The last words of a dictation, while another session is shown.
     if (shown.current !== session.id) return;
+    const now = { text: next, marks };
     setText(next);
+    setFixed(now);
     setCaret(at);
     requestAnimationFrame(() => {
       const el = refocus();
       // Not when more was written or heard by now.
-      if (el?.value === next) el.setSelectionRange(at, at);
+      if (el?.value === shownText(now)) el.setSelectionRange(toShown(now, at), toShown(now, at));
     });
   };
   /** The box's words as the person has them now: what is still being said into it joins them, and never goes over them. */
-  const put = (next: string, at: number) => {
-    if (shown.current === session.id) dictationAt(session.id)?.edit(next, at);
-    place(next, at);
+  const put = (next: string, at: number, marks = typed(doc, next, at).marks) => {
+    if (shown.current === session.id) dictationAt(session.id)?.edit(next, at, marks);
+    place(next, at, marks);
+  };
+  /** A correction is taken back, or made after all: all that is in the box is then the person's. */
+  const review = (next: Doc) => {
+    if (shown.current === session.id) dictationAt(session.id)?.edit(next.text, next.text.length, next.marks);
+    place(next.text, next.text.length, next.marks);
   };
   /** Words heard: drawn at once, so that the next key is typed into them. The caret stays where the person put it, else it is at the end. */
-  const hear = (next: string) => {
+  const hear = (next: string, marks: Mark[] = []) => {
     const el = input.current;
     if (shown.current !== session.id || !el) return;
     const { selectionStart, selectionEnd, value } = el;
-    const [from, to] = el === document.activeElement && selectionStart < value.length ? [selectionStart, selectionEnd] : [next.length, next.length];
+    const now = { text: next, marks };
+    const [from, to] = el === document.activeElement && selectionStart < value.length ? [toText(docNow.current, selectionStart), toText(docNow.current, selectionEnd)] : [next.length, next.length];
     flushSync(() => {
       setText(next);
+      setFixed(now);
       setCaret(from);
     });
-    refocus()?.setSelectionRange(from, to);
+    refocus()?.setSelectionRange(toShown(now, from), toShown(now, to));
   };
   // Words put in from outside (a sentence start on the shell's start, a link's draft).
   const lastPrefill = useRef("");
@@ -565,7 +583,15 @@ export default function DevelopComposer({
     if (loadedFor !== session.id) return;
     // What was said until now is drawn with the effect; React draws nothing at once from inside one.
     let attaching = true;
-    dictationAt(session.id)?.attach({ write: (said) => (attaching ? place(said, said.length) : hear(said)), send: (said, alt) => void submit(alt, said), tell });
+    dictationAt(session.id)?.attach({
+      write: (said, marks) => (attaching ? place(said, said.length, marks) : hear(said, marks)),
+      send: (said, alt) => void submit(alt, said),
+      tell,
+      mend: (said) => {
+        const now = docNow.current, next = correctNamed(now, said);
+        if (next !== now) hear(next.text, next.marks);
+      },
+    });
     attaching = false;
   });
   const press = () => {
@@ -573,7 +599,7 @@ export default function DevelopComposer({
     if (spoken) return spoken.stop();
     setErr("");
     setVoiceNote(null);
-    const begun = dictate(session.id, text, (onText, onState, onError, onNote) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang), undefined, onNote));
+    const begun = beginDictation(session.id, text, lang);
     if (composing.current) begun.compose(true);
     begun.start();
   };
@@ -626,7 +652,7 @@ export default function DevelopComposer({
       if (!step) return;
       e.preventDefault();
       setWalk(step.walk);
-      put(step.text, step.text.length);
+      put(step.text, step.text.length, []);
       return;
     }
     if (e.key !== "Enter" || e.shiftKey) return;
@@ -652,7 +678,7 @@ export default function DevelopComposer({
   const permItems = permWords.map(({ value: p, label, hint }) => ({ key: p, label, hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : hint, disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
 
   const placeholder = plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder");
-  useGrow(input, text || placeholder);
+  useGrow(input, shownText(doc) || placeholder);
   const canCompact = whyNot(pageState, "compact") === undefined;
   const attached = images.length > 0 || picks.length > 0 || !!consoleNote;
   // While something is being said, there will be words.
@@ -729,7 +755,7 @@ export default function DevelopComposer({
           ref={input}
           rows={plain?.rows ?? 1}
           autoFocus={plain?.autoFocus}
-          value={text}
+          value={shownText(doc)}
           disabled={session.missing}
           readOnly={waits}
           aria-busy={waits}
@@ -741,15 +767,28 @@ export default function DevelopComposer({
           // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
           aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
-            const at = e.target.selectionStart ?? e.target.value.length;
-            dictationAt(session.id)?.edit(e.target.value, at);
-            setText(e.target.value);
-            setCaret(at);
+            const el = e.target;
+            const { doc: next, caret: at } = typedShown(doc, el.value, el.selectionStart ?? el.value.length);
+            dictationAt(session.id)?.edit(next.text, at, next.marks);
+            const write = () => {
+              setText(next.text);
+              setFixed(next);
+              setCaret(at);
+            };
+            // Struck words that were written into are gone: the browser leaves the caret at the end of a field it is given other words for.
+            if (shownText(next) !== el.value) {
+              flushSync(write);
+              el.setSelectionRange(toShown(next, at), toShown(next, at));
+            } else write();
             if (walk.index >= 0) setWalk({ index: -1, draft: "" });
           }}
           onCompositionStart={() => compose(true)}
           onCompositionEnd={() => compose(false)}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          onSelect={(e) => setCaret(toText(doc, e.currentTarget.selectionStart ?? 0))}
+          onClick={(e) => {
+            const struck = struckAt(layer.current, e.clientX, e.clientY);
+            if (struck !== null && !waits && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) review(toggle(doc, struck));
+          }}
           onBlur={() => setDismissed(`${caret}:${text}`)}
           onFocus={() => setDismissed(null)}
           onPaste={(e) => {
@@ -761,6 +800,7 @@ export default function DevelopComposer({
           }}
           onKeyDown={onKeyDown}
         />
+        <SpokenLayer box={input} layer={layer} doc={doc} />
         <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => (void take([...(e.target.files ?? [])]), (e.target.value = ""))} />
         <div className="orders-composer-bar">
           <div className="orders-composer-tools">
@@ -797,6 +837,7 @@ export default function DevelopComposer({
           </div>
         </div>
       </div>
+      {!waits && <SpokenNote doc={doc} onDoc={review} />}
       {lostImages > 0 && (
         <p className="develop-hint develop-draft-lost">
           {t("develop.draft.lost", { n: lostImages })}{" "}

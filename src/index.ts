@@ -43,7 +43,7 @@ import { createPeerPermissionRoutes, createPermissionRoutes } from "./space/perm
 import { policySubjects } from "./space/permissions/subjects.ts";
 import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
 import { openToRuns } from "./space/permissions/run-gate.ts";
-import { DictationLength, SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createDictationLengthRoutes, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
+import { CORRECTIONS_TAG, DictationLength, PROVIDERS_FILE, SpeechService, SpeechStore, SpokenCorrections, buildAdapters, checkGatewayProviders, createCorrectionsRoutes, createDictationLengthRoutes, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
@@ -153,7 +153,8 @@ import { managerGuard } from "./space/auth/manager.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { reachHost } from "./space/port.ts";
-import { settleWorkingDirectory } from "./space/host-fs.ts";
+import { settleWorkingDirectory, writeFileAtomic } from "./space/host-fs.ts";
+import { addTermText } from "./space/gateway/speech-edit.ts";
 
 // Before anything is served: the panel's asset addresses depend on it (host-fs.ts).
 settleWorkingDirectory();
@@ -371,7 +372,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   runtimes.setClaude(foundClaude);
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
-  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [DEVELOP_COMMIT_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
+  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [DEVELOP_COMMIT_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic", [CORRECTIONS_TAG]: "basic" } };
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
     // ai-space's own calls by tag (docs/model.md#app-models), each on the basic tier unless overridden.
@@ -608,6 +609,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     localOnly: (app) => registry.get(app)?.manifest.speech?.localOnly === true,
   });
   const dictationLength = new DictationLength(store.db);
+  const spokenCorrections = new SpokenCorrections(store.db);
   const reloadSpeech = async () => speech.reload(await loadSpeechState());
   // Shortcuts (docs/shortcuts.md): the actions the command box and the Shortcuts panel run, as the operator.
   const shortcutStore = new ShortcutStore(config.dbPath);
@@ -1427,7 +1429,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     panel: panelRoutes,
     cardApp: (token) => agents.cardTokenApp(token),
     clipMode: (agent, mode) => permissions.clip(agent, mode),
-    speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds },
+    speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds, corrections: () => spokenCorrections.on },
     script: buildAssistantScript({ dev }),
     trust: assistantTrust,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
@@ -1551,8 +1553,20 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         },
         appForToken: (t) => storage.appForToken(t),
       })],
-      ["app", createSpeechRoutes({ service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds })],
+      ["app", createSpeechRoutes({ service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t), dictationSeconds: () => dictationLength.seconds, corrections: () => spokenCorrections.on })],
       ["owner", createDictationLengthRoutes(dictationLength)],
+      ["owner", createCorrectionsRoutes({
+        corrections: spokenCorrections,
+        terms: () => speech.terms,
+        ask: async (prompt, system) => answerText(await spaceCall(model, { prompt, system, model: spaceModel(CORRECTIONS_TAG), mode: "slim", tag: CORRECTIONS_TAG, tools: [], timeoutMs: 12_000, maxTokens: 400, thinking: 0 }, { budget: true })) ?? "",
+        addTerm: async (term) => {
+          const file = Bun.file(join(ws.home, PROVIDERS_FILE));
+          const next = addTermText((await file.exists()) ? await file.text() : undefined, term, env);
+          await writeFileAtomic(join(ws.home, PROVIDERS_FILE), next.text, (await file.exists()) ? { mode: (await file.stat()).mode & 0o777 } : {});
+          await reloadSpeech();
+          return next.terms;
+        },
+      })],
       ["app", createBusRoutes({ bus, store: busStore, events: store, token: config.apiToken, appForToken: (t) => storage.appForToken(t), remote, consumers })],
       ["owner", createShortcutRoutes({ shortcuts })],
       ["owner", createStorageRoutes({ storage, token: config.apiToken })],

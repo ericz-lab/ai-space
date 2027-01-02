@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { correct, type Doc, type Mark, type Said, unsure } from "../../spoken-edits.ts";
 import type { VoiceNote, VoiceState } from "../../voice.ts";
 import type { SessionKey } from "../develop-api.ts";
 import { SpokenText } from "./spoken-text.ts";
@@ -11,6 +12,9 @@ import { SpokenText } from "./spoken-text.ts";
  * whole message goes once. Nothing else sends for a dictation, and once it is over it says nothing more.
  *
  * What the person writes in between is theirs (`spoken-text.ts`): the words heard next join it.
+ *
+ * "At 3, no, at 4" changes the 3 (`spoken-edits.ts`), once the person has paused: the box's words are then the
+ * corrected ones, with a mark for each correction, and a model is asked about what is not plain.
  */
 
 /**
@@ -20,6 +24,10 @@ import { SpokenText } from "./spoken-text.ts";
 export const SEND_WAIT_MS = 30_000;
 /** How long after a key the words heard meanwhile are drawn: they do not land inside a word being typed. */
 export const TYPING_MS = 1000;
+/** How long nothing new is heard before what was said is looked at for corrections: not while the words still change. */
+export const PAUSE_MS = 700;
+/** Corrections in what is said; absent, there are none. `ask`: a model, about a text that may hold one. */
+export type Correcting = { on: () => boolean; ask: (text: string) => Promise<Said[]> };
 
 /** What is heard and what came of it; `LiveVoice` with all the words so far, the state and the errors it reports. */
 export type Recorder = { start(): Promise<void>; stop(): void; dispose(): void };
@@ -31,7 +39,9 @@ export type Trouble = { error: string; unsent: boolean } | { late: true } | { no
 /** The box a dictation belongs to, or what stands in for it while another conversation is shown. */
 export type DictationBox = {
   /** All of the box's words: what was typed and what was said. */
-  write(text: string): void;
+  write(text: string, marks: Mark[]): void;
+  /** Corrections a model found once it was over. */
+  mend?(said: Said[]): void;
   /** Enter was pressed and the last words are in. */
   send(text: string, alt: boolean): void;
   /** What went wrong; the words stay in the box. */
@@ -54,6 +64,16 @@ export class Dictation {
   /** How the box that had it last sends: a conversation that is left still gets its message. */
   private sendIn: DictationBox["send"] = () => {};
   private words: SpokenText;
+  /** What the box shows: the words, with the corrections said in them made. */
+  private doc: Doc;
+  /** The marks in the part that is the person's. */
+  private kept: Mark[] = [];
+  /** What a model named, and the text it was asked about last. */
+  private named: Said[] = [];
+  private asked = "";
+  /** How many of the words heard have been looked at for corrections: those before the last pause. */
+  private looked = 0;
+  private quiet?: ReturnType<typeof setTimeout>;
   /** The last result, while it is not drawn: there is no box, or the person is writing, `typing` until they pause, `composing` until their input method is done. */
   private said: string | null = null;
   private typing?: ReturnType<typeof setTimeout>;
@@ -66,13 +86,14 @@ export class Dictation {
   private timer?: ReturnType<typeof setTimeout>;
   private over = false;
 
-  constructor(public at: SessionKey, before: string, record: MakeRecorder, private waitMs = SEND_WAIT_MS, private typingMs = TYPING_MS) {
+  constructor(public at: SessionKey, before: string, record: MakeRecorder, private waitMs = SEND_WAIT_MS, private typingMs = TYPING_MS, private correcting?: Correcting, private pauseMs = PAUSE_MS) {
     this.words = new SpokenText(before);
+    this.doc = { text: before, marks: [] };
     this.recorder = record((now) => this.heard(now), (state) => this.turned(state), (error) => (this.error = error), (note) => this.show({ ...this.view, note }));
   }
 
   get text() {
-    return this.words.text;
+    return this.doc.text;
   }
 
   private heard(said: string) {
@@ -81,18 +102,52 @@ export class Dictation {
     this.spoke = true;
     // Always joined to what the box shows, so not before there is one.
     if (this.box && !this.typing && !this.composing) this.draw();
+    if (!this.correcting) return;
+    clearTimeout(this.quiet);
+    this.quiet = setTimeout(() => this.look(), this.pauseMs);
   }
   private draw() {
-    if (this.said === null) return;
-    const was = this.text;
-    this.words.hear(this.said);
-    this.said = null;
-    if (this.text !== was) this.box?.write(this.text);
+    if (this.said !== null) {
+      this.words.hear(this.said);
+      this.said = null;
+    }
+    const was = this.doc;
+    const text = this.words.text;
+    this.doc = { text, marks: this.kept };
+    if (this.correcting?.on() && this.looked > 0) this.doc = correct(this.doc, this.words.settled, this.named, Math.max(0, text.length - this.looked));
+    if (this.doc.text !== was.text || JSON.stringify(this.doc.marks) !== JSON.stringify(was.marks)) this.box?.write(this.doc.text, this.doc.marks);
+  }
+  /** The person paused, or is done: what was said until now is looked at for corrections. */
+  private look() {
+    clearTimeout(this.quiet);
+    if (this.over || !this.box || this.typing || this.composing || !this.correcting?.on()) return;
+    if (this.said !== null) this.draw();
+    this.looked = this.words.text.length;
+    this.draw();
+    this.ask();
+  }
+  /** A model is asked about what may be a correction and is not plain. It can answer after the end: the box is told then. */
+  private ask() {
+    const text = this.doc.text;
+    // Gone with Enter, there is nothing to correct any more.
+    if (this.view.sends || text === this.asked || !this.correcting || !unsure(this.doc, this.words.settled)) return;
+    this.asked = text;
+    void this.correcting.ask(text.slice(this.words.settled ? Math.max(0, this.words.settled - 200) : 0)).then((said) => {
+      if (!said.length) return;
+      this.named = [...this.named, ...said];
+      if (this.over) this.box?.mend?.(said);
+      else if (this.box && !this.typing && !this.composing) this.draw();
+    }, () => {});
   }
   /** The person wrote in the box, which now says `text`, the caret behind the change. */
-  edit(text: string, caret: number) {
+  edit(text: string, caret: number, marks: Mark[] = []) {
     if (this.over) return;
-    this.words.edit(text, caret);
+    if (text === this.words.text) {
+      if (marks.length) this.words.keep();
+    } else this.words.edit(text, caret);
+    this.kept = marks;
+    this.doc = { text, marks };
+    this.looked = Math.max(this.looked, this.words.settled);
     this.pause();
   }
   /** An input method is at work in the box (Pinyin): writing to it now would break off what it composes. */
@@ -115,6 +170,7 @@ export class Dictation {
     if (this.over || !this.box) return;
     this.draw();
     if (this.held) this.turned("idle");
+    else if (this.spoke) this.look();
   }
   private turned(state: VoiceState) {
     if (this.over) return;
@@ -124,6 +180,7 @@ export class Dictation {
       this.held = true;
       return this.show({ ...this.view, state: "transcribing" });
     }
+    if (this.spoke) this.look();
     this.end();
     if (error !== null) box.tell({ error, unsent: sends });
     else if (sends) {
@@ -140,6 +197,7 @@ export class Dictation {
     this.over = true;
     clearTimeout(this.timer);
     clearTimeout(this.typing);
+    clearTimeout(this.quiet);
     if (going.get(this.at) === this) going.delete(this.at);
     changed();
   }
@@ -178,7 +236,7 @@ export class Dictation {
   attach(box: DictationBox) {
     if (!this.box) {
       this.draw();
-      box.write(this.text);
+      box.write(this.doc.text, this.doc.marks);
     }
     this.box = box;
     this.sendIn = box.send;
@@ -190,7 +248,7 @@ export class Dictation {
     this.settle();
   }
   /** Its conversation is left: the microphone is off, `away` has the words, and a message that waited still goes where it was spoken. */
-  leave(away: Omit<DictationBox, "send">) {
+  leave(away: Omit<DictationBox, "send" | "mend">) {
     this.box = { ...away, send: (text, alt) => this.sendIn(text, alt) };
     this.settle();
     if (!this.over && this.view.state !== "transcribing") this.recorder.stop();
@@ -210,9 +268,9 @@ export class Dictation {
 export const dictationAt = (at: SessionKey) => going.get(at);
 
 /** Begin one for a conversation; it has one at a time. */
-export function dictate(at: SessionKey, before: string, record: MakeRecorder, waitMs?: number, typingMs?: number): Dictation {
+export function dictate(at: SessionKey, before: string, record: MakeRecorder, waitMs?: number, typingMs?: number, correcting?: Correcting, pauseMs?: number): Dictation {
   going.get(at)?.drop();
-  const d = new Dictation(at, before, record, waitMs, typingMs);
+  const d = new Dictation(at, before, record, waitMs, typingMs, correcting, pauseMs);
   going.set(at, d);
   changed();
   return d;

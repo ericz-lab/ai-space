@@ -403,16 +403,16 @@ function tidy(text: string, f: Found): Found {
 
 /**
  * A text with the corrections said in it made. `from`: only what is asked for from here on, which is the part that was
- * spoken. `named`: those a model found.
+ * spoken. `named`: those a model found. `later`: as many characters at the end may still change, and ask for nothing yet.
  */
-export function correct(doc: Doc, from = 0, named_: Said[] = []): Doc {
+export function correct(doc: Doc, from = 0, named_: Said[] = [], later = 0): Doc {
   let now = doc;
   let at = from;
   for (let n = 0; n < 40; n++) {
     const text = now.text;
     const inOwn = (f: Found) => now.marks.some((m) => !m.on && m.asks.some((a) => f.from < a.at + a.said.length && f.to > a.at));
     const all = [named(text, at), takenBack(text, at), again(text, at), spelled(text, at), ...named_.map((s) => find(text, s, at))].filter((f): f is Found => !!f);
-    const open = all.map((f) => tidy(text, f)).sort((a, b) => a.from - b.from || b.to - a.to);
+    const open = all.map((f) => tidy(text, f)).filter((f) => f.from < text.length - later || !later).sort((a, b) => a.from - b.from || b.to - a.to);
     const next = open.find((f) => !inOwn(f));
     if (!next) {
       // What the person took their words back from stays theirs: on behind it.
