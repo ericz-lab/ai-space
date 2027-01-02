@@ -5,7 +5,8 @@
  * dist/quick-order-preload.cjs.
  */
 import { contextBridge, ipcRenderer } from "electron";
-import { QO, type QuickOrderBridge, type QuickOrderView } from "../shared/quick-order.ts";
+import type { QuickOrderBridge, QuickOrderView } from "../shared/quick-order.ts";
+import { QO } from "../shared/quick-order-channels.ts";
 
 let view: QuickOrderView | undefined;
 let onView: ((v: QuickOrderView) => void) | null = null;

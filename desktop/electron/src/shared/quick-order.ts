@@ -330,20 +330,6 @@ export type QuickOrderBridge = {
   showMain(): void;
 };
 
-/** The bridge's channels (ipcMain side: src/main/features/quick-order.ts). */
-export const QO = {
-  view: "quick-order:view",
-  resize: "quick-order:resize",
-  send: "quick-order:send",
-  pick: "quick-order:pick",
-  remove: "quick-order:remove",
-  edit: "quick-order:edit",
-  close: "quick-order:close",
-  open: "quick-order:open",
-  screen: "quick-order:screen",
-  showMain: "quick-order:show-main",
-} as const;
-
 /** What Settings and the tray read of Quick Order (`state.features["quick-order"]`). */
 export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean; /** What starts this client from a system shortcut. */ command: string };
 

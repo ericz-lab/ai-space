@@ -58,7 +58,6 @@ import {
   orderTargets,
   parseQuickOrderSettings,
   placeQuickOrder,
-  QO,
   QUICK_ORDER,
   type QuickOrderSettings,
   type QuickOrderState,
@@ -67,6 +66,7 @@ import {
   statusOf,
   statusOfFailure,
 } from "../../shared/quick-order.ts";
+import { QO } from "../../shared/quick-order-channels.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { devDrive } from "../drive/selftest-hooks.ts";
 import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
