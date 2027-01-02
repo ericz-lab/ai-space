@@ -11,6 +11,9 @@ enum ShellPage {
     static func microphoneScript(denied: Bool) -> String {
         "document.documentElement?.setAttribute(\"data-client-mic\", \"\(denied ? "denied" : "ok")\")"
     }
+
+    /// This app can show a widget on the Home Screen (`aispace://widget?id=…`): the shell offers it on a card then.
+    static let widgetsScript = "document.documentElement?.setAttribute(\"data-client-widgets\", \"1\")"
 }
 
 /// The colour the shell's page had last, kept for each Space, so that the next launch waits for it in its

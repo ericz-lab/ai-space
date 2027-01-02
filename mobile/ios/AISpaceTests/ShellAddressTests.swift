@@ -109,6 +109,11 @@ extension ShellLinksTests {
         #expect(route("aispace://microphone", main: false) == .page)
         #expect(route("aispace://microphone", fromSpace: false) == .page)
         #expect(route("aispace://microphone", inShell: false) == .page)
+        // A widget's way to the Home Screen is the page's to ask for too; a row of one is not.
+        #expect(route("aispace://widget?id=news/top", tapped: false) == .native(.widget(id: "news/top")))
+        #expect(route("aispace://widget?id=news/top", main: false, tapped: false) == .page)
+        #expect(route("aispace://widget?id=news/top", tapped: false, fromSpace: false) == .page)
+        #expect(route("aispace://widget?id=news/top&row=ab", tapped: false) == .page)
     }
 }
 

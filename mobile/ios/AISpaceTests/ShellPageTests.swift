@@ -25,6 +25,7 @@ struct ShellGroundTests {
     @Test func thePageIsToldOfTheMicrophone() {
         #expect(ShellPage.microphoneScript(denied: true) == #"document.documentElement?.setAttribute("data-client-mic", "denied")"#)
         #expect(ShellPage.microphoneScript(denied: false).contains(#""ok""#))
+        #expect(ShellPage.widgetsScript == #"document.documentElement?.setAttribute("data-client-widgets", "1")"#)
     }
 }
 
