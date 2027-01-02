@@ -11,8 +11,8 @@ export type BlockText = string | Record<string, string>;
 export type Tone = "positive" | "negative" | "warning" | "neutral";
 export type Format = "number" | "compact" | "currency" | "percent";
 
-/** A write-back control on one block (docs/app-spec.md#views-copy-and-actions). */
-export type BlockAction = { id: string; kind: "check" | "button"; label: BlockText; confirm?: BlockText };
+/** A write-back control on one block (docs/app-spec.md#views-copy-and-actions). `done`: a check drawn ticked, which the same action unticks. */
+export type BlockAction = { id: string; kind: "check" | "button"; label: BlockText; confirm?: BlockText; done?: boolean };
 /** A control in the card's footer; at most one `input`. */
 export type CardAction = { id: string; kind: "input" | "button"; label: BlockText; placeholder?: BlockText; confirm?: BlockText };
 /** A read-only switch inside a card: the same rules for its blocks as the top-level ones. */
@@ -82,7 +82,7 @@ function blockAction(v: unknown): BlockAction | undefined {
   if (!isFields(v) || typeof v.id !== "string" || !ACTION_ID.test(v.id) || (v.kind !== "check" && v.kind !== "button")) return undefined;
   const label = text(v.label);
   if (!label) return undefined;
-  return opt({ id: v.id, kind: v.kind as BlockAction["kind"], label, confirm: text(v.confirm) });
+  return opt({ id: v.id, kind: v.kind as BlockAction["kind"], label, confirm: text(v.confirm), done: v.kind === "check" && typeof v.done === "boolean" ? v.done : undefined });
 }
 
 function numeric(r: Raw): Numeric {

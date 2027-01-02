@@ -4,8 +4,9 @@ import { sendJson } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { Loading, Notice } from "../States.tsx";
-import BoardCard, { CardHead, WidgetCard, useThings } from "./BoardCard.tsx";
-import { newItemId, saveBoard } from "./board-data.ts";
+import BoardCard, { CardHead, ToPhone, WidgetCard, useThings } from "./BoardCard.tsx";
+import { newItemId, saveBoard, useWidgets, useWidgetsFor } from "./board-data.ts";
+import { useClientWidgets } from "./client-widgets.ts";
 import { TallComponent } from "./ComponentFrame.tsx";
 import { useShell } from "./context.ts";
 
@@ -22,6 +23,10 @@ export default function ShowCard({ kind, id: named, machine }: {
   const id = machine ? `${machine}/${named}` : named;
   const ref = `${kind}:${id}`;
   const thing = things.get(ref);
+  // A widget made a moment ago is not in the list read before.
+  const looked = useWidgetsFor(kind === "widget" ? [ref] : []);
+  const items = useWidgets().data?.find((w) => w.id === id)?.kind === "items";
+  const toPhone = useClientWidgets() && kind === "widget" && items;
   // Another machine lends its apps and widgets; its components and dashboards stay there.
   const elsewhere = machine !== null && (kind === "component" || kind === "dashboard");
   // A dashboard or app made a moment ago may not be in the shell's lists yet.
@@ -32,7 +37,7 @@ export default function ShowCard({ kind, id: named, machine }: {
   }, [missing]);
 
   if (elsewhere) return <Notice>{t("board.elsewhere", { machine })}</Notice>;
-  if (!thing) return ready ? <BoardCard item={{ ref, w: 1, h: 1 }} thing={undefined} ready /> : <Loading small />;
+  if (!thing) return ready && looked ? <BoardCard item={{ ref, w: 1, h: 1 }} thing={undefined} ready /> : <Loading small />;
   const app = kind === "widget" ? shell.apps.find((a) => a.widgets.some((w) => w.id === id))?.id : id;
   const open = () => {
     if (kind === "dashboard") shell.go({ at: "dashboard", id });
@@ -45,6 +50,7 @@ export default function ShowCard({ kind, id: named, machine }: {
       {kind === "widget" ? <WidgetCard id={id} beside /> : <CardHead thing={thing} onOpen={open} />}
       {kind === "component" && <TallComponent id={id} />}
       {board && <p className="bd-quiet bd-show-line">{board.items.map((i) => things.get(i.ref)?.title).filter(Boolean).slice(0, 6).join(" · ") || t("board.empty")}</p>}
+      {toPhone && <ToPhone id={id} words />}
       <div className="bd-show-acts">
         <Pin thing={thing} />
         {(kind !== "widget" || app) && (

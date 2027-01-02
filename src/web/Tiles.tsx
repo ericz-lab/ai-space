@@ -257,9 +257,9 @@ export function Widget({
     return () => clearTimeout(h);
   }, [flash]);
 
-  // Write-back: one action at a time; a check is ticked while it is on the way and rolled back when it fails.
+  // Write-back: one action at a time; a check turns while it is on the way and back again when it fails.
   const [busy, setBusy] = useState<string | null>(null);
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [ticked, setTicked] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [msg, setMsg] = useState<{ kind: "error" | "info"; text: string } | null>(null);
   const [asking, setAsking] = useState<{ text: string; label: string; resolve: (ok: boolean) => void } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -280,17 +280,17 @@ export function Widget({
     if (!actLive || busy) return false;
     setMsg(null);
     if (!(await ask(a))) return false;
-    const untick = () =>
+    const settle = () =>
       setTicked((cur) => {
-        const next = new Set(cur);
+        const next = new Map(cur);
         next.delete(a.id);
         return next;
       });
-    if (a.kind === "check") setTicked((cur) => new Set(cur).add(a.id));
+    if (a.kind === "check") setTicked((cur) => new Map(cur).set(a.id, !a.done));
     setBusy(a.id);
-    const r = await postWidget(w, "action", value === undefined ? { action: a.id } : { action: a.id, value });
+    const r = await postWidget(w, "action", { action: a.id, ...(value === undefined ? {} : { value }), ...(a.kind === "check" ? { done: !a.done } : {}) });
     setBusy(null);
-    if (a.kind === "check") untick();
+    if (a.kind === "check") settle();
     if (!r.ok) {
       fail(r.error);
       return false;

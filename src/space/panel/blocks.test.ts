@@ -103,6 +103,10 @@ describe("widget interactions: copy, actions, views", () => {
     expect(sanitizeBlock({ type: "status", label: "Milk", value: "today", action: { id: "done:42", kind: "check", label: { en: "Done", zh: "完成" }, confirm: "Sure?", extra: 1 } })?.action)
       .toEqual({ id: "done:42", kind: "check", label: { en: "Done", zh: "完成" }, confirm: "Sure?" });
     expect(sanitizeBlock(m("a", { action: { id: "run", kind: "button", label: "Run" } }))?.action).toEqual({ id: "run", kind: "button", label: "Run" });
+    // `done` is a check's, and only true or false.
+    const done = (kind: string, v: unknown) => sanitizeBlock(m("a", { action: { id: "a", kind, label: "x", done: v } }))?.action;
+    expect(done("check", true)).toEqual({ id: "a", kind: "check", label: "x", done: true });
+    expect([done("button", true), done("check", "yes")]).toEqual([{ id: "a", kind: "button", label: "x" }, { id: "a", kind: "check", label: "x" }]);
     for (const action of [
       { id: "add", kind: "input", label: "Add" },
       { id: "bad id", kind: "button", label: "x" },
