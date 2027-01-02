@@ -99,4 +99,24 @@ for asked, env in (((2560, 1600), {}), ((2560, 1600), {W: "1280", H: "800"}), ((
 `);
     expect(got).toEqual([[2560, 1600], [1280, 800], [2560, 1600], [1920, 1080], [1280, 800]]);
   });
+
+  test("what an X11 screen's monitors show, without the space of one that is off", () => {
+    const got = py(`
+import linux_x11 as x
+out += [x.bounds([(0, 0, 2560, 1440)]), x.bounds([(1920, 0, 2560, 1440), (0, 360, 1920, 1080), (4480, 0, 0, 0)]), x.bounds([])]
+`);
+    expect(got).toEqual([[0, 0, 2560, 1440], [0, 0, 4480, 1440], null]);
+  });
+
+  test("the X11 key that types a character: plain or with shift, in the layout in use, under Caps Lock", () => {
+    const got = py(`
+import linux_x11 as x
+# a A / 1 ! in the first group, Cyrillic ef and the same digits in the second, a key with one symbol, a spare one.
+table = [[0x61, 0x41, 0x6c6, 0x6e6], [0x31, 0x21, 0x31, 0x22], [0xff0d, 0, 0xff0d, 0], [0, 0, 0, 0]]
+for sym, group, caps in ((0x61, 0, False), (0x41, 0, False), (0x61, 0, True), (0x41, 0, True), (0x21, 0, True), (0x22, 0, False), (0x22, 1, False), (0x61, 1, False), (0x1004f60, 0, False)):
+    out.append(x.find_key(table, sym, group, caps))
+out.append([x.wheel_button(0, 1), x.wheel_button(0, -1), x.wheel_button(1, -1), x.wheel_button(1, 1)])
+`);
+    expect(got).toEqual([[0, false], [0, true], [0, true], [0, false], [1, true], null, [1, true], null, null, [5, 4, 6, 7]]);
+  });
 });
