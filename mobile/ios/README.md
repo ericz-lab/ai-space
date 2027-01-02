@@ -33,6 +33,7 @@ The launcher's side of this table is what an older Space gets.
 | Home | The library, drawn natively: every app, agent and widget of the Space, with one search. An app's icon is a rounded square, an agent's a circle; only what is wrong is marked on a tile (not answering, paused, its machine offline). Entries are keyed by the panel's own entry keys (`app:<id>`, `agent:<id>`, `widget:<id>`), titles in English or Chinese as the manifests provide, icons from the Space (emoji, bitmap or SVG). Downloaded icons and rendered SVGs are cached locally per saved Space, so reopening the app can display them immediately. Chips under the search filter the library by kind (All, Apps with the built-in pages, Agents, Widgets), each with the count the search leaves; the section titles show under All only (`Core/LibraryKinds.swift`). On a screen, a local agent's tile carries its state as a ring around the avatar (docs/panel.md#agent-state): an orbiting arc of the accent while one of its turns runs, a still dashed amber ring while one waits for the person, also said in the tile's accessible name; read from `agents` of `/api/pets/mood` every 4 seconds while such a screen is on show and the app is in front (`Live/AgentRingStore.swift`). Library tiles and a peer's agents have none. |
 | Panel | The screens, drawn natively with universal search above the first screen: the main screen, then your own. **Kept on the phone, per Space.** The first catalogue of a Space copies the panel's screens once (its built-in tiles kept, as under Pages); after that the phone's layout is its own and nothing is written to the Space, so a phone and a browser can be laid out differently. Touch and hold an entry on Home and choose Add to Panel (with several screens, which one); touch and hold one on a screen to take it off. Touch and hold an app's tile for Uninstall (not on an app a connected Space shares), which says what happens to it and then asks the Space; a package app the apps route refuses goes through the package lifecycle route. Touch and hold the empty part of a screen for the screen's own actions: Add App, a new screen, a list to drag its entries into order or delete them, deleting it, and replacing the phone's layout with a fresh copy of the panel's. |
 | Widgets | A widget that sends blocks is drawn as the panel's state card: the first block large, the rest as rows, as many as the card's size holds on a page (metric with its change, trend as a line or bars, progress, gauge with its zones, status). Other widgets show their list, and an embedded one (drawn by the app in a page) opens the app's page. A card is touched as on the panel (docs/app-spec.md#views-copy-and-actions): tabs switch its views (the choice kept on the phone), more rows than a page holds are paged with dots and a swipe across them (one page per swipe of 40 pt or more), Copy puts a block's text on the clipboard and says Copied for 1.5 s, a finger on a chart reads the nearest point (its value and date in place of the value and caption, a rule and dot or the bar at full strength), and a value that changed since the last payload of the same view flashes. On a card of this Space, checks, buttons and the card's input write back (`POST /api/widgets/:app/:name/action`, one at a time, a check ticked while it is sent, a confirmation first when the action asks for one), the answer replaces the card and its message shows for 4 s, a failure for 6 s; the time in the head refreshes it (`…/refresh`) and says when it is out of date. A peer's card writes nothing. The rules are `Core/WidgetInteract.swift`, the card's state `Live/WidgetCardStore.swift`. On a phone the cards are one column, each sized by its content. On a page 700 pt wide or more (an iPad, a Mac window) they are a grid: three columns, four from 1040 pt (an iPad on its side), the cards wrapped into rows in their order and every card of a row as tall as the tallest. Touch and hold a card there for Size: how many of the columns it spans (up to the full width) and a standard or a tall card's rows, or Reset Size. A card starts from the Space's size or frame of it (its nearest classic size); a size given here is kept on the device with its screens, per Space and widget, and nothing is written to the Space (`Core/WidgetGrid.swift`, `ScreenStore`). |
+| Home Screen widgets | One of the Space's widgets on the iPhone's or iPad's own Home Screen, in three sizes, with its checks and buttons ([Home Screen widgets](#home-screen-widgets)). |
 | Search | Home keeps ordinary local filtering of apps, agents and widgets. Universal search scrolls with the content at the top of Panel 1, with its own independent input: local catalogue and built-in page ranking, shared action/skill resolution, calculation (with a calculator icon) and currency previews, three dots in the field while actions resolve, the model's reading of a longer sentence (`POST /api/shortcuts/interpret`, asked 600 ms after typing stops at 6 units, or 4 words of Latin text, never for arithmetic; shown last, never taken by Return; an action guess opens its form without running it; nothing shown when the Space has no model), editable action forms, result cards. Results float below the search field over the panel tiles without moving them. The empty search shows no history shortcut. Writes and task runs require a button; skill routes and Ask Space Assistant open native chat. The microphone shows when `GET /api/voice` says the Space can transcribe; voice input streams to the Space realtime transcriber and updates the field while speaking without submitting; it names the language spoken, the app's own unless Settings › General › Voice language says otherwise ([speech.md](../../docs/speech.md#languages)). When the realtime link is refused or drops before it is ready, the recording is kept and sent as a 16 kHz WAV clip (up to 90 s) to `POST /api/voice/transcribe`, as the Android client does. See [the shared contract](../../docs/shortcuts.md#native-search-and-shared-resolution). |
 | Reachability | A dot per app from the Space's health probe (running, not answering), paused apps, and peers named as offline with the time of their last snapshot; their tiles are dimmed and say so. While the Space itself cannot be reached, the last catalogue stays on show, marked with its age, and the health dots are withdrawn. |
 | App pages | An app opens in a retained web view with the Space's session. Until a page is drawn, the mark and "Connecting…" stand in for the blank view, through the redirects of an access layer that needs no one; a sign-in page that does need someone shows once it has loaded, under a bar naming its host. One floating More button opens the page controls: back, forward, reload, return to Space, share, open in Safari, add to Panel, close tab. Open app tabs appear below the actions with their app logo and name, most recently opened or selected first. A missing logo uses a globe. Closing the current tab selects the most recently used remaining tab in the same Space. The button can be dragged: it snaps to the left or the right edge at the height it was let go, the place is kept on the phone, and the menu opens above or below it, wherever there is more room. Each tab remembers the launcher page where it was created: Home, a particular Panel screen, or Settings. Return to Space restores that tab’s opening page, including after switching retained tabs; a deleted screen falls back to the first Panel screen. Returning to the launcher or switching tabs preserves the page; closing a tab discards it. Tabs are isolated per Space and cleared on sign-out or removal; they last for the current app process. Upward finger swipes hide the button and downward swipes reveal it, with a 24-point direction threshold. Horizontal gestures do not hide it; VoiceOver keeps it visible and offers moving it to the other side as an action. Swipe navigation, file and photo inputs, downloads to the share sheet, JavaScript dialogs titled with their origin. |
@@ -132,11 +133,12 @@ mobile/ios/
     Resources/           the mark, the app icon, English and Chinese strings
   AISpaceTests/          swift-testing tests of Core/, Shared/ and the stores, against scripted answers
   ShareExtension/        the system share-sheet extension for saving images to capture targets
+  WidgetExtension/       the Home Screen widget; what it shares with the app is in Core/, Live/ and Views/PhoneWidget*
   Config/                Signing.xcconfig (includes git-ignored Local.xcconfig for DEVELOPMENT_TEAM)
   scripts/               test.sh, TestMain.swift, build.sh (swiftc only), test-sim.sh (Xcode), swiftterm.sh, device.sh, icons.swift
 ```
 
-`Shared/` holds the files that came from the native Mac client, which was removed on 2026-11-28 (the desktop client is now `desktop/electron/`, [docs/electron-desktop.md](../../docs/electron-desktop.md)). The phone adds its own rules on top of them (a host list instead of one origin, `Core/SpaceHosts.swift`). The share extension compiles only part of them, listed in `project.yml`.
+`Shared/` holds the files that came from the native Mac client, which was removed on 2026-11-28 (the desktop client is now `desktop/electron/`, [docs/electron-desktop.md](../../docs/electron-desktop.md)). The phone adds its own rules on top of them (a host list instead of one origin, `Core/SpaceHosts.swift`). The share extension and the widget extension compile only part of them, listed in `project.yml`.
 
 One dependency: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.20.0 (MIT), the terminal emulator of the Terminal page. `scripts/swiftterm.sh` clones it into `build/deps/SwiftTerm` at the pinned commit; `project.yml` compiles those sources as a static library target (`bun run ios:xcode` fetches first) and `build.sh` compiles them once with `swiftc` (about half a minute). It is not taken as a Swift package, because the package needs a build-tool plugin trusted and the Metal toolchain installed to compile a shader the app never uses (SwiftTerm draws with Core Graphics unless asked for Metal). Only `Views/TerminalSurface.swift` imports it. An iPhone release build grows from 6.1 MB to 9.0 MB with it (1.4 MB to 2.4 MB zipped; Xcode 27, arm64, unsigned).
 
@@ -186,7 +188,7 @@ bun run ios:device   # build, renew the development profile, install over the co
 
 `scripts/device.sh` builds the Debug configuration for the first paired iPhone (`AISPACE_DEVICE=<udid>` picks another) with automatic signing for the first team signed in to Xcode (`AISPACE_TEAM` overrides it; the repository carries no team), lets `xcodebuild` create or renew the profiles (`-allowProvisioningUpdates`), and installs with `devicectl` over the app already there. The bundle id and team stay the same, so the app keeps its saved Spaces, sign-ins and screens; deleting the app first is never needed.
 
-A free (Personal Team) profile lasts 7 days, after which iOS refuses to open the app. Xcode keeps using its cached profile until it has expired, so the script removes the app's and the Share Extension's cached profiles once they are a day old, and the build fetches new ones. Every install then leaves close to 7 days, the longest the phone can be away from the Mac. Run daily, it keeps the app working without a reinstall by hand. A LaunchAgent does that (`AISPACE_NO_LAUNCH=1` installs without opening the app):
+A free (Personal Team) profile lasts 7 days, after which iOS refuses to open the app. Xcode keeps using its cached profile until it has expired, so the script removes the cached profiles of the app, the share extension and the widget extension once they are a day old, and the build fetches new ones. Every install then leaves close to 7 days, the longest the phone can be away from the Mac. Run daily, it keeps the app working without a reinstall by hand. A LaunchAgent does that (`AISPACE_NO_LAUNCH=1` installs without opening the app):
 
 ```xml
 <!-- ~/Library/LaunchAgents/dev.ai-space.ios-resign.plist; load with
@@ -220,7 +222,7 @@ What the app does about it:
 - **Each saved Space has its own WebKit data store** (`WKWebsiteDataStore(forIdentifier:)`), apart from Safari and from every other Space. The panel tab, every app page and the native catalogue calls use it: the native calls read the store's cookies for each request (`SpaceAPI`), so one sign-in in the web view serves all three. On a cold launch, `WebCookieSession` first loads a local blank page to initialize the persistent profile, then releases the waiting native requests. Reading the cookie store before that initialization can return an empty jar even when valid cookies are on disk. This does not contact the identity provider or extend any cookie expiry. Nothing is copied out of Safari.
 - **Sign-in happens in the web view.** A request that is redirected, or answered 401 or 403, means "sign in", except a 403 in the Space's own words (`{ "error": … }`), which is a refusal; back in front, the app finds out with one request (`GET /api/panel/layout`) before it reads the catalogue. Then: Home shows a card, the Sign In button opens the web panel over the tabs, the access layer's pages load there (a bar names the host you are on), and when the panel is back and answers `GET /api/panel/layout` as ai-space does, the catalogue loads and the web panel closes. An app on its own hostname goes through the same redirect inside its page; with Access the team-domain cookie makes that silent.
 - **`ASWebAuthenticationSession` is deliberately not used.** It shares cookies with Safari, not with the app's web views, so a sign-in there would not reach the pages the app shows. Access has no token exchange a native client could use instead without a service token, which would be a long-lived secret on the phone.
-- **No password or operator token is stored by the app.** WebKit owns each Space's login. Cookies matching the capture endpoint are also copied into a device-only shared Keychain group for the Share Extension, isolated by saved Space ID and origin. They are never written to the App Group files. Sign-out and removal clear the shared session, and in-flight cookie reads cannot restore it.
+- **No password or operator token is stored by the app.** WebKit owns each Space's login. The cookies an extension's own routes are sent are also copied into a device-only shared Keychain group, isolated by saved Space ID and origin: one entry for the Share Extension (`/api/capture/image`), one for the Home Screen widget (`/api/widgets` and the actions below it). They are never written to the App Group files. Sign-out and removal clear the shared session, and in-flight cookie reads cannot restore it.
 - **Sign Out** (Settings) clears that Space's website data (cookies, storage, caches), the saved catalogue, local icon cache and the open pages. Removing a Space also deletes its data store. A catalogue request still on its way when either happens is dropped when it answers.
 - **Expiry** shows as the same sign-in card, with the last catalogue still on show; the app never retries a write on its own.
 - **A write names its origin.** The two routes that set a model (`PATCH /api/panel/tasks/:id/model`, `/api/panel/apps/:app/model`) take a write from the panel's own origin only, so no other site's page can make one with the operator's cookie. `SpaceAPI` sends `Origin: <the Space>` on every request with a body: the app is a client of that origin holding its session, not a page of another site. The server rule is unchanged.
@@ -385,6 +387,56 @@ edge at the status bar. Search uses an untinted regular glass capsule on iOS 26+
 existing query, Clear action, and keyboard-dismissal behavior preserved.
 
 
+## Home Screen widgets
+
+Touch and hold the Home Screen → **Edit** → **Add Widget** → **ai-space**, in small, medium or large. Which
+widget it shows is its one setting (touch and hold it → **Edit Widget**): every widget of `kind: items` of every
+saved Space, under the Space's name. The shell leads there from a widget's card: on its page `<html>` carries
+`data-client-widgets="1"`, and `aispace://widget?id=<widget id>` opens a sheet with the widget as it will look in
+each size, the steps, and whether it is placed already. iOS lets no app place a widget itself. The first one that
+is added after that starts with the sheet's widget; iOS keeps that default for later ones, so the steps end with
+how to pick.
+
+**What it shows.** The first view of `views`, else `blocks`, else `items` ([app-spec.md#widgets](../../docs/app-spec.md#widgets)).
+Small has the first block, medium up to three rows beside it, large up to eight below it; where all lines are of
+one weight (states, checks, list entries) they stand as rows in every size, two or three in small. Fewer are drawn
+where they do not fit at the reader's text size, and "+2" says how many are missing. A value the app could not
+obtain reads "No data". The card's own controls (`input`, and a `button` of the card) are in the app only.
+
+**When it is read.** A widget asks iOS for a turn every 30 minutes, which iOS grants as it sees fit, and is drawn
+again after a touch on it, when the app has read its catalogue, when the app is left, and on signing in or out.
+There is no push. One `GET /api/widgets` serves all placed widgets of a Space, and an answer younger than five
+minutes, the app's own included, is used without asking again. Data counts as old from `asOf` + `staleAfterMs`,
+else an hour after it was read; then its time stands beside it ("As of 14:05"). While the Space does not answer, or
+the widget's app fails, the last content stays with that time. A sign-in that ran out, a device the computer no
+longer knows, a removed Space and a widget that is gone are each said in a sentence, and a tap opens the app.
+
+**Touches.** A check, and a button that asks nothing first, are sent by the extension itself (`POST
+/api/widgets/:app/:name/action`), without opening the app. A second touch on the same one while it is on its way is
+dropped, and so is one on a picture that is no longer true: a check ticked meanwhile (`"done": true`) would otherwise
+be unticked. Touches on other rows go one after the other. The answer's widget is what is drawn next; a failure leaves
+it as it was, with a word about it for five minutes. When no answer came, the Space is asked what is true before
+anything is drawn. A button with `confirm` opens the app, and a peer's widgets have no controls. Anywhere else, a tap
+opens the widget's conversation, its app, or its place in the shell, in the Space it belongs to (`&space=<saved
+Space>`). On medium and large a row with a page of its own opens that page: the link carries only a mark of the
+address, which the app looks up in the widget's own data and opens by its usual rules, http and https alone.
+
+**Where things are.** `Core/PhoneWidget.swift` has the rules, `Core/PhoneWidgetStore.swift` the content (one file
+for each Space in the App Group, no sign-in in it, removed on sign-out and with the Space),
+`Live/PhoneWidgetReader.swift` the reading and the touches, `Live/PhoneWidgetIntent.swift` the setting,
+`Live/PhoneWidgets.swift` the app's side, `Views/PhoneWidgetView.swift` the drawing, which
+`Views/PlaceWidgetSheet.swift` shows too. The sign-in is the one of the share extension (`Live/ShareAccess.swift`):
+open ai-space once after installing so that it can be shared.
+
+Checked on 2027-01-01 in an iPhone 17 Simulator (iOS 27, Xcode 27), on the Home Screen itself, driven by an
+XCUITest that is not in the repository, against an isolated Server behind a stand-in for an access layer (a
+redirect until its cookie is there): adding and picking, the three sizes in light and dark, English and Chinese
+and at a large text size, old data, a check and a button, a failed and an unsent one, two checks in a row, the
+taps, signing out and in again. The extension stayed under 20 MB with 15 widgets placed. In the Simulator a widget
+that was just touched is painted anew only at the next touch or swipe; a bare test widget does the same there. Not
+checked: a real device, real Cloudflare Access, the built-in sign-in, a paired Space over the relay (its cookie
+only in the Keychain test), an iPad, and the tinted Home Screen.
+
 ## System image sharing
 
 Screenshot in another app → system Share → **ai-space** → preview, choose a saved Space and
@@ -406,14 +458,15 @@ limited to 40 MiB. PNG/JPEG bytes under the existing capture upload limit are pr
 formats or larger images are converted to JPEG with a bounded resolution. Previews are decoded
 at bounded sizes for the extension's memory budget. Text is capped at 4,000 characters.
 
-### Signing the extension
+### Signing the extensions
 
-Both `AISpace` and `ShareExtension` need the same development team. The bundle IDs are
-`dev.ai-space.ios` and `dev.ai-space.ios.share`. Enable App Groups for both identifiers, assign
-`group.dev.ai-space.ios` to both, and regenerate their profiles. The targets also share the
+`AISpace`, `ShareExtension` and `WidgetExtension` need the same development team. The bundle IDs are
+`dev.ai-space.ios`, `dev.ai-space.ios.share` and `dev.ai-space.ios.widgets`. Enable App Groups for all three, assign
+`group.dev.ai-space.ios` to them, and regenerate their profiles. The targets also share the
 Keychain access group `$(AppIdentifierPrefix)dev.ai-space.ios.share`. Do not replace the team
-prefix with an unprefixed string. `bun run ios:xcode` generates and embeds the extension.
-The ad-hoc Catalyst build does not package the extension or have these sharing entitlements.
+prefix with an unprefixed string. `bun run ios:xcode` generates and embeds the extensions.
+The ad-hoc Catalyst build packages neither extension and has none of these sharing entitlements. A free
+team may register ten App IDs a week; each extension is one.
 
 With the developer account signed in to Xcode, and `bun run ios:xcode` run first to generate the project. The team id is per machine and stays out of the repository: put `DEVELOPMENT_TEAM = <your-team-id>` in `mobile/ios/Config/Local.xcconfig` (git-ignored, included by `Config/Signing.xcconfig`), and both Xcode and `xcodebuild` pick it up, so `bun run ios:xcode` no longer loses it. Passing `DEVELOPMENT_TEAM=` on the command line, as below, works as well.
 
