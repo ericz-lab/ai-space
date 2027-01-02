@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the system's picker shows: an example, in the phone's language (Android 12 and later). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_ground"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        style="@style/WidgetText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:text="@string/home_widget_sample_title"
+        android:textColor="@color/widget_secondary"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:layout_weight="2"
+            android:orientation="vertical">
+
+            <TextView
+                style="@style/WidgetText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/home_widget_sample_label"
+                android:textColor="@color/widget_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                style="@style/WidgetText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/home_widget_sample_value"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="3"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="5dp">
+
+                <ImageView
+                    android:layout_width="34dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:paddingEnd="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/widget_check_on" />
+
+                <TextView
+                    style="@style/WidgetText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/home_widget_sample_1"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="5dp">
+
+                <ImageView
+                    android:layout_width="34dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:paddingEnd="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/widget_check_off" />
+
+                <TextView
+                    style="@style/WidgetText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/home_widget_sample_2"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="5dp">
+
+                <ImageView
+                    android:layout_width="34dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:paddingEnd="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/widget_check_off" />
+
+                <TextView
+                    style="@style/WidgetText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/home_widget_sample_3"
+                    android:textSize="15sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

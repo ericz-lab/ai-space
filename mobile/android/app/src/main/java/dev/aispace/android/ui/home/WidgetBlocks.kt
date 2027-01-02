@@ -281,12 +281,12 @@ private fun readout(block: WidgetBlock, point: WidgetBlock.Point?): Pair<String?
 @Composable
 private fun CheckControl(a: WidgetAction, ctx: BlockCtx, size: Dp) {
     val t = AiTheme.tokens
-    val on = a.id in ctx.ticked
+    val on = a.done != (a.id in ctx.ticked)
     val label = a.label.text()
-    val enabled = ctx.actLive && (ctx.busy == null || on)
+    val enabled = ctx.actLive && (ctx.busy == null || a.id in ctx.ticked)
     Box(
         Modifier.size(size + 12.dp).clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Checkbox) { if (!on) ctx.onAction(a) }
+            .clickable(enabled = enabled, role = Role.Checkbox) { if (a.id !in ctx.ticked) ctx.onAction(a) }
             .semantics { contentDescription = label; toggleableState = if (on) ToggleableState.On else ToggleableState.Off },
         contentAlignment = Alignment.Center,
     ) {
@@ -381,7 +381,7 @@ internal fun BlockHero(block: WidgetBlock, ctx: BlockCtx = BlockCtx.Inert, mark:
     val value = if (read != null) read.first else block.shown()
     val tone = block.effectiveTone
     val check = block.action?.takeIf { ctx.acts && it.kind == WidgetAction.Kind.check }
-    val done = check != null && check.id in ctx.ticked
+    val done = check != null && check.done != (check.id in ctx.ticked)
     Column(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -449,7 +449,7 @@ internal fun BlockRow(block: WidgetBlock, ctx: BlockCtx = BlockCtx.Inert, mark: 
     val tone = block.effectiveTone
     val toned = (block.type == WidgetBlock.Kind.gauge || block.type == WidgetBlock.Kind.metric) && tone != null && tone != BlockTone.neutral
     val check = block.action?.takeIf { ctx.acts && it.kind == WidgetAction.Kind.check }
-    val done = check != null && check.id in ctx.ticked
+    val done = check != null && check.done != (check.id in ctx.ticked)
     Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (check != null) {

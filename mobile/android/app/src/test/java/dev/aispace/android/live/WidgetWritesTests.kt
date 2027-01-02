@@ -64,6 +64,22 @@ class WidgetWritesTests {
         assertEquals(2, l.catalogue.value!!.widgets.size)
     }
 
+    @Test fun aCheckSaysWhatItIsToBecome() = runBlocking {
+        val l = loader(this)
+        val card = dev.aispace.android.core.CatalogWidget.from(JSONObject(
+            """{"id":"space/made-1","app":"space","name":"made-1","title":"T","kind":"items","ok":true,"blocks":[
+                {"type":"status","label":"Milk","value":"today","action":{"id":"milk","kind":"check","label":"Done","done":true}},
+                {"type":"status","label":"Bread","value":"today","action":{"id":"bread","kind":"check","label":"Done"}},
+                {"type":"status","label":"Job","value":"today","action":{"id":"run","kind":"button","label":"Run"}}]}""",
+        ))!!
+        val sent = listOf("milk", "bread", "run").map { id ->
+            server.enqueue(MockResponse().setBody("{}"))
+            l.postWidget(card, "action", id)
+            JSONObject(server.takeRequest().body.readUtf8()).opt("done")
+        }
+        assertEquals(listOf(false, true, null), sent)
+    }
+
     @Test fun aRefusedActionSaysWhyAndLeavesTheCard() = runBlocking {
         val l = loader(this)
         l.refresh()

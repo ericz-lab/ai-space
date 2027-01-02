@@ -118,6 +118,7 @@ fun RootView(model: AppModel) {
                 ConnectView(model, isFirst = false, modifier = Modifier.heightIn(min = 560.dp))
             }
         }
+        model.addingWidget?.let { WidgetAddingSheet(it, close = { model.addingWidget = null }) }
         SystemBars(model)
     }
 }

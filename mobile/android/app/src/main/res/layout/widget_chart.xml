@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One drawing in up to six layers, a layer for each colour: the pictures hold no colour, so light and dark change without drawing again. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <ImageView
+        android:id="@+id/widget_ink_track"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_track"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_ink_accent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_accent"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_ink_positive"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_fill_positive"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_ink_negative"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_fill_negative"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_ink_warning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_fill_warning"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/widget_ink_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_text"
+        android:tintMode="src_in"
+        android:visibility="gone" />
+</FrameLayout>

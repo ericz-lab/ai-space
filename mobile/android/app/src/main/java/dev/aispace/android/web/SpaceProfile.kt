@@ -159,6 +159,8 @@ class SpaceProfile(context: Context, val id: UUID) {
         @MainThread
         fun warmUp() = warmUpNow()
 
+        suspend fun awaitReady() = ready.await()
+
         @MainThread
         private fun warmUpNow() {
             if (ready.isCompleted) return

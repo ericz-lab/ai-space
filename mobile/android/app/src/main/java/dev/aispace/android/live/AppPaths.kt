@@ -37,6 +37,9 @@ object AppPaths {
     /** The keys of a Space's running shells (TerminalStore): the system leaves this directory out of every backup and transfer. */
     fun terminals(id: UUID): File = File(File(kept, "terminals"), id.toString().uppercase() + ".json")
 
+    /** What the widgets on the home screen show ([dev.aispace.android.core.PhoneWidgetStore]): left out of every backup too. */
+    val widgets: File get() = File(kept, "widgets")
+
     /** The themes' artwork as it was last drawn for a Space (BackdropStore). */
     fun backdrops(id: UUID): File = File(File(cache, "backdrops"), id.toString().uppercase())
 }
