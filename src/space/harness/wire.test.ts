@@ -140,6 +140,13 @@ describe("Responses", () => {
     expect((claude.sent[1]!.body.messages as Message[])[1]!.content).toEqual([{ type: "thinking", thinking: "Look\n\nfirst", signature: "" }, { type: "text", text: "Hi." }]);
   });
 
+  test("the whole at the end names an item at another place than its pieces did: it is there once", async () => {
+    const c = call("c1", '{"path":"/a"}');
+    const events = streamed([message("Hi."), c]);
+    (events.at(-1)!.response as Json).output = [c];
+    expect((await client("responses", [sse(events)]).model.answer(request())).content.map((b) => b.type)).toEqual(["text", "tool_use"]);
+  });
+
   test("a vendor that only says the whole at the end, or answers one JSON", async () => {
     const output = [reasoning("rs_1", "S"), message("Hi."), call("c1", '{"path":"/a"}')];
     const { model } = client("responses", [sse([{ type: "response.completed", response: { id: "r", model: "m", status: "completed", output, usage } }]), json({ id: "r", model: "m", status: "completed", output, usage })]);
@@ -287,6 +294,18 @@ describe("Chat Completions", () => {
     expect(await calls(piece(0, "a", "Read", '{"path":"/a"}'), piece(0, "b", "Write", '{"path":'), piece(0, "b", "Write", '"/b"}'))).toMatchObject(two);
     expect(await calls(piece(undefined, "a", "Read", '{"path":'), piece(undefined, undefined, undefined, '"/a"}'), piece(undefined, "b", "Write", { path: "/b" }))).toMatchObject(two);
     expect(await calls(piece(0, "a", undefined, '{"path":'), piece(0, undefined, "Read", '"/a"}'))).toMatchObject(two.slice(0, 1));
+    // No ids at all, and one number: another name, or the same one after a whole input.
+    const bare = (await calls(piece(0, "", "Read", '{"path":"/a"}'), piece(0, "", "Write", '{"path":"/b"}'), piece(0, "", "Write", '{"path":"/c"}'))) as Extract<Block, { type: "tool_use" }>[];
+    expect(bare.map((c) => [c.name, c.input])).toEqual([["Read", { path: "/a" }], ["Write", { path: "/b" }], ["Write", { path: "/c" }]]);
+    expect(new Set(bare.map((c) => c.id)).size).toBe(3);
+    // And one whose name is said with every piece.
+    expect(await calls(piece(0, "", "Read", '{"path":'), piece(0, "", "Read", '"/a"}'), piece(0, "", "Read", ""))).toMatchObject([{ input: { path: "/a" } }]);
+  });
+
+  test("the whole answer once more in the last chunk is not said twice", async () => {
+    const last = { id: "x", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "Hello world", tool_calls: [{ id: "c1", type: "function", function: { name: "Read", arguments: "{}" } }] }, finish_reason: "tool_calls" }] };
+    const { model } = client("chat", [sse([chunk({ role: "assistant", content: "" }), chunk({ content: "Hello " }), chunk({ content: "world" }), chunk(piece(0, "c1", "Read", "{}")), last, "[DONE]"]), sse([chunk({ role: "assistant", content: "" }), last, "[DONE]"])]);
+    for (let i = 0; i < 2; i++) expect((await model.answer(request(KIMI))).content).toEqual([{ type: "text", text: "Hello world" }, { type: "tool_use", id: "c1", name: "Read", input: {} }]);
   });
 
   test("how it ended: without [DONE], without a reason, cut, filtered, with an error, broken off, as one JSON", async () => {
@@ -321,6 +340,62 @@ describe("Chat Completions", () => {
     await hates.model.answer(request({ ...KIMI, messages: [user("hello"), assistant(first.content), user("go on")] }));
     expect((hates.sent[0]!.body.messages as Json[])[2]).toMatchObject({ reasoning_content: "Hm" });
     expect((hates.sent[1]!.body.messages as Json[])[2]).toEqual({ role: "assistant", content: "Hi." });
+  });
+
+  test("the limits as Groq, vLLM and OpenRouter say them", async () => {
+    const ok = () => sse([chunk({ content: "ok" }, "stop"), "[DONE]"]);
+    const asked = async (said: string, status = 400) => {
+      const { model, sent } = client("chat", [refuse(said, null, status), ok()]);
+      await model.answer(request({ ...KIMI, maxTokens: 32_000 }));
+      return Number(sent[1]!.body.max_tokens);
+    };
+    expect(await asked("`max_tokens` must be less than or equal to `16384`, the maximum value for `max_tokens` is less than the `context_window` for this model")).toBe(16_384);
+    const vllm = await asked("'max_tokens' or 'max_completion_tokens' is too large: 32000. This model's maximum context length is 32768 tokens and your request has 6000 input tokens (32000 > 32768 - 6000).");
+    const router = await asked("This endpoint's maximum context length is 32768 tokens. However, you requested about 38000 tokens (5000 of text input, 1000 of tool input, 32000 in the output). Please reduce the length of either one.");
+    for (const n of [vllm, router]) expect(n > 20_000 && n < 26_768).toBe(true);
+  });
+
+  test("refusals in a list or an object are read: FastAPI's, Mistral's, Gemini's", async () => {
+    const ok = () => sse([chunk({ content: "ok" }, "stop"), "[DONE]"]);
+    const detail = [{ type: "extra_forbidden", loc: ["body", "stream_options"], msg: "Extra inputs are not permitted" }];
+    for (const body of [{ detail }, { object: "error", message: { detail }, type: "invalid_request_error" }]) {
+      const { model, sent } = client("chat", [json(body, 422), ok()]);
+      await model.answer(request(KIMI));
+      expect(sent[1]!.body.stream_options).toBeUndefined();
+    }
+    const gemini = client("chat", [json([{ error: { code: 400, message: "The model is not for chat.", status: "INVALID_ARGUMENT" } }], 400)]);
+    expect((await failure(gemini.model.answer(request(KIMI)))).message).toBe("The model is not for chat. (HTTP 400)");
+  });
+
+  test("what Groq says of a call written wrongly is tried again; more than a minute's tokens is no full context", async () => {
+    const wrong = client("chat", [refuse("Failed to call a function. Please adjust your prompt.", "tool_use_failed"), sse([chunk({ content: "ok" }, "stop"), "[DONE]"])]);
+    expect((await wrong.model.answer(request(KIMI))).content).toMatchObject([{ text: "ok" }]);
+    const tpm = await failure(client("chat", [refuse("Request too large for model `x` on tokens per minute (TPM): Limit 8000, Requested 41000", "rate_limit_exceeded", 413)]).model.answer(request(KIMI)));
+    expect(tpm.kind).toBe("bad_request");
+    expect(tpm.message).toContain("Limit 8000");
+  });
+
+  test("Mistral's ids of nine letters, in the calls and their results; Gemini's tool by its own number", async () => {
+    const ok = () => sse([chunk({ content: "ok" }, "stop"), "[DONE]"]);
+    const mistral = client("chat", [refuse("Tool call id was toolu_01 but must be a-z, A-Z, 0-9, with a length of 9."), ok()]);
+    const again = [assistant([{ type: "tool_use", id: "toolu_01", name: "Read", input: {} }]), user(result("toolu_01", "x"))];
+    await mistral.model.answer(request({ model: "mi/mistral-large", messages: [user("hello"), ...again, ...again] }));
+    const messages = mistral.sent[1]!.body.messages as Json[];
+    const ids = messages.flatMap((m) => ((m.tool_calls as Json[]) ?? []).map((c) => c.id as string));
+    expect(ids.every((id) => /^[a-zA-Z0-9]{9}$/.test(id)) && ids[0] !== ids[1]).toBe(true);
+    expect(messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id as string)).toEqual(ids);
+
+    const gemini = client("chat", [refuse("* GenerateContentRequest.tools[0].function_declarations[1].parameters.properties[q].items: missing field."), ok()]);
+    await gemini.model.answer(request({ model: "gemini/gemini-4-pro", tools: [tool("Read"), tool("mcp__x__y")] }));
+    expect((gemini.sent[1]!.body.tools as Json[]).length).toBe(1);
+  });
+
+  test("a text model that wants each content as a string: the pictures go", async () => {
+    for (const said of ["messages[1].content must be a string", "'messages.1' : for 'role:user' the following must be satisfied[('messages.1.content' : value must be a string)]"]) {
+      const { model, sent } = client("chat", [refuse(said), sse([chunk({ content: "ok" }, "stop"), "[DONE]"])]);
+      await model.answer(request({ ...KIMI, messages: [user("hello", picture)] }));
+      expect((sent[1]!.body.messages as Json[])[1]!.content).toBeString();
+    }
   });
 
   test("a model that sees no pictures, and a call id too long for OpenAI", async () => {

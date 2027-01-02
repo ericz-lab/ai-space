@@ -80,12 +80,20 @@ function given(content: Fields[]): Fields[] {
 
 // ---------------------------------------------------------------- the answer
 
+function isWhole(json: string): boolean {
+  try {
+    JSON.parse(json);
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Thinking that a model writes into its text, before the answer. */
 const OPENS = ["<think>", "<thinking>", "<thought>"];
 const FIELDS = ["reasoning_content", "reasoning", "reasoning_text"];
 const STOPS: Record<string, ModelAnswer["stopReason"]> = { length: "max_tokens", max_tokens: "max_tokens", content_filter: "refusal", sensitive: "refusal", tool_calls: "tool_use", function_call: "tool_use", stop: "end_turn" };
 
-type Call = { id: string; name: string; /** What came before its name did. */ held: string; index: number | null; extra: unknown };
+type Call = { id: string; name: string; /** Its arguments until now. */ input: string; index: number | null; extra: unknown };
 
 function reader(model: string): WireReader {
   const out = new AnswerEvents();
@@ -102,6 +110,8 @@ function reader(model: string): WireReader {
   let tail = "";
   let finish: string | null = null;
   let usage: unknown;
+  /** Something of the answer came in a piece. */
+  let came = false;
 
   const closeText = () => {
     if (text !== null) out.close(text);
@@ -171,22 +181,24 @@ function reader(model: string): WireReader {
     let open = n === undefined ? (id ? calls.find((c) => c.id === id) : name ? undefined : calls.at(-1)) : numbered.get(n);
     // Some give every call the same number: another id together with a name begins the next one.
     if (open && id && name && open.id && id !== open.id) open = undefined;
+    // Without ids: another name, or the same one again with an input after a whole one.
+    if (open?.name && name && !(id && open.id) && (name !== open.name || (fn.arguments && isWhole(open.input)))) open = undefined;
     if (!open) {
-      calls.push((open = { id, name: "", held: "", index: null, extra: undefined }));
+      calls.push((open = { id, name: "", input: "", index: null, extra: undefined }));
       if (n !== undefined) numbered.set(n, open);
     }
     open.id ||= id;
     open.extra ??= raw.extra_content;
     open.name ||= name;
     const input = typeof fn.arguments === "string" ? fn.arguments : isFields(fn.arguments) ? JSON.stringify(fn.arguments) : "";
+    open.input += input;
     if (open.index === null) {
-      open.held += input;
       if (!open.name) return;
       settle();
       closeText();
       closeThinking();
       open.index = out.open({ type: "tool_use", id: open.id, name: open.name, input: {} });
-      out.input(open.index, open.held);
+      out.input(open.index, open.input);
     } else out.input(open.index, input);
   };
 
@@ -229,8 +241,11 @@ function reader(model: string): WireReader {
     // Kimi counts inside the choice.
     usage = chunk.usage ?? choice?.usage ?? usage;
     if (!choice) return;
-    const d = fieldsOrNull(choice.delta) ?? fieldsOrNull(choice.message);
+    const d = fieldsOrNull(choice.delta);
     if (d) delta(d);
+    // The whole answer instead of a piece: all there is, or, after the pieces, the same once more.
+    else if (!came) delta(fieldsOrNull(choice.message) ?? {});
+    came ||= Object.entries(d ?? {}).some(([k, v]) => k !== "role" && v);
     if (typeof choice.finish_reason !== "string" || !choice.finish_reason) return;
     finish = finish === "content_filter" ? finish : choice.finish_reason;
     if (/error/.test(finish)) out.error(choice.error ?? chunk.error, `the answer ended with ${finish}`);

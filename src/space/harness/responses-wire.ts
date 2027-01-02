@@ -152,7 +152,8 @@ function reader(model: string): WireReader {
   const over = (response: Fields, status: unknown) => {
     out.start(response.id, response.model);
     if (status === "failed" || status === "cancelled") return out.error(response.error, `the answer was ${String(status)}`);
-    if (Array.isArray(response.output)) response.output.forEach((item, output_index) => {
+    // All of it once more, and not always at the same places: only for a vendor whose stream did not end its items.
+    if (Array.isArray(response.output) && ![...items.values()].some((i) => i.done)) response.output.forEach((item, output_index) => {
       const f = fieldsOrNull(item);
       if (f) finish({ output_index }, f);
     });

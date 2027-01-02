@@ -258,6 +258,8 @@ type Refusals = { all: number; pictures: number };
 
 /** What a model's refusals taught about it. */
 type Learnt = Taught & {
+  /** Mistral takes call ids of nine letters and digits alone. */
+  nineIds?: boolean;
   maxTokens?: number;
   /** Its vendor counts the answer's room into this window. `scale`: its count of an input for each token of our estimate. */
   shared?: { window: number; scale: number };
@@ -339,7 +341,7 @@ function wellFormed(value: unknown): unknown {
 /** The API takes letters, digits, `_` and `-` in the names and ids of calls. */
 const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
 /** OpenAI takes ids of 64 characters, and some vendors give longer ones. */
-const shortId = (s: string): string => (s.length <= 64 ? s : `${s.slice(0, 47)}_${new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 16)}`);
+const shortId = (s: string, known: Learnt): string => known.nineIds ? (/^[a-zA-Z0-9]{9}$/.test(s) ? s : new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 9)) : (s.length <= 64 ? s : `${s.slice(0, 47)}_${new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 16)}`);
 
 /**
  * The conversation as this model takes it. What a vendor would refuse (half a character, a tool name or call id with
@@ -371,10 +373,11 @@ function wireMessages({ messages, model, api }: Asked, known: Learnt): WireMessa
   const taken = new Set<string>();
   /** The ids of the last answer's calls, for the results that follow it: some vendors begin again with `call_0` in every answer. */
   let ids = new Map<string, string>();
+  const wireId = (id: string): string => (other ? shortId(id.toWellFormed(), known) : plainWord(id));
   const newId = (id: string): string => {
-    const wanted = (other ? shortId(id.toWellFormed()) : plainWord(id)) || "call";
+    const wanted = wireId(id) || "call";
     let free = wanted;
-    for (let n = 2; taken.has(free); n++) free = `${wanted}_${n}`;
+    for (let n = 2; taken.has(free); n++) free = known.nineIds ? wireId(`${id}_${n}`) : `${wanted}_${n}`;
     taken.add(free);
     ids.set(id, free);
     return free;
@@ -409,7 +412,7 @@ function wireMessages({ messages, model, api }: Asked, known: Learnt): WireMessa
         // Claude refuses a result that has the flag and a picture.
         const flagged = block.is_error && !(typeof content !== "string" && content.some((b) => b.type === "image"));
         const said = block.is_error && !(isClaude && flagged) ? saidAsError(content) : content;
-        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? (other ? shortId(block.tool_use_id) : plainWord(block.tool_use_id)), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
+        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? wireId(block.tool_use_id), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
       }
     }
   };
@@ -440,6 +443,8 @@ function saidAsError(content: string | Fields[]): string | Fields[] {
 /** The model takes no pictures at all, unlike "does not support image format bmp". */
 const TAKES_NO_IMAGES =
   /unknown variant .?image|expected .{0,16}\btext\b|(?:not|n't) support (?:any )?(?:images?|vision|multimodal|pictures?)(?:[ _-](?:inputs?|urls?|content))?(?![\w/]|.{0,3}(?:format|type|media|larger|bigger|over|above|of) )|(?:images|vision|multimodal|image[ _-](?:inputs?|urls?|content)) (?:is|are) (?:not|only) supported|that support image|not a (?:vision|multimodal)|at most 0 image|text[- ]only|不支持.{0,6}(?:图片|图像|视觉|多模态)(?!.{0,4}(?:格式|类型|大小|尺寸))/i;
+/** A text model behind Chat Completions, where a content with a picture is a list. */
+const WANTS_TEXT = /\bcontent\b.{0,20}must be a string/i;
 /** They are too many, or too many to be this large. */
 const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maximum of|up to|more than|limit of) (\d+) (?:images?|pictures?)\b|(?:number|count) of (?:images|pictures)|(?:图片|图像).{0,3}数量/i;
 /** "messages.8.content.1.image.source", "messages.2.content.0.tool_result.content.1.image.source". */
@@ -451,7 +456,7 @@ function dropImages(said: string, request: Asked, known: Learnt, before: Refusal
   const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
   const all = byMessage.flat();
   if (!all.length) return false;
-  if (TAKES_NO_IMAGES.test(said)) {
+  if (TAKES_NO_IMAGES.test(said) || (request.api === "chat" && WANTS_TEXT.test(said))) {
     known.noImages = true;
     return true;
   }
@@ -484,10 +489,12 @@ function adapt(failure: Refusal, request: Asked, known: Learnt, before: Refusals
   const sentMax = outputLimit(request, known);
 
   // "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000"; "maximum context length is 131072
-  // tokens. However, you requested 140000 tokens (100000 in the messages, 40000 in the completion)".
+  // tokens. However, you requested 140000 tokens (100000 in the messages, 40000 in the completion)"; vLLM: "… and your
+  // request has 6000 input tokens"; OpenRouter: "(5000 of text input, 900 of tool input, 32000 in the output)".
   const sum = /(\d+)\s*\+\s*(\d+)\s*>\s*(\d+)/.exec(said);
-  const parts = /maximum context length is (\d+)[\s\S]*?\((\d+) in the messages[\s\S]*?(\d+) in the completion/i.exec(said);
-  const fit = sum ? { window: Number(sum[3]), input: Number(sum[1]) } : parts ? { window: Number(parts[1]), input: Number(parts[2]) } : null;
+  const window = /maximum context length is (\d+)/i.exec(said);
+  const input = [...said.matchAll(/(\d+) (?:in the messages|input tokens|of \w+ input)/gi)].reduce((n, m) => n + Number(m[1]), 0);
+  const fit = sum ? { window: Number(sum[3]), input: Number(sum[1]) } : window && input ? { window: Number(window[1]), input } : null;
   if (fit) {
     const room = fit.window - fit.input - 1000;
     if (room < 4096 || room >= sentMax) return false;
@@ -497,19 +504,26 @@ function adapt(failure: Refusal, request: Asked, known: Learnt, before: Refusals
   if (failure.kind === "overflow") return false;
 
   // "max_tokens: 64000 > 32000, which is the maximum allowed"; "the valid range of max_tokens is [1, 8192]".
-  const most = /max_(?:completion_|output_)?tokens\D{0,20}\d+\s*>\s*(\d+)/i.exec(said) ?? /max_(?:completion_|output_)?tokens[^[]{0,80}\[\s*\d+\s*,\s*(\d+)\s*\]/i.exec(said) ?? /max_(?:completion_|output_)?tokens[\s\S]{0,60}?(?:at most|less than or equal to|<=|maximum(?: value)?(?: is| of)?)\s*(\d+)/i.exec(said);
+  const most = /max_(?:completion_|output_)?tokens\D{0,20}\d+\s*>\s*(\d+)/i.exec(said) ?? /max_(?:completion_|output_)?tokens[^[]{0,80}\[\s*\d+\s*,\s*(\d+)\s*\]/i.exec(said) ?? /max_(?:completion_|output_)?tokens[\s\S]{0,60}?(?:at most|less than or equal to|<=|maximum(?: value)?(?: is| of)?)\s*[`'"]?(\d+)/i.exec(said);
   if (most && Number(most[1]) > 0 && Number(most[1]) < sentMax) {
     known.maxTokens = Number(most[1]);
     return true;
   }
 
   // "tools.3.custom.input_schema: …", "Invalid schema for function 'mcp__x__y': …": somebody else's tool must not end the conversation.
-  const at = /\btools[.[](\d+)/.exec(said);
+  // Gemini has all functions in its one tool.
+  const at = /function_declarations[.[](\d+)/.exec(said) ?? /\btools[.[](\d+)/.exec(said);
   const called = /\bfunction '([^']+)'/.exec(said)?.[1];
   const tool = at ? toolsFor(request, known)[Number(at[1])] : called ? toolsFor(request, known).find((t) => t.name === called) : undefined;
   if (tool?.name.startsWith("mcp__")) {
     known.badTools.add(tool.name);
     note?.(`the model service does not take the tool ${tool.name}, so the agent works without it: ${said}`);
+    return true;
+  }
+
+  // "Tool call id was toolu_01… but must be a-z, A-Z, 0-9, with a length of 9."
+  if (request.api !== "messages" && /call id.{0,100}length of 9\b/i.test(said) && !known.nineIds) {
+    known.nineIds = true;
     return true;
   }
 
@@ -519,7 +533,7 @@ function adapt(failure: Refusal, request: Asked, known: Learnt, before: Refusals
     for (const s of signatures) known.refused.add(s);
   };
   if (request.api !== "messages" && learnApi(said, request.api, request, known, signatures.some(isSealed), forget)) return true;
-  if (/image|\bvision|multimodal|picture|图片|图像/i.test(said) && dropImages(said, request, known, before)) return true;
+  if ((/image|\bvision|multimodal|picture|图片|图像/i.test(said) || (request.api === "chat" && WANTS_TEXT.test(said))) && dropImages(said, request, known, before)) return true;
   if (/thinking|reasoning/i.test(said)) {
     if (/pass(?:ed)? back|must be (?:provided|included)|is missing|expected.{0,20}thinking/i.test(said) && !/signature/i.test(said)) {
       if (known.missing === "off") return false;
@@ -804,10 +818,30 @@ function withoutSecrets(message: string, token: string): string {
   return cleaned.replace(/\bsk-[\w-]{8,}/g, "[key]").replace(/(bearer\s+)[\w.~+/=-]{12,}/gi, "$1[key]");
 }
 
+/** Gemini's OpenAI address puts its error into a list. */
+function refused(body: string): Fields | null {
+  try {
+    const json: unknown = JSON.parse(body);
+    return fieldsOrNull(Array.isArray(json) ? json[0] : json);
+  } catch {
+    return null;
+  }
+}
+
+/** FastAPI (vLLM, Mistral) says what is wrong as a list: `[{ loc: ["body", "stream_options"], msg: "Extra inputs are not permitted" }]`. */
+function wordsIn(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (Array.isArray(v)) return v.map(wordsIn).filter(Boolean).join("; ");
+  const f = fieldsOrNull(v);
+  if (!f) return "";
+  const said = wordsIn(f.msg ?? f.message ?? f.detail);
+  return said && Array.isArray(f.loc) ? `${f.loc.join(".")}: ${said}` : said;
+}
+
 function refusal(status: number | undefined, body: string, headers: Headers, token: string): Refusal {
-  const json = parsed(body);
+  const json = refused(body);
   const error = fieldsOrNull(json?.error) ?? json;
-  const words = [error?.message, json?.message, json?.error, json?.detail].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const words = [error?.message, json?.message, json?.error, json?.detail].map(wordsIn).find((v) => v.trim());
   const page = words ? /^\s*<(?:!doctype|html|head|body)\b/i.test(words) : !json && /^\s*</.test(body);
   const said = withoutSecrets((page ? "" : (words ?? (json ? "" : body))).replace(/\s+/g, " ").trim(), token).slice(0, 600);
   const code = [error?.type, error?.code].filter((v) => typeof v === "string" || typeof v === "number").join(" ");
@@ -823,6 +857,10 @@ function refusal(status: number | undefined, body: string, headers: Headers, tok
 
 function kindOf(status: number | undefined, words: string): ModelErrorKind {
   const failure = classifyFailure(words).kind;
+  // Groq's word for a call that its model wrote wrongly: another try often has it right.
+  if (/tool_use_failed/.test(words)) return "other";
+  // Larger than what the account may send in a minute: neither a shorter wait nor the context's end.
+  if (status === 413 && /tokens per minute|\bTPM\b/i.test(words)) return "bad_request";
   if (status === 413 || (status !== 429 && failure !== "rate" && (tooLong(words) || OVERFLOW.test(words)))) return "overflow";
   if (status === 402 || failure === "credit" || failure === "quota") return "quota";
   // New API's words for a model none of its channels has, which come as a 503.
