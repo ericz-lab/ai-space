@@ -33,18 +33,28 @@ struct PhoneWidgetRulesTests {
         #expect(PhoneWidgetRules.isList(items))
     }
 
-    @Test func onlyCountsThatMayFitAreTried() {
-        func counts(_ size: PhoneWidgetSize, _ n: Int, _ isList: Bool, _ height: Double, _ line: Double = 18) -> [Int] {
-            PhoneWidgetRules.counts(size, of: n, isList: isList, height: height, line: line)
+    @Test func onlyCountsThatMayFitAreTried() throws {
+        func lines(_ types: String...) throws -> [PhoneWidgetLine] {
+            let blocks = types.map { #"{"type":"\#($0)","label":"L","value":1,"max":2,"points":[{"t":"2026-03-10T11:00:00Z","v":1}]}"# }
+            return try PhoneWidgetRules.lines(widget(#"{"id":"a/w","app":"a","name":"w","title":"T","blocks":[\#(blocks.joined(separator: ","))]}"#))
         }
+        func counts(_ size: PhoneWidgetSize, _ lines: [PhoneWidgetLine], _ height: Double) -> [Int] {
+            PhoneWidgetRules.counts(size, of: lines, isList: PhoneWidgetRules.isList(lines), height: height, line: 18)
+        }
+        let list = (0..<24).map { PhoneWidgetLine.item(.init(text: "\($0)")) }
         // Eleven lines stand in a large one of 330 points, four in a medium one of 130, and a taller place has more.
-        #expect(counts(.large, 24, true, 330).contains(11) && counts(.large, 24, true, 330).count == 4)
-        #expect(counts(.medium, 24, true, 130).contains(4))
-        #expect(counts(.large, 24, true, 700).first == 20)
-        #expect(counts(.large, 3, true, 330) == [3, 2, 1])
-        // Rows of a card differ in height: each count down to the first block alone.
-        #expect(counts(.large, 7, false, 330) == [7, 6, 5, 4, 3, 2, 1])
-        #expect(counts(.small, 1, false, 130) == [1] && counts(.large, 24, true, 10) == [1])
+        #expect(counts(.large, list, 330).contains(11) && counts(.large, list, 330).count == 4)
+        #expect(counts(.medium, list, 130).contains(4))
+        #expect(counts(.large, list, 700).first == 20)
+        #expect(counts(.large, Array(list.prefix(3)), 330) == [3, 2, 1])
+        #expect(counts(.small, Array(list.prefix(1)), 130) == [1] && counts(.large, list, 10) == [1])
+        // Rows of a card differ in height: a chart takes more than words, and is heavier to try.
+        let trends = try lines("trend", "trend", "trend", "trend", "trend", "trend", "trend", "trend", "trend", "trend", "trend", "trend")
+        #expect(counts(.large, trends, 330) == [5, 4, 3, 2, 1])
+        let numbers = try lines("metric", "metric", "metric", "metric", "metric", "metric", "metric", "metric", "metric", "metric", "metric", "metric")
+        #expect(counts(.large, numbers, 330) == [11, 10, 9, 8, 7])
+        #expect(counts(.medium, numbers, 130) == [6, 5, 4, 3, 2])
+        #expect(try counts(.large, lines("metric", "progress", "trend", "gauge", "metric"), 330) == [5, 4, 3, 2, 1])
     }
 
     @Test func dataIsOldByItsOwnWordElseAnHourAfterItWasRead() throws {

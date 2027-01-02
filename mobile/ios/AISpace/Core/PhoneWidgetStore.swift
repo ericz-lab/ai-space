@@ -186,18 +186,22 @@ struct PhoneWidgetStore {
 
     // MARK: The file
 
-    private func path(_ space: UUID) -> URL { directory.appendingPathComponent("\(space.uuidString).json") }
+    /// A binary property list: it holds the pieces as they are, where JSON would make each a longer text.
+    private func path(_ space: UUID) -> URL { directory.appendingPathComponent("\(space.uuidString).plist") }
     private var lock: URL { directory.appendingPathComponent("widgets.lock") }
 
     private func file(_ space: UUID) -> File? {
-        (try? Data(contentsOf: path(space))).flatMap { try? JSONDecoder().decode(File.self, from: $0) }
+        // Fifteen places may look in the same moment, and what reading leaves behind would pile up.
+        autoreleasepool { (try? Data(contentsOf: path(space))).flatMap { try? PropertyListDecoder().decode(File.self, from: $0) } }
     }
 
     /// Reads, changes and writes the file while no other process does; nil leaves it as it is.
     private func change(_ space: UUID, _ edit: (File?) throws -> File?) throws {
         try SharedFiles.locked(lock) {
             guard let next = try edit(file(space)) else { return }
-            try SharedFiles.write(JSONEncoder().encode(next), to: path(space))
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            try SharedFiles.write(encoder.encode(next), to: path(space))
         }
     }
 }
@@ -207,7 +211,12 @@ enum JSONPieces {
     /// The elements of the array at `key` of the outermost object, each as it is written; nil when there is none, or
     /// the text ends before it does. Whether an element is good JSON is for its reader to say.
     static func elements(of key: String, in data: Data) -> [Data]? {
-        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [Data]? in
+        // Parts of the same bytes, not copies of them.
+        places(of: key, in: data)?.map { data[(data.startIndex + $0.lowerBound)..<(data.startIndex + $0.upperBound)] }
+    }
+
+    private static func places(of key: String, in data: Data) -> [Range<Int>]? {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [Range<Int>]? in
             let name = Array("\"\(key)\"".utf8)
             var i = 0
             func at(_ c: Character) -> Bool { i < bytes.count && bytes[i] == c.asciiValue }
@@ -256,14 +265,14 @@ enum JSONPieces {
             }
             guard at("[") else { return nil }
             i += 1
-            var out: [Data] = []
+            var out: [Range<Int>] = []
             space()
             if at("]") { return out }
             while true {
                 space()
                 let start = i
                 guard value(), i > start else { return nil }
-                out.append(Data(bytes[start..<i]))
+                out.append(start..<i)
                 space()
                 if at("]") { return out }
                 guard at(",") else { return nil }

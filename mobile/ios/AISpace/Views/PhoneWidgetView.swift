@@ -73,10 +73,10 @@ struct PhoneWidgetView: View {
     private func fitting(_ widget: CatalogWidget, _ lines: [PhoneWidgetLine], old: Date?) -> some View {
         let isList = PhoneWidgetRules.isList(lines)
         // A small one is its first block; only the lines of a list stand in it several together.
-        let most = size == .small && !isList ? 1 : lines.count
+        let shown = size == .small && !isList ? Array(lines.prefix(1)) : lines
         return Room { height, line in
             ViewThatFits(in: .vertical) {
-                ForEach(PhoneWidgetRules.counts(size, of: most, isList: isList, height: height, line: line), id: \.self) { n in
+                ForEach(PhoneWidgetRules.counts(size, of: shown, isList: isList, height: height, line: line), id: \.self) { n in
                     drawing(widget, lines, n, isList: isList, old: old, text: 2, bare: false)
                     if size != .small, n > 1 { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: false) }
                     if size != .small, n > 1, !isList { drawing(widget, lines, n, isList: isList, old: old, text: 1, bare: true) }

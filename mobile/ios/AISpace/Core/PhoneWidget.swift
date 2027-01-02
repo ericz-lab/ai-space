@@ -113,16 +113,40 @@ enum PhoneWidgetRules {
         }
     }
 
-    /// How many lines to try in a height, the most first. Each try is drawn to see whether it fits, and an extension
-    /// has 30 MB for everything: so none that cannot fit, and for a list, whose lines are of one height, only the few
-    /// about the right one.
-    static func counts(_ size: PhoneWidgetSize, of lines: Int, isList: Bool, height: Double, line: Double) -> [Int] {
+    /// How many lines to try in a height, the most first. Each try is drawn to see whether it fits, charts and all, and
+    /// an extension has 30 MB for everything: so none that cannot fit, and only the few below the first that may.
+    /// `line`: the height of one at the reader's type; what is counted here is the least each can take.
+    static func counts(_ size: PhoneWidgetSize, of lines: [PhoneWidgetLine], isList: Bool, height: Double, line: Double) -> [Int] {
         let gap = size == .large ? 9.0 : 5.0
-        // Under the title; in a large one that is no list also under the first block, which counts as a line itself.
-        let free = height - line - gap - (size == .large && !isList ? 2 * line : 0)
-        let fit = Int((free + gap) / (line * 0.88 + gap)) + (size == .medium && !isList ? 1 : 0)
-        let most = max(1, min(size.lines, lines, fit))
-        return Array((isList ? max(1, most - 3) : 1)...most).reversed()
+        var used = line + gap, fit = 0
+        for (i, l) in lines.prefix(size.lines).enumerated() {
+            // The first one leads. In a medium one the others stand beside it.
+            let leads = !isList && i == 0
+            let need = leads ? (size == .large ? lead(l, line) : 0) : line * 0.88 + chart(l, size)
+            if fit > 0, used + need > height { break }
+            used += leads && size != .large ? 0 : need + gap
+            fit = i + 1
+        }
+        let most = max(1, fit)
+        return Array(max(1, most - (isList ? 3 : 4))...most).reversed()
+    }
+
+    /// What a row has under its words.
+    private static func chart(_ line: PhoneWidgetLine, _ size: PhoneWidgetSize) -> Double {
+        guard case .block(let b) = line else { return 0 }
+        switch b.type {
+        case .trend: return size == .large ? 26 : 0
+        case .progress: return 10
+        case .gauge: return 16
+        case .tanks: return 24
+        default: return 0
+        }
+    }
+
+    /// The first block of a large one, without its caption: its name, its value and its chart.
+    private static func lead(_ line: PhoneWidgetLine, _ text: Double) -> Double {
+        guard case .block(let b) = line, b.type != .status else { return text }
+        return b.type == .tanks ? text + 24 : text * 2.7 + chart(line, .large) * 0.7
     }
 
     /// When the data stops counting as new: by its own word, else an hour after it was read.
