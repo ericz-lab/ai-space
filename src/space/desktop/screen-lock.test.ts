@@ -43,7 +43,7 @@ describe("the screen lock over loginctl", () => {
   test("finds this user's graphical session and reads its lock", async () => {
     const l = loginctl({ locked: true });
     const screen = linuxScreenLock({ ...fast, run: l.run });
-    expect(await screen.state()).toEqual({ locked: true });
+    expect(await screen.state()).toEqual({ locked: true, type: "wayland" });
     expect(l.calls).not.toContain(expect.stringContaining("show-session c1"));
   });
 

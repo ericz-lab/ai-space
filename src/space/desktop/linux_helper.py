@@ -5,11 +5,11 @@ capture, the encoders and input injection.
 
 Wayland: an xdg-desktop-portal RemoteDesktop session with a ScreenCast stream in it, so the screen
 and the input belong to one grant; the PipeWire stream is read with `pipewiresrc` on the fd the portal
-hands out, and input goes through the same session's Notify* calls. X11: `ximagesrc`, view only for
-now (input through XTest is a later step). `--source mutter`: the virtual screen of a headless GNOME
-Shell ai-space started (virtual.ts, docs/desktop.md#a-virtual-desktop), through Mutter's own
-RemoteDesktop and ScreenCast D-Bus API (no portal, no dialog); its stream is read from the user's own
-PipeWire by node id, and input goes through Mutter's session.
+hands out, and input goes through the same session's Notify* calls. X11: `ximagesrc`, and input through
+the X server's XTEST (linux_x11.py), which reaches the lock screen too. `--source mutter`: the virtual
+screen of a headless GNOME Shell ai-space started (virtual.ts, docs/desktop.md#a-virtual-desktop),
+through Mutter's own RemoteDesktop and ScreenCast D-Bus API (no portal, no dialog); its stream is read
+from the user's own PipeWire by node id, and input goes through Mutter's session.
 
 One pipeline, two branches after scaling: video (H.264) and pictures (JPEG); the viewer's mode opens
 one valve and closes the other, so changing mode needs no new grant. A `hold` valve before the
@@ -41,11 +41,13 @@ Run by the system Python (PyGObject and GStreamer come from the distribution, ne
 """
 
 import argparse
+import atexit
 import base64
 import json
 import os
 import queue
 import secrets
+import signal
 import struct
 import sys
 import threading
@@ -56,11 +58,12 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gio, GLib, Gst  # noqa: E402
 
-# linux_ax.py and linux_rules.py lie beside this file; the system Python puts this file's directory first on its path
-# unless told not to (PYTHONSAFEPATH), so say it.
+# linux_ax.py, linux_rules.py and linux_x11.py lie beside this file; the system Python puts this file's
+# directory first on its path unless told not to (PYTHONSAFEPATH), so say it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_ax  # noqa: E402
 from linux_rules import CapsLock, Pace, caps_led, x11_size  # noqa: E402
+from linux_x11 import X11Input, screen_box  # noqa: E402
 
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -350,8 +353,8 @@ BUTTONS = ((1, 0x110), (2, 0x111), (4, 0x112))
 
 
 class Input:
-    """The viewer's input onto a `Portal` or a `Mutter` session, through their pointer_to, button, axis,
-    keycode and keysym (each turns them into its own D-Bus signature)."""
+    """The viewer's input onto a `Portal` or a `Mutter` session, or an X server (`X11Input`), through their
+    pointer_to, button, axis, keycode and keysym (each turns them into its own calls)."""
 
     def __init__(self, portal, view_only):
         self.portal = portal
@@ -679,6 +682,8 @@ def main():
     Gst.init(None)
     loop = GLib.MainLoop()
     portal = None
+    xtest = None
+    box = (0, 0)
     wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY")
 
     if a.source == "mutter":
@@ -698,6 +703,20 @@ def main():
             fail("ximagesrc is missing (gstreamer1.0-plugins-good)")
         size = x11_size(source_size(root), os.environ)
         source = "ximagesrc use-damage=false show-pointer=true"
+        seen = screen_box()
+        if seen and (seen[0] + seen[2] > size[0] or seen[1] + seen[3] > size[1]):
+            seen = None  # not within the screen the operator or the server told
+        box = seen or (0, 0, *size)
+        if box[2:] != tuple(size):
+            size = box[2:]
+            source += f" startx={box[0]} starty={box[1]} endx={box[0] + box[2] - 1} endy={box[1] + box[3] - 1}"
+        if not a.view_only:
+            try:
+                xtest = X11Input(box)
+                # XTEST keeps a key down after the process that pressed it: let go on every way out.
+                atexit.register(xtest.close)
+            except OSError as e:
+                print(f"view only: {e}", file=sys.stderr, flush=True)
 
     encoder = a.encoder if a.encoder and Gst.ElementFactory.find(a.encoder) else ""
     width, height = scaled(size, a.max_width)
@@ -781,15 +800,16 @@ def main():
     x11 = portal is None
 
     def ax_screen():
-        # AT-SPI's screen coordinates are the X root window's, which ximagesrc captures whole. On Wayland
+        # AT-SPI's screen coordinates are the X root window's, of which ximagesrc captures `box`. On Wayland
         # (the portal, the virtual screen) they are not the stream's (often window-relative or zero), so
         # no node gets a box there.
         size = snapper.size() if x11 else None
-        return (0, 0, size[0], size[1]) if size else None
+        return (box[0], box[1], size[0], size[1]) if size else None
 
     ax = linux_ax.AxService(linux_ax.AtspiAdapter if ax_ok else None, event, view_only=a.view_only, screen=ax_screen)
 
-    inp = Input(portal, a.view_only) if portal else None
+    target = portal or xtest
+    inp = Input(target, a.view_only) if target else None
     event({"type": "ready", "ax": ax_ok, "snap": True, "watchInput": False, "targetedInput": False, "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
 
     hold = pipe.get_by_name("hold")
@@ -857,6 +877,7 @@ def main():
             portal.close()
         loop.quit()
 
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, quit_all)
     GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, on_stdin)
     loop.run()
 

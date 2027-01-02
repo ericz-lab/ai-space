@@ -25,11 +25,12 @@ const MAC_PROBE = { capture: true, source: "screencapturekit" as const, encoder:
 const quiet = () => {};
 
 /** A screen lock that remembers what was asked of it; never loginctl, whatever machine runs the tests. */
-function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number; canLock?: boolean } = {}) {
+/** `nobody`: no one is logged in at the machine; `type`: someone is, on that display server. */
+function fakeScreen(o: { locked?: boolean; unlockOk?: boolean; unlockMs?: number; canLock?: boolean; nobody?: boolean; type?: "wayland" | "x11" } = {}) {
   const calls: string[] = [];
   let locked = o.locked ?? false;
   const screen: ScreenLock = {
-    state: async () => (calls.push("state"), { locked }),
+    state: async () => (calls.push("state"), o.nobody ? null : { locked, ...(o.type ? { type: o.type } : {}) }),
     unlock: async () => {
       calls.push("unlock");
       if (o.unlockMs) await Bun.sleep(o.unlockMs);
@@ -173,7 +174,7 @@ describe("config and protocol", () => {
     expect(loadDesktopConfig({ SPACE_DESKTOP_STUN: "stun:a,stun:b,stun:c,stun:d,stun:e" }).config.stun).toEqual([]);
   });
 
-  test("the virtual screen: Linux only, its size bounded, unlocking ignored with it", () => {
+  test("the virtual screen: Linux only, its size bounded, unlocking kept for a person's own session", () => {
     expect(loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1", SPACE_DESKTOP_VIRTUAL_SIZE: "2560x1440" }, "linux")).toMatchObject({ config: { virtual: true, virtualSize: { width: 2560, height: 1440 } }, warnings: [] });
     const mac = loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1" }, "darwin");
     expect(mac.config.virtual).toBe(false);
@@ -185,8 +186,8 @@ describe("config and protocol", () => {
     }
     expect(loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL_SIZE: "1280 × 800" }, "linux").config.virtualSize).toEqual({ width: 1280, height: 800 });
     const unlock = loadDesktopConfig({ SPACE_DESKTOP_VIRTUAL: "1", SPACE_DESKTOP_UNLOCK: "1" }, "linux");
-    expect(unlock.config.unlock).toBe(false);
-    expect(unlock.warnings.join()).toContain("SPACE_DESKTOP_UNLOCK is ignored");
+    expect(unlock.config.unlock).toBe(true);
+    expect(unlock.warnings).toEqual([]);
   });
 
   test("the sources a viewer may pick", () => {
@@ -681,10 +682,10 @@ describe("a locked screen, paste and the bitrate", () => {
     }
   });
 
-  test("a virtual screen: brought up before the helper, which captures it through Mutter; no lock read, unlocked or locked", async () => {
+  test("a virtual screen: brought up before the helper, which captures it through Mutter; nothing unlocked or locked", async () => {
     writeFileSync(logFile, "");
-    // A screen lock that would refuse (locked, unlocking on): a virtual screen never asks it.
-    const fake = fakeScreen({ locked: true });
+    // Nobody is logged in at the machine, so there is no lock either, with unlocking on.
+    const fake = fakeScreen({ nobody: true });
     let ensured = 0;
     const virtual = { ensure: async () => (ensured++, { ok: true as const, started: ensured === 1 }) };
     const h = host(logFile, dir, { screen: fake.screen, virtual, probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] }, config: { virtual: true, unlock: true } });
@@ -701,9 +702,74 @@ describe("a locked screen, paste and the bitrate", () => {
       expect(h.service.list()).toHaveLength(1);
       await v.leave();
       await Bun.sleep(50);
-      expect(fake.calls).toEqual([]);
+      expect(fake.calls.filter((c) => c !== "state")).toEqual([]);
     } finally {
       h.stop();
+    }
+  });
+
+  test("a person logged in has their own screen shown instead of the virtual one, as the next session finds it", async () => {
+    writeFileSync(logFile, "");
+    let type: "x11" | "wayland" | undefined = "x11";
+    let ensured = 0;
+    const seats: string[] = [];
+    const h = host(logFile, dir, {
+      screen: { ...UNLOCKED, state: async () => (type ? { locked: false, type } : null) },
+      virtual: { ensure: async () => (ensured++, { ok: true as const, started: true }) },
+      seatEnv: async (t, base) => (seats.push(t), base),
+      probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] },
+      config: { virtual: true },
+    });
+    const source = async () => {
+      const { v } = await h.open();
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      await v.leave();
+      return (logLines(logFile).filter((l) => l.type === "args").pop()!.args as string[]).includes("mutter") ? "virtual" : "own";
+    };
+    try {
+      expect(await j(await fetch(`${h.base}/api/desktop`))).toMatchObject({ enabled: true, source: "x11", locked: false, lockable: true });
+      expect(await source()).toBe("own");
+      type = "wayland";
+      expect(await source()).toBe("own");
+      expect(h.service.status()).toMatchObject({ source: "portal" });
+      expect(ensured).toBe(0);
+      // They logged out.
+      type = undefined;
+      expect(await source()).toBe("virtual");
+      expect(h.service.status()).toMatchObject({ source: "virtual", lockable: false });
+      expect(ensured).toBe(1);
+      expect(seats).toEqual(["x11", "wayland"]);
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("a locked X11 screen is shown for the viewer to type the password, and locked again after", async () => {
+    writeFileSync(logFile, "");
+    const x11 = async (_t: string, base: Record<string, string | undefined>) => base;
+    const fake = fakeScreen({ locked: true, type: "x11" });
+    const h = host(logFile, dir, { screen: fake.screen, seatEnv: x11 });
+    try {
+      expect(await j(await fetch(`${h.base}/api/desktop`))).toMatchObject({ locked: true, unlock: false, lockShown: true });
+      const { v } = await h.open();
+      expect(await v.until(() => v.controls.find((c) => c.type === "ready"), "ready")).toMatchObject({ unlocked: false });
+      expect(fake.calls).not.toContain("unlock");
+      await v.leave();
+      await Bun.sleep(50);
+      expect(fake.calls.filter((c) => c === "lock")).toEqual(["lock"]);
+    } finally {
+      h.stop();
+    }
+    // Nothing can be typed in view only, and Wayland's portal shows no locked screen: refused, as before.
+    for (const o of [{ type: "x11" as const, viewOnly: true }, { type: "wayland" as const, viewOnly: false }]) {
+      const w = host(logFile, dir, { screen: fakeScreen({ locked: true, type: o.type }).screen, seatEnv: x11, config: { viewOnly: o.viewOnly } });
+      try {
+        const { v } = await w.open();
+        expect((await v.closed).reason).toBe("screen locked");
+        expect(w.service.status().lockShown).toBe(false);
+      } finally {
+        w.stop();
+      }
     }
   });
 
@@ -711,7 +777,7 @@ describe("a locked screen, paste and the bitrate", () => {
     writeFileSync(logFile, "");
     const error = "this machine has a real GNOME session for this user; turn SPACE_DESKTOP_VIRTUAL off";
     const virtual = { ensure: async () => ({ ok: false as const, error }) };
-    const h = host(logFile, dir, { virtual, probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] }, config: { virtual: true } });
+    const h = host(logFile, dir, { screen: fakeScreen({ nobody: true }).screen, virtual, probe: { capture: true, source: "virtual", encoder: "x264enc", missing: [] }, config: { virtual: true } });
     try {
       const { v } = await h.open();
       expect((await v.closed).reason).toBe(error.slice(0, 120));

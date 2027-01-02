@@ -25,7 +25,8 @@ object DeskRules {
         m.health != "ok" -> DeskState.down
         unsupportedHost(st) -> DeskState.unsupported
         !m.enabled -> if (st?.probing == true) DeskState.checking else DeskState.off
-        st?.locked == true -> if (st.unlock) DeskState.lockedAuto else DeskState.lockedManual
+        // A lock screen the session shows stands in nobody's way.
+        st?.locked == true && (st.unlock || !st.lockShown) -> if (st.unlock) DeskState.lockedAuto else DeskState.lockedManual
         else -> DeskState.ready
     }
 

@@ -11,9 +11,12 @@
  * Every call is bounded by a short timeout and never throws: a lock that cannot be read is unknown.
  */
 
+/** The display server of a person's own session at the machine. */
+export type SeatType = "wayland" | "x11";
+
 export type ScreenLock = {
-  /** null: unknown (no graphical session found, another system, loginctl missing or slow). */
-  state(): Promise<{ locked: boolean } | null>;
+  /** null: unknown (no graphical session found, another system, loginctl missing or slow). `type`: that session's display server, where it is known. */
+  state(): Promise<{ locked: boolean; type?: SeatType } | null>;
   /** Unlock and wait until the session says it is unlocked; false when it did not within a few seconds. */
   unlock(): Promise<boolean>;
   lock(): Promise<void>;
@@ -86,7 +89,7 @@ export function linuxScreenLock(o: LinuxScreenLockOptions = {}): ScreenLock {
       try {
         const s = await find();
         if (!s || !("LockedHint" in s.props)) return null;
-        return { locked: s.props.LockedHint === "yes" };
+        return { locked: s.props.LockedHint === "yes", type: s.props.Type === "x11" ? "x11" : "wayland" };
       } catch {
         return null;
       }

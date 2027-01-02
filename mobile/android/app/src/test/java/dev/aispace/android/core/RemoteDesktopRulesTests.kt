@@ -18,6 +18,7 @@ class RemoteDesktopRulesTests {
         assertEquals(DeskState.checking, DeskRules.state(on.copy(enabled = false), DeskStatus(probing = true)))
         assertEquals(DeskState.lockedAuto, DeskRules.state(on, DeskStatus(locked = true, unlock = true)))
         assertEquals(DeskState.lockedManual, DeskRules.state(on, DeskStatus(locked = true)))
+        assertEquals(DeskState.ready, DeskRules.state(on, DeskStatus(locked = true, lockShown = true)))
         assertEquals(DeskState.unsupported, DeskRules.state(on, DeskStatus(supported = false)))
         // An older host says so only in `missing`.
         assertEquals(DeskState.unsupported, DeskRules.state(on.copy(enabled = false), DeskStatus(missing = listOf("no desktop host for win32 yet"))))

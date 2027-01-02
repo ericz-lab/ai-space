@@ -79,6 +79,8 @@ data class DeskStatus(
     /** The screen's lock: true, false, or null for unknown. */
     val locked: Boolean? = null,
     val unlock: Boolean = false,
+    /** A session shows the lock screen, and the password is typed there (Linux on X11). */
+    val lockShown: Boolean = false,
     /** The viewer's lock locks this screen (Linux); null from an older host. */
     val lockable: Boolean? = null,
     val qualities: List<String>? = null,
@@ -104,6 +106,7 @@ data class DeskStatus(
             supported = o.bool("supported"),
             locked = o.bool("locked"),
             unlock = o.bool("unlock") ?: false,
+            lockShown = o.bool("lockShown") ?: false,
             lockable = o.bool("lockable"),
             qualities = o.strings("qualities"),
             here = o.bool("here") ?: false,

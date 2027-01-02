@@ -22,8 +22,8 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *                                       it); unset = ad hoc, and every rebuild needs the grants again
  *   SPACE_DESKTOP_UDP=1                 offer the video a UDP path (docs/desktop.md#the-udp-path), the socket staying the fallback
  *   SPACE_DESKTOP_STUN=stun:host:3478   that path's STUN servers, comma separated, at most four; unset = this machine's own addresses
- *   SPACE_DESKTOP_VIRTUAL=1             Linux: share a headless GNOME Shell's virtual screen, started on demand as
- *                                       this user (virtual.ts), not the machine's own screen; no lock to unlock
+ *   SPACE_DESKTOP_VIRTUAL=1             Linux: while nobody is logged in at the machine, share a headless GNOME
+ *                                       Shell's virtual screen, started on demand as this user (virtual.ts)
  *   SPACE_DESKTOP_VIRTUAL_SIZE=1920x1080  that virtual screen's size
  *
  * The viewer never chooses the encoder or the limits: everything comes from here. Its quality preset
@@ -58,7 +58,7 @@ export type DesktopConfig = {
   udp: boolean;
   /** STUN servers both ends ask for their public address on the UDP path (`stun:host:port`); none = addresses of this machine's own interfaces only. */
   stun: string[];
-  /** Linux: a virtual screen of a headless GNOME Shell instead of the person's session (docs/desktop.md#a-virtual-desktop); false elsewhere. */
+  /** Linux: a virtual screen of a headless GNOME Shell while nobody is logged in at the machine (docs/desktop.md#a-virtual-desktop); false elsewhere. */
   virtual: boolean;
   /** The virtual screen's size in pixels. */
   virtualSize: { width: number; height: number };
@@ -160,8 +160,6 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
     if (size) virtualSize = size;
     else warnings.push(`SPACE_DESKTOP_VIRTUAL_SIZE "${rawSize}" is not WIDTHxHEIGHT from ${VIRTUAL_MIN.width}x${VIRTUAL_MIN.height} to ${VIRTUAL_MAX.width}x${VIRTUAL_MAX.height}, both even; using 1920x1080`);
   }
-  // A virtual screen has no lock: unlocking is not something to turn on there.
-  if (virtual && isOn(env.SPACE_DESKTOP_UNLOCK)) warnings.push("SPACE_DESKTOP_UNLOCK is ignored with SPACE_DESKTOP_VIRTUAL: a virtual screen has no lock");
 
   const passphrase = env.SPACE_DESKTOP_PASSPHRASE ?? "";
   if (passphrase && passphrase.length < 8) warnings.push("SPACE_DESKTOP_PASSPHRASE is shorter than 8 characters");
@@ -178,7 +176,7 @@ export function loadDesktopConfig(env: Record<string, string | undefined> = proc
       passphrase,
       idleMs,
       maxSessions: int("SPACE_DESKTOP_MAX_SESSIONS", env.SPACE_DESKTOP_MAX_SESSIONS, 1, 16, DEFAULT_DESKTOP_MAX_SESSIONS),
-      unlock: isOn(env.SPACE_DESKTOP_UNLOCK) && !virtual,
+      unlock: isOn(env.SPACE_DESKTOP_UNLOCK),
       relockGraceMs,
       sources,
       udp: isOn(env.SPACE_DESKTOP_UDP),

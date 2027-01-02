@@ -32,6 +32,8 @@ export type DeskStatus = {
   supported?: boolean;
   locked?: boolean | null;
   unlock?: boolean;
+  /** A session shows the lock screen, and the password is typed there (X11); absent from an older host, which refused. */
+  lockShown?: boolean;
   /** The host can lock its screen for the viewer (Linux); absent from an older host, which offered it on Linux only in effect. */
   lockable?: boolean;
   qualities?: Quality[];
@@ -51,7 +53,7 @@ export const SCALES: Scale[] = ["fit", "fill", "native"];
 
 // ---------------------------------------------------------------- a machine's card
 
-export type MachineState = "ready" | "lockedAuto" | "lockedManual" | "checking" | "off" | "unsupported" | "down";
+export type MachineState = "ready" | "lockedAuto" | "lockedShown" | "lockedManual" | "checking" | "off" | "unsupported" | "down";
 
 /** The probe's line for a system with no desktop host yet (src/space/desktop/helper.ts), read from an older host without `supported`. */
 const NO_HOST = /^no desktop host for /;
@@ -67,16 +69,19 @@ export function machineState(m: Machine, st?: DeskStatus): MachineState {
   if (m.health !== "ok") return "down";
   if (unsupportedHost(st)) return "unsupported";
   if (!m.enabled) return st?.probing ? "checking" : "off";
-  if (st?.locked === true) return st.unlock ? "lockedAuto" : "lockedManual";
+  if (st?.locked === true) return st.unlock ? "lockedAuto" : st.lockShown ? "lockedShown" : "lockedManual";
   return "ready";
 }
 
-/** A locked screen still connects: the host unlocks it, or answers `screen locked` in words. */
-export const connectable = (s: MachineState): boolean => s === "ready" || s === "lockedAuto" || s === "lockedManual";
+const LOCKED: readonly MachineState[] = ["lockedAuto", "lockedShown", "lockedManual"];
+
+/** A locked screen still connects: the host unlocks it, shows it, or answers `screen locked` in words. */
+export const connectable = (s: MachineState): boolean => s === "ready" || LOCKED.includes(s);
 
 export const stateKey: Record<MachineState, Key> = {
   ready: "desk.state.ready",
   lockedAuto: "desk.state.lockedAuto",
+  lockedShown: "desk.state.lockedShown",
   lockedManual: "desk.state.lockedManual",
   checking: "desk.state.checking",
   off: "desk.state.off",
@@ -85,7 +90,7 @@ export const stateKey: Record<MachineState, Key> = {
 };
 
 /** The dot's colour class for a state. */
-export const stateTone = (s: MachineState): "ok" | "warn" | "idle" | "bad" => (s === "ready" ? "ok" : s === "lockedAuto" || s === "lockedManual" ? "warn" : s === "down" ? "bad" : "idle");
+export const stateTone = (s: MachineState): "ok" | "warn" | "idle" | "bad" => (s === "ready" ? "ok" : LOCKED.includes(s) ? "warn" : s === "down" ? "bad" : "idle");
 
 /** Where the machine is, from its peer name and the link the hub reports; none when unknown. */
 export function whereKey(m: Machine): Key | undefined {

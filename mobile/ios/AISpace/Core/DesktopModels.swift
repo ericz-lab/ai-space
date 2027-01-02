@@ -139,6 +139,8 @@ struct DeskStatus: Decodable, Equatable {
     /// True, false, or unknown.
     var locked: Bool?
     var unlock: Bool
+    /// A session shows the lock screen, and the password is typed there (Linux on X11); absent from an older host.
+    var lockShown: Bool?
     var lockable: Bool?
     /// The presets the host offers; unknown names are left out.
     var qualities: [DesktopQuality]?
@@ -177,6 +179,7 @@ struct DeskStatus: Decodable, Equatable {
         supported = try? c.decode(Bool.self, forKey: .supported)
         locked = try? c.decode(Bool.self, forKey: .locked)
         unlock = (try? c.decode(Bool.self, forKey: .unlock)) ?? false
+        lockShown = try? c.decode(Bool.self, forKey: .lockShown)
         lockable = try? c.decode(Bool.self, forKey: .lockable)
         qualities = (try? c.decode([String].self, forKey: .qualities))?.compactMap(DesktopQuality.init(rawValue:))
         here = (try? c.decode(Bool.self, forKey: .here)) ?? false
@@ -187,7 +190,7 @@ struct DeskStatus: Decodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, probing, encoder, modes, missing, viewOnly, passphrase, platform, supported, locked, unlock, lockable, qualities, here, sources, program, machines, recent
+        case enabled, probing, encoder, modes, missing, viewOnly, passphrase, platform, supported, locked, unlock, lockShown, lockable, qualities, here, sources, program, machines, recent
     }
 }
 
@@ -258,7 +261,11 @@ enum DesktopRules {
         if m.health != "ok" { return .down }
         if unsupported(st) { return .unsupported }
         if !m.enabled { return st?.probing == true ? .checking : .off }
-        if st?.locked == true { return st?.unlock == true ? .lockedAuto : .lockedManual }
+        if st?.locked == true {
+            if st?.unlock == true { return .lockedAuto }
+            // A lock screen the session shows stands in nobody's way.
+            return st?.lockShown == true ? .ready : .lockedManual
+        }
         return .ready
     }
 

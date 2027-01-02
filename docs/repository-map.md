@@ -468,7 +468,7 @@ Another machine's screen in the panel (docs/desktop.md):
 - `config.ts` (`SPACE_DESKTOP_*`)
 - `helper.ts` (the host probe and the host helper's record stream)
 - `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, or with `--source mutter` Mutter's own session on the virtual screen, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the same session)
-- `linux_rules.py` (the Linux helper's decisions without GStreamer or D-Bus: when a frame goes to the encoder and when the newest one goes again, Caps Lock set to a state, the size of an X11 screen) with `linux-rules.test.ts`
+- `linux_rules.py` (the Linux helper's decisions without GStreamer or D-Bus: when a frame goes to the encoder and when the newest one goes again, Caps Lock set to a state, the size of an X11 screen) with `linux-rules.test.ts`, and `linux_x11.py` (input on an X11 screen through XTEST, and the part of it the monitors show), its key and area choices tested there too
 - `linux_ax.py` (Live Desk's accessibility tree over AT-SPI for `linux_helper.py`'s `ax` command: the walk, refs, act, the focused element, on a worker thread of its own) with `linux-ax.test.ts` (fake accessibles)
 - `macos_helper.swift` (the helper on macOS: ScreenCaptureKit, VideoToolbox H.264 as Annex B, JPEG, CGEvent input, its own permissions by disclaiming its parent, displays and windows as sources, `--probe`, `--test-pattern`) with `macos.ts` (compiled with `swiftc` on first use into the signed app bundle `<workspace>/run/desktop/AI Space Screen.app`, the permission probe)
 - `macos.test.ts`, `protocol.ts` (the socket's frame header and messages, shared with the viewer)
