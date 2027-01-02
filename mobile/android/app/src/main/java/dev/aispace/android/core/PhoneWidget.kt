@@ -85,7 +85,7 @@ data class SpaceWidgets(
     fun tap(widget: String, action: String, now: Instant): SpaceWidgets? {
         if (access != Access.Open) return null
         val w = kept[widget]?.widget ?: return null
-        val a = WidgetFace.blocks(w).firstNotNullOfOrNull { b -> b.action?.takeIf { it.id == action } } ?: return null
+        val a = action(w, action) ?: return null
         if (!sendsFromHome(w, a) || !WidgetInteract.stillOffered(w, a)) return null
         if (ticks.any { it.widget == widget && it.action == action }) return null
         return copy(ticks = ticks + WidgetTick(widget, action, !a.done, now), notes = notes - widget)
@@ -113,8 +113,7 @@ data class SpaceWidgets(
     /** Whether what the Space shows now is what [tick] was to do, for one whose answer never came. */
     fun shows(tick: WidgetTick): Boolean {
         val w = kept[tick.widget]?.widget ?: return false
-        val now = WidgetFace.blocks(w).firstNotNullOfOrNull { b -> b.action?.takeIf { it.id == tick.action } }
-        return now == null || now.kind == WidgetAction.Kind.check && now.done == tick.done
+        return action(w, tick.action) == null || isSo(w, tick)
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -137,6 +136,16 @@ data class SpaceWidgets(
         /** Whether a control acts from the home screen. Any other opens the app, which can ask and take a text. */
         fun sendsFromHome(widget: CatalogWidget, action: WidgetAction): Boolean =
             widget.peer == null && action.confirm == null && action.kind.onBlock
+
+        /** How long a check is taken to be as it was last read. */
+        val CHECK_HOLDS: Duration = Duration.ofSeconds(10)
+
+        /** Whether [widget] already has the check of [tick] as it was to become. Sent now, the action would undo that. */
+        fun isSo(widget: CatalogWidget, tick: WidgetTick): Boolean =
+            action(widget, tick.action)?.let { it.kind == WidgetAction.Kind.check && it.done == tick.done } == true
+
+        private fun action(widget: CatalogWidget, id: String): WidgetAction? =
+            WidgetFace.blocks(widget).firstNotNullOfOrNull { b -> b.action?.takeIf { it.id == id } }
 
         /** The widgets of an answer to [PATH] as they came, by id, in its order; null when it is not the Space's. */
         fun rows(body: String): Map<String, JSONObject>? {

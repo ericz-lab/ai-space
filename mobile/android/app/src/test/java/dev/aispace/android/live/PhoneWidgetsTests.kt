@@ -101,6 +101,34 @@ class PhoneWidgetsTests {
         assertEquals(WidgetNote(false, "Well done"), shown().note)
     }
 
+    @Test fun aCheckTickedElsewhereIsNotUnticked() = runBlocking {
+        widgets.read()
+        isDone = true
+        now = now.plusSeconds(600)
+        assertTrue(widgets.tap(1, "t1"))
+        widgets.send()
+        assertEquals(0, asked.count { it.startsWith("POST") })
+        assertTrue(isTicked())
+        assertTrue(shown().pending.isEmpty())
+        assertNull(shown().note)
+        // And one that still is as it was drawn is turned.
+        now = now.plusSeconds(600)
+        widgets.tap(1, "t1")
+        widgets.send()
+        assertEquals(1, asked.count { it.startsWith("POST") })
+        assertFalse(isTicked())
+    }
+
+    @Test fun aCheckIsNotSentWhenItsStateCannotBeAsked() = runBlocking {
+        widgets.read()
+        now = now.plusSeconds(600)
+        widgets.tap(1, "t1")
+        onRead = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        widgets.send()
+        assertEquals(0, asked.count { it.startsWith("POST") })
+        assertEquals(WidgetNote(true, "Not saved"), shown().note)
+    }
+
     @Test fun aDoubleTapIsOne() = runBlocking {
         widgets.read()
         widgets.tap(1, "t1")

@@ -10,6 +10,7 @@ import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceCheck
 import dev.aispace.android.core.SpaceWidgets
 import dev.aispace.android.core.Urls
+import dev.aispace.android.core.WidgetAction
 import dev.aispace.android.core.WidgetAnswer
 import dev.aispace.android.core.WidgetFace
 import dev.aispace.android.core.WidgetNote
@@ -212,7 +213,25 @@ class PhoneWidgets(
         if (isSigningOut(space)) return
         // It waited for a network that did not come.
         if (Duration.between(tick.at, now()) > SpaceWidgets.ACTION_ENDS) return fail(space, tick)
-        val widget = store.known(space.id)?.kept?.get(tick.widget)?.widget ?: return fail(space, tick)
+        val kept = store.known(space.id)?.kept?.get(tick.widget)
+        val widget = kept?.widget ?: return fail(space, tick)
+        val isCheck = WidgetFace.blocks(widget).any { it.action?.id == tick.action && it.action.kind == WidgetAction.Kind.check }
+        // A check is turned, not set: one ticked elsewhere since it was drawn here would be unticked.
+        if (isCheck && Duration.between(kept.readAt, now()) > SpaceWidgets.CHECK_HOLDS) {
+            val row = when (val a = ask(space)) {
+                is Answer.Shut -> return shut(space.id, a.access)
+                is Answer.Away -> return fail(space, tick)
+                is Answer.Body -> SpaceWidgets.rows(a.text)?.get(tick.widget)?.takeIf { it.opt("ok") != false }
+            }
+            if (isSigningOut(space) || !isSaved(space)) return
+            val seen = row?.let { KeptWidget(it.toString(), now()) }
+            if (seen?.widget?.let { SpaceWidgets.isSo(it, tick) } == true) {
+                store.change(space.id) { it.done(tick, seen.json, null, now()) }
+                return
+            }
+            // What changed there shows here, whatever becomes of the action.
+            if (seen != null) store.change(space.id) { if (tick.widget in it.kept) it.copy(kept = it.kept + (tick.widget to seen)) else it }
+        }
         val path = "${SpaceWidgets.PATH}/${Urls.encodeComponent(widget.app)}/${Urls.encodeComponent(widget.name)}/action"
         val (api, unpaired) = reach(space)
         val answer = try {
@@ -232,7 +251,7 @@ class PhoneWidgets(
             is WidgetAnswer.Ok -> {
                 val fresh = Json.obj(answer.body)?.obj("widget")?.toString()
                 // A tick says itself that it worked.
-                val word = said.message?.text()?.take(200).takeIf { WidgetFace.blocks(widget).none { b -> b.action?.id == tick.action && b.action.kind.name == "check" } }
+                val word = said.message?.text()?.take(200).takeIf { !isCheck }
                 store.change(space.id) { it.done(tick, fresh, word, now()) }
             }
             is WidgetAnswer.Failed -> fail(space, tick, Json.obj(answer.body)?.opt("error") as? String)
