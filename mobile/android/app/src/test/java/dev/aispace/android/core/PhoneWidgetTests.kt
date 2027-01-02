@@ -240,6 +240,25 @@ class PhoneWidgetTests {
         }
     }
 
+    @Test fun aCheckOverADrawingHasRoomForBoth() {
+        val check = ""","action":{"id":"a","kind":"check","label":"Done"}}"""
+        for (type in listOf("gauge", "progress")) {
+            val plain = """{"type":"$type","label":"Load","value":3,"max":10}"""
+            val both = plain.dropLast(1) + check
+            val (p, c) = WidgetFace.blocks(widget(row("todo/a", "", "$plain,$both"))).map { WidgetPlan.row(it, 1f) }
+            // The line grows from 24 to the 36 a finger needs, and the drawing is under it as before.
+            assertEquals(p + 12, c)
+        }
+    }
+
+    @Test fun aButtonUnderTheFirstBlockTakesItsRoomFromTheRows() {
+        val button = metric.dropLast(1) + ""","action":{"id":"a","kind":"button","label":"Run"}}"""
+        val rows = List(8) { metric }
+        val without = plan(listOf(metric) + rows, 350, 300)
+        val with = plan(listOf(button) + rows, 350, 300)
+        assertTrue("${with.rows.size} < ${without.rows.size}", with.rows.size < without.rows.size)
+    }
+
     @Test fun aNoteDoesNotPushTheTappedRowOut() {
         val checks = List(11) { check("t$it", "Row $it") }
         assertEquals(plan(checks, 320, 220).rows.size, plan(checks, 320, 220, hasNote = true).rows.size)

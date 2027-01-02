@@ -62,27 +62,37 @@ data class WidgetPlan(
 
         fun hasControl(b: WidgetBlock): Boolean = b.action != null
 
-        /** A row's height. One with a control is tall enough for a finger. */
-        fun row(b: WidgetBlock, k: Float): Float = when (b.type) {
-            WidgetBlock.Kind.trend -> 24 * k + 26
-            WidgetBlock.Kind.progress -> 24 * k + 16
-            WidgetBlock.Kind.gauge -> 24 * k + 22
-            WidgetBlock.Kind.tanks -> 24 * k + 36 * k + 6
-            else -> 26 * k
-        }.let { if (hasControl(b)) max(it, 36f) else it }
+        /** A row's height: its line, which is tall enough for a finger when it has a control, and its drawing under it. */
+        fun row(b: WidgetBlock, k: Float): Float {
+            // A narrow widget gives the name of a thing to do two lines.
+            val line = if (hasControl(b)) max(31 * k, 36f) else if (b.type in DRAWN) 24 * k else 26 * k
+            return line + when (b.type) {
+                WidgetBlock.Kind.trend -> 26f
+                WidgetBlock.Kind.progress -> 16f
+                WidgetBlock.Kind.gauge -> 22f
+                WidgetBlock.Kind.tanks -> 36 * k + 6
+                else -> 0f
+            }
+        }
 
-        /** The first block's text and the least of its drawing, without its caption. */
+        private val DRAWN = setOf(WidgetBlock.Kind.trend, WidgetBlock.Kind.progress, WidgetBlock.Kind.gauge, WidgetBlock.Kind.tanks)
+
+        /** The first block's text, its button and the least of its drawing, without its caption. */
         private fun hero(b: WidgetBlock, k: Float): Float = 18 * k + when (b.type) {
             WidgetBlock.Kind.status -> 26 * k
             WidgetBlock.Kind.tanks -> 34 * k
             else -> 36 * k
-        }
+        } + if (hasButton(b)) 36 else 0
 
-        private fun chartRange(b: WidgetBlock): IntRange = when (b.type) {
-            WidgetBlock.Kind.trend -> 24..96
-            WidgetBlock.Kind.progress -> 12..12
-            WidgetBlock.Kind.gauge -> 20..20
-            WidgetBlock.Kind.tanks -> 34..84
+        private fun hasButton(b: WidgetBlock): Boolean = b.action?.kind == WidgetAction.Kind.button
+
+        /** A button stands in the place of the drawing, but for the tanks, which are the block's value. */
+        private fun chartRange(b: WidgetBlock): IntRange = when {
+            b.type == WidgetBlock.Kind.tanks -> 34..84
+            hasButton(b) -> 0..0
+            b.type == WidgetBlock.Kind.trend -> 24..96
+            b.type == WidgetBlock.Kind.progress -> 12..12
+            b.type == WidgetBlock.Kind.gauge -> 20..20
             else -> 0..0
         }
 
