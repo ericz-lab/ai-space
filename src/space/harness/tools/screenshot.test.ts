@@ -45,6 +45,7 @@ test("what a call is about to do", async () => {
   };
   expect(access({ page: "a.html" })).toEqual({ kind: "read", paths: [join(ctx.root, "a.html")] });
   expect(access({ url: "site" })).toEqual({ kind: "read", paths: [join(ctx.root, "site/index.html")] });
+  expect(access({ page: "a.html#plan" })).toEqual({ kind: "read", paths: [join(ctx.root, "a.html")] });
   // Beside a page elsewhere lie its styles and pictures, which are read too.
   expect(access({ page: "/etc/x.html" })).toEqual({ kind: "read", paths: ["/etc"] });
   expect(access({ page: "a.html", online: true })).toMatchObject({ kind: "network", paths: [join(ctx.root, "a.html")], anywhere: true });
@@ -78,14 +79,15 @@ describe.skipIf(!(await findChrome()))("with a browser", () => {
   test("what goes wrong in a page is said: errors, a width too large, nothing for phones", async () => {
     const ctx = await work({
       "bad.html": `${HEAD}<div class="bar" style="width:600px">x</div><img src="no.png"><script>console.error("first", 2); alert(1); nothing()</script>`,
-      "old.html": "<p>old",
+      "old.html": "<p>old<script>document.title = location.search + location.hash</script>",
     });
-    const [bad, old] = await Promise.all([call(screenshotTool, { page: "bad.html", width: 390 }, ctx), call(screenshotTool, { page: "old.html", width: 390 }, ctx)]);
+    const [bad, old] = await Promise.all([call(screenshotTool, { page: "bad.html", width: 390 }, ctx), call(screenshotTool, { page: "old.html?a=1#plan", width: 390 }, ctx)]);
     expect(bad.text).toContain("all of it fits on one screen");
     expect(bad.text).toContain("600 px wide on a screen of 390 px, so it moves sideways. Too wide: div.bar");
     expect(bad.text).toContain("Script error: first 2");
     expect(bad.text).toMatch(/Script error: ReferenceError: nothing is not defined/);
     expect(bad.text).toMatch(/Not loaded: file:.*no\.png could not be loaded/);
+    expect(old.text).toContain("Title: ?a=1#plan");
     expect(old.text).toContain('has no <meta name="viewport"');
   }, 30_000);
 

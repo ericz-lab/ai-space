@@ -38,10 +38,14 @@ function addressOf(typed: string): URL | null {
 function pageOf(typed: string, ctx: ToolContext): Page {
   const url = addressOf(typed);
   if (url) return { url };
-  const path = pathIn(ctx, typed.trim());
+  const whole = pathIn(ctx, typed.trim());
+  // `index.html#plan` is a page's own way to one of its parts, unless a file has that name.
+  const [, name = "", part = ""] = /^([^?#]*)([?#].*)?$/s.exec(typed.trim()) ?? [];
+  const inside = !!part && !!name && !existsSync(whole);
+  const path = inside ? pathIn(ctx, name) : whole;
   const index = join(path, "index.html");
   const file = existsSync(index) && statSync(path).isDirectory() ? index : path;
-  return { url: pathToFileURL(file), file };
+  return { url: new URL(inside ? part : "", pathToFileURL(file)), file };
 }
 
 const local = (url: URL) => isLoopback(url.hostname.toLowerCase().replace(/^\[|\]$/g, ""));
