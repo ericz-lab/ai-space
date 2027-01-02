@@ -272,6 +272,14 @@ class PhoneWidgetTests {
         assertTrue(p.items.size >= 3)
     }
 
+    @Test fun aTallListShowsAllThatFits() {
+        fun tall(height: Int) = JSONArray(List(20) { JSONObject().put("text", "Item $it") }).let { items ->
+            WidgetPlan.of(widget(row("todo/a", ""","items":$items""", null)), 350, height)
+        }
+        assertEquals(0, tall(590).more)
+        assertEquals(18, tall(540).items.size)
+    }
+
     @Test fun aSmallListHasRoomForMoreShortItems() {
         fun small(text: String): Int {
             val items = JSONArray(List(9) { JSONObject().put("text", text) })

@@ -50,7 +50,8 @@ data class WidgetPlan(
         const val COLUMN_GAP = 16
         /** The first block's part of the width when it stands beside the rows. */
         const val HERO_SHARE = 0.4
-        private const val MAX_ROWS = 11
+        /** A Space sends at most 20 items, and 12 blocks. */
+        private const val MAX_ROWS = 20
 
         /** The system's text size, within what a widget of a fixed size can hold. */
         fun textScale(system: Float): Float = system.coerceIn(0.9f, 1.3f)
