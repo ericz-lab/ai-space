@@ -541,7 +541,7 @@ export type LiveSession = {
 };
 
 /** One adapter per configured provider; a provider that is off still has one, for its cell and its refusals. */
-/** `gateway`: the built-in model gateway, for an openai-compatible or minimax provider with `gateway: space`. */
+/** `gateway`: the built-in model gateway, for an openai-compatible, minimax or gemini provider with `gateway: space`. */
 /** `speechServer`: what a speech-server provider uses (its `fetch` defaults to `fetch`'s). */
 /** `gemini`: what a gemini provider uses (its socket defaults to Bun's WebSocket). */
 export type AdapterDeps = { voiceStudio: VoiceStudioDeps; fetch?: typeof fetch; gateway?: GatewayLink; speechServer?: SpeechServerDeps; gemini?: GeminiDeps };
@@ -561,7 +561,7 @@ function adapterFor(spec: ProviderSpec, deps: AdapterDeps): SpeechAdapter {
     case "minimax":
       return new MinimaxAdapter(spec, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.gateway ? { gateway: deps.gateway } : {}) });
     case "gemini":
-      return new GeminiAdapter(spec, deps.gemini);
+      return new GeminiAdapter(spec, { ...(deps.gateway ? { gateway: deps.gateway } : {}), ...deps.gemini });
     case "dashscope":
       return {
         name: spec.name, kind: "dashscope", capabilities: new Set(KIND_CAPABILITIES.dashscope), selfHosted: false, limits: {},

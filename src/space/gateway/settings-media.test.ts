@@ -359,8 +359,7 @@ describe("the Speech group's routes", () => {
     const view = (await call("GET", "/api/model/gateway/speech")).json;
     expect(view.source).toBe("builtin");
     expect(view.custom).toEqual([]);
-    expect(view.order).toEqual({ asr: [], tts: [] });
-    expect(view.live).toBeUndefined();
+    expect(view.order).toEqual({ asr: [], tts: [], live: [] });
     expect(JSON.stringify(view)).not.toContain("voice-studio");
     const oa = view.providers.find((p: { name: string }) => p.name === "oa");
     expect(oa.voices["tts-1"]).toContain("alloy");
@@ -377,8 +376,7 @@ describe("the Speech group's routes", () => {
     const { call, speech, reloads } = await setup(gwYaml(v.url), { studio: true });
     const view = (await call("GET", "/api/model/gateway/speech")).json;
     expect(view.custom).toEqual([{ name: "voice-studio", kind: "voice-studio", serves: { asr: true, tts: true, live: true }, machine: "", located: true, testable: true }]);
-    expect(view.order).toEqual({ asr: [{ provider: "voice-studio" }], tts: [{ provider: "voice-studio" }] });
-    expect(view.live).toEqual(["voice-studio"]);
+    expect(view.order).toEqual({ asr: [{ provider: "voice-studio" }], tts: [{ provider: "voice-studio" }], live: [{ provider: "voice-studio" }] });
     // A provider that cannot speak is refused.
     expect((await call("PUT", "/api/model/gateway/speech", { asr: [], tts: [{ gateway: "ds", model: "x" }] })).status).toBe(400);
     const after = { asr: [{ provider: "voice-studio" }, { gateway: "oa", model: "whisper-1" }], tts: [{ provider: "voice-studio" }, { gateway: "oa", model: "tts-1", voice: "nova" }] };
@@ -388,7 +386,7 @@ describe("the Speech group's routes", () => {
     expect((await call("PUT", "/api/model/gateway/speech", after)).json).toMatchObject({ ok: true, applied: true, created: true });
     expect(reloads()).toBe(1);
     expect(speech.status().default).toEqual({ asr: "voice-studio", tts: "voice-studio", live: "voice-studio" });
-    expect((await call("GET", "/api/model/gateway/speech")).json.order).toEqual({ asr: after.asr, tts: [{ provider: "voice-studio" }, { gateway: "oa", model: "tts-1", voice: "nova" }] });
+    expect((await call("GET", "/api/model/gateway/speech")).json.order).toEqual({ asr: after.asr, tts: [{ provider: "voice-studio" }, { gateway: "oa", model: "tts-1", voice: "nova" }], live: [{ provider: "voice-studio" }] });
     // The file keeps its mode; the gateway first for TTS: the running service moves with no restart.
     if (process.platform !== "win32") await chmod(join(home, "providers.yaml"), 0o640);
     await call("PUT", "/api/model/gateway/speech", { asr: after.asr, tts: [after.tts[1], after.tts[0]] });
@@ -397,6 +395,29 @@ describe("the Speech group's routes", () => {
     const spoken = await speech.speak({ app: "notes", tag: "t" }, { text: "hi", voices: [] });
     expect(spoken.call.provider).toBe("gateway-oa");
     expect(v.seen.at(-1)).toMatchObject({ path: "/v1/audio/speech", json: { model: "tts-1", voice: "nova", input: "hi" } });
+  });
+
+  test("live from the gateway: a Gemini provider is written with its kind and uses the gateway's key; one that only takes files is refused", async () => {
+    const v = vendor();
+    const { call, speech, env } = await setup(`${gwYaml(v.url)}  gem:\n    preset: gemini\n    apiKeyEnv: OA\n`);
+    const view = (await call("GET", "/api/model/gateway/speech")).json;
+    const offers = (name: string) => view.providers.find((p: { name: string }) => p.name === name);
+    expect([offers("gem").serves.live, offers("gem").liveModels]).toEqual([true, ["gemini-transcribe-live-1"]]);
+    expect(offers("oa").serves.live).toMatch(/does not speak/);
+    const asr = [{ gateway: "oa", model: "whisper-1" }];
+    const live = [{ gateway: "gem", model: "gemini-transcribe-live-1" }];
+    expect((await call("PUT", "/api/model/gateway/speech", { asr, tts: [], live: asr })).status).toBe(400);
+    expect((await call("PUT", "/api/model/gateway/speech", { asr, tts: [], live })).json).toMatchObject({ ok: true, after: { asr: ["gateway-oa"], live: ["gateway-gem"] } });
+    const file = () => readFile(join(home, "providers.yaml"), "utf8");
+    expect(await file()).toContain("    gateway-gem:\n      kind: gemini\n      gateway: space\n      provider: gem\n      model: gemini-transcribe-live-1\n");
+    expect(speech.cells().find((c) => c.provider === "gateway-gem")).toMatchObject({ kind: "gemini", signedIn: true, roles: ["live"] });
+    expect(JSON.stringify(await file())).not.toContain(env.OA!);
+    // A page from before sends no live: it stays, provider and all.
+    await call("PUT", "/api/model/gateway/speech", { asr: [], tts: [{ gateway: "oa", model: "tts-1", voice: "nova" }] });
+    expect((await call("GET", "/api/model/gateway/speech")).json.order).toEqual({ asr: [], tts: [{ gateway: "oa", model: "tts-1", voice: "nova" }], live });
+    // Taken out, it goes from the file.
+    await call("PUT", "/api/model/gateway/speech", { asr, tts: [], live: [] });
+    expect(await file()).not.toContain("gateway-gem");
   });
 
   test("a hand-written speech server: shown where its address is, and a save keeps its entry as written", async () => {
@@ -408,7 +429,7 @@ describe("the Speech group's routes", () => {
     // The running service has not loaded the file in this setup: the view falls back to the first address.
     const view = (await call("GET", "/api/model/gateway/speech")).json;
     expect(view.custom).toEqual([{ name: "gpu", kind: "speech-server", serves: { asr: true, tts: true, live: true }, machine: "192.168.3.48:8920", testable: false }]);
-    expect(view.order).toEqual({ asr: [{ provider: "gpu" }], tts: [{ provider: "gpu" }] });
+    expect(view.order).toEqual({ asr: [{ provider: "gpu" }], tts: [{ provider: "gpu" }], live: [{ provider: "gpu" }] });
     const saved = await call("PUT", "/api/model/gateway/speech", { asr: [{ provider: "gpu" }, { gateway: "oa", model: "whisper-1" }], tts: [{ provider: "gpu" }] });
     expect(saved.json).toMatchObject({ ok: true, applied: true });
     const text = await readFile(join(home, "providers.yaml"), "utf8");
@@ -425,7 +446,7 @@ describe("the Speech group's routes", () => {
     const { call: call2 } = await setup(gwYaml(v.url));
     const view = (await call2("GET", "/api/model/gateway/speech")).json;
     expect(view.custom).toEqual([{ name: "lan", kind: "openai-compatible", serves: { asr: true, tts: true, live: false }, located: true, testable: true }]);
-    expect(view.live).toBeUndefined();
+    expect(view.order.live).toEqual([]);
     const own = (await call2("POST", "/api/model/gateway/speech/test", { role: "tts", speech: "lan" })).json;
     expect(own).toMatchObject({ ok: true, role: "tts", contentType: "audio/wav", bytes: WAV.length });
     expect((await call2("POST", "/api/model/gateway/speech/test", { role: "asr", speech: "lan", audio: own.audio })).json).toMatchObject({ ok: true, text: "hello from ai-space" });
@@ -463,7 +484,7 @@ describe("a MiniMax provider in the Speech group (its own speech kind)", () => {
     const m = minimaxVendor();
     const { call } = await setup(gwYaml(m.url).replace("models: [MiniMax-M3]", "models: [MiniMax-M3, asr-1.0, speech-2.8-hd]"));
     const p = (await call("GET", "/api/model/gateway/speech")).json.providers.find((x: { name: string }) => x.name === "minimax");
-    expect(p.serves).toEqual({ asr: true, tts: true, image: expect.stringMatching(/no openai base/) });
+    expect(p.serves).toEqual({ asr: true, tts: true, live: expect.stringMatching(/does not speak/), image: expect.stringMatching(/no openai base/) });
     expect(p.asrModels).toEqual(["asr-1.0"]);
     expect(p.ttsModels).toContain("speech-2.8-hd");
     expect(p.voices["speech-2.8-hd"]).toContain("Chinese (Mandarin)_News_Anchor");
@@ -485,7 +506,7 @@ describe("a MiniMax provider in the Speech group (its own speech kind)", () => {
     expect(text).toContain("    gateway-minimax:\n      kind: minimax\n      gateway: space\n      provider: minimax\n      asrModel: asr-1.0\n      ttsModel: speech-2.8-hd\n      voice: \"Chinese (Mandarin)_News_Anchor\"\n");
     expect(text).not.toContain("voices:");
     expect(text).not.toContain(KEY);
-    expect((await call("GET", "/api/model/gateway/speech")).json.order).toEqual(order);
+    expect((await call("GET", "/api/model/gateway/speech")).json.order).toEqual({ ...order, live: [] });
     // Saving the same again writes nothing.
     expect((await call("PUT", "/api/model/gateway/speech", order)).json.unchanged).toBe(true);
     const spoken = await speech.speak({ app: "notes", tag: "t" }, { text: "hi", voices: [] });

@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { PriceBook, PRICES_FILE } from "../prices/index.ts";
 import { ModelGateway } from "../gateway/service.ts";
 import { checkGatewayProviders, parseProvidersYaml } from "./config.ts";
+import { GeminiAdapter } from "./gemini.ts";
 import { OpenAiAdapter } from "./openai.ts";
-import type { OpenAiSpec } from "./types.ts";
+import type { GeminiSpec, OpenAiSpec } from "./types.ts";
 
 /**
  * Speech through a model gateway (docs/model-gateway.md#speech): the `gateway:` shorthand on an
@@ -90,6 +91,34 @@ describe("providers.yaml: gateway: on an openai-compatible provider", () => {
     expect(Object.keys(config.off)).toEqual(["b", "c"]);
     const again = parseProvidersYaml(yaml, {}).config;
     expect(checkGatewayProviders(again, has, false)[0]).toMatch(/built-in model gateway is off/);
+  });
+});
+
+describe("gemini with a gateway provider's key", () => {
+  const yaml = "speech:\n  providers:\n    g: { kind: gemini, gateway: space, provider: gem }\n";
+
+  test("the key and the socket are that provider's, read when a session starts", () => {
+    const { config } = parseProvidersYaml(yaml, {});
+    expect(checkGatewayProviders(config, () => ({ openai: true, realtime: true }), true)).toEqual([]);
+    const opened: [string, Record<string, string>][] = [];
+    let provider: Record<string, unknown> | undefined = { realtime: "wss://gem.test/live", apiKey: "one" };
+    const adapter = new GeminiAdapter(config.providers[0] as GeminiSpec, {
+      gateway: { provider: () => provider as never },
+      connect: (url, headers) => (opened.push([url, headers]), { close() {} } as unknown as WebSocket),
+    });
+    adapter.live().open!();
+    provider = { ...provider, apiKey: "two" };
+    adapter.live().open!();
+    expect(opened).toEqual([["wss://gem.test/live", { "x-goog-api-key": "one" }], ["wss://gem.test/live", { "x-goog-api-key": "two" }]]);
+    expect(adapter.state()).toMatchObject({ where: "gem.test", signedIn: true });
+    provider = { ...provider, apiKey: undefined, apiKeyEnv: "GEM" };
+    expect(() => adapter.live()).toThrow("has no key (GEM)");
+  });
+
+  test("a url or a key of its own next to it is refused; a provider without the socket is off", () => {
+    expect(() => parseProvidersYaml(yaml.replace("provider: gem", "provider: gem, apiKeyEnv: K"), {})).toThrow("drop url and apiKeyEnv");
+    const { config } = parseProvidersYaml(yaml, {});
+    expect(checkGatewayProviders(config, () => ({ openai: true }), true)[0]).toContain("has no realtime socket");
   });
 });
 

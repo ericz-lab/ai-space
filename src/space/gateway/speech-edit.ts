@@ -30,29 +30,31 @@ import { GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN } from "./types.ts";
  *     voice: English_Graceful_Lady
  *
  * Every other provider (voice-studio, a hand-written openai-compatible, …) is custom: it can be
- * moved within an order or taken out of one, never rewritten. Live, `voices:`, `terms:` and the other
- * providers stay as they are. A space without the file gets the built-in default written out only
+ * moved within an order or taken out of one, never rewritten. `voices:`, `terms:` and the other
+ * providers stay as they are, and so does live when the page sends no order for it. A provider that transcribes
+ * live (kinds.ts `LIVE_TRANSCRIPTION`, Gemini) is written with its kind and its `model:`. A space without the file gets the built-in default written out only
  * when its provider is really there (`builtin: "present"`); otherwise the file names none of it.
  */
 
 /** One place in an order: a provider already in the speech configuration, or a model gateway provider with its model. */
 export type ChainItem = { provider: string } | { gateway: string; model: string; voice?: string; voices?: string[]; kind?: GatewaySpeechKind };
 /** The speech kind a gateway provider's entry is written as (kinds.ts `speechKindOf`). */
-export type GatewaySpeechKind = "openai-compatible" | "minimax";
-export type SpeechOrder = { asr: ChainItem[]; tts: ChainItem[] };
+export type GatewaySpeechKind = "openai-compatible" | "minimax" | "gemini";
+/** `live` absent: live stays as it is. Empty: none of its own, so it follows ASR's default when that can stream. */
+export type SpeechOrder = { asr: ChainItem[]; tts: ChainItem[]; live?: ChainItem[] };
 /** Whether the built-in default's provider exists here (with no file): written out when present, left out when absent. */
 export type BuiltinPresence = "present" | "absent";
 
 /** The page's own speech providers: the ones it names and may rewrite or remove. */
 export const MANAGED_PREFIX = "gateway-";
-export const isManaged = (p: ProviderSpec): p is Managed => p.name.startsWith(MANAGED_PREFIX) && (p.kind === "openai-compatible" || p.kind === "minimax") && p.gateway?.via === "space";
+export const isManaged = (p: ProviderSpec): p is Managed => p.name.startsWith(MANAGED_PREFIX) && (p.kind === "openai-compatible" || p.kind === "minimax" || p.kind === "gemini") && p.gateway?.via === "space";
 type Managed = Extract<ProviderSpec, { kind: GatewaySpeechKind }>;
 export const managedName = (gatewayProvider: string) => `${MANAGED_PREFIX}${gatewayProvider}`;
 
 const HEADER = "# Speech providers (docs/speech.md). Settings → Model gateway → Speech edits this file; hand edits are kept.";
-const ROLES = ["asr", "tts"] as const;
+const ROLES = ["asr", "tts", "live"] as const;
 
-type ManagedEntry = { kind: GatewaySpeechKind; provider: string; asrModel?: string; ttsModel?: string; voice?: string; voices?: string[] };
+type ManagedEntry = { kind: GatewaySpeechKind; provider: string; asrModel?: string; ttsModel?: string; /** gemini: its one model. */ model?: string; voice?: string; voices?: string[] };
 type Planned = {
   default: SpeechConfig["default"];
   fallback: SpeechConfig["fallback"];
@@ -92,6 +94,7 @@ export function canServe(spec: ProviderSpec, role: SpeechRole): boolean {
 
 const bareOf = (p: Managed): ManagedEntry => {
   const g = p.gateway!.provider;
+  if (p.kind === "gemini") return { kind: p.kind, provider: g, model: p.model };
   const own = (m: string) => (p.kind === "openai-compatible" ? bare(m, g) : m);
   return { kind: p.kind, provider: g, asrModel: own(p.asrModel), ttsModel: own(p.ttsModel), ...(p.voice ? { voice: p.voice } : {}), ...(p.voices ? { voices: [...p.voices] } : {}) };
 };
@@ -109,6 +112,13 @@ export function planSpeech(current: SpeechConfig, order: SpeechOrder): Planned {
     return was && isManaged(was) ? bareOf(was) : undefined;
   };
   for (const role of ROLES) {
+    if (role === "live" && !order.live) {
+      // Live as it is: written out, so a new ASR default cannot carry it along, and the page's providers it uses stay.
+      if (current.default.live) def.live = current.default.live;
+      if (current.fallback.live?.length) fb.live = current.fallback.live;
+      for (const name of chainOf(current, "live")) if (managed.has(name)) entries[name] = start(name)!;
+      continue;
+    }
     const names: string[] = [];
     for (const item of order[role] ?? []) {
       let name: string;
@@ -117,11 +127,13 @@ export function planSpeech(current: SpeechConfig, order: SpeechOrder): Planned {
         if (!item.model || !GATEWAY_MODEL_PATTERN.test(item.model) || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(item.model)) throw new GatewayEditError(`${role}: pick a model for ${item.gateway}`);
         name = managedName(item.gateway);
         const kind = item.kind ?? "openai-compatible";
+        if (!KIND_CAPABILITIES[kind].includes(ROLE_CAPABILITY[role])) throw new GatewayEditError(`${role}: ${item.gateway} cannot ${ROLE_CAPABILITY[role]}`);
         const was = start(name);
         if (was && was.provider !== item.gateway) throw new GatewayEditError(`${name} names another gateway provider; change it by hand`);
         // A different kind (the provider's preset changed) starts the entry again: the other role's model would not fit it.
         const e: ManagedEntry = was && was.kind === kind ? was : { kind, provider: item.gateway };
         if (role === "asr") e.asrModel = item.model;
+        else if (role === "live") e.model = item.model;
         else {
           if (item.voice !== undefined && !VOICE_PATTERN.test(item.voice)) throw new GatewayEditError("tts: the voice is not a voice name");
           if (item.voices && !item.voices.every((v) => VOICE_PATTERN.test(v))) throw new GatewayEditError("tts: voices must be voice names");
@@ -158,6 +170,7 @@ function entryLines(name: string, e: NonNullable<Planned["entries"][string]>, pa
   const inner = pad + unit;
   const keyComment = old[0] ? /^\s*[A-Za-z0-9._-]+:\s*(#.*)$/.exec(old[0])?.[1] : undefined;
   const out = [`${pad}${name}:${keyComment ? `   ${keyComment}` : ""}`, `${inner}kind: ${e.kind}`, `${inner}gateway: space`, `${inner}provider: ${e.provider}`];
+  if (e.model) out.push(`${inner}model: ${scalar(e.model)}`);
   if (e.asrModel) out.push(`${inner}asrModel: ${scalar(e.asrModel)}`);
   if (e.ttsModel) out.push(`${inner}ttsModel: ${scalar(e.ttsModel)}`);
   if (e.voice) out.push(`${inner}voice: ${scalar(e.voice)}`);
@@ -228,14 +241,14 @@ function freshSection(plan: Planned, base: SpeechConfig): string[] {
   const kept = base.providers;
   if (!kept.length && !Object.values(plan.entries).some(Boolean)) throw new GatewayEditError("add a provider to an order first: a speech file needs one");
   const out = ["speech:"];
-  out.push(...roleLines("default", withLive(plan.default, base) as Record<string, string>, pad, []));
+  out.push(...roleLines("default", plan.default as Record<string, string>, pad, []));
   out.push(`${pad}providers:`);
   for (const p of kept) {
     if (p.kind !== "voice-studio") throw new GatewayEditError("the built-in speech default has a provider the page cannot write");
     out.push(`${pad}${pad}${p.name}:`, `${pad}${pad}${pad}kind: voice-studio`, `${pad}${pad}${pad}app: ${p.app}`, ...(p.machine ? [`${pad}${pad}${pad}machine: ${p.machine}`] : []));
   }
   for (const [name, e] of Object.entries(plan.entries)) if (e) out.push(...entryLines(name, e, pad + pad, pad, []));
-  out.push(...roleLines("fallback", withLiveFallback(plan.fallback, base) as Record<string, string[]>, pad, []));
+  out.push(...roleLines("fallback", plan.fallback as Record<string, string[]>, pad, []));
   // The built-in default has no terms; a base that has some keeps them, so writing the section whole never drops them.
   if (base.terms?.length) out.push(`${pad}terms: [${base.terms.map(scalar).join(", ")}]`);
   return out;
@@ -244,8 +257,8 @@ function freshSection(plan: Planned, base: SpeechConfig): string[] {
 /**
  * `providers.yaml` with the orders applied (a new file when `current` is undefined). Only what
  * changed is rewritten: an unchanged page provider, `default:` or `fallback:` keeps its lines. The
- * result is parsed back: the other providers, the named voices and live must be unchanged, and
- * ASR and TTS must answer in the order asked, or nothing is written.
+ * result is parsed back: the other providers and the named voices must be unchanged, and
+ * each role must answer in the order asked, or nothing is written.
  */
 export function setSpeechText(current: string | undefined, order: SpeechOrder, env: Record<string, string | undefined>, builtin: BuiltinPresence): { text: string; before: SpeechConfig; after: SpeechConfig; changed: boolean } {
   const before = parse(current, env, builtin);
@@ -280,7 +293,7 @@ export function setSpeechText(current: string | undefined, order: SpeechOrder, e
     }
     // default: and fallback: are written whole (block style) when they change; a comment on a line that stays is kept.
     for (const key of ["default", "fallback"] as const) {
-      const map = (key === "default" ? withLive(plan.default, before.config) : withLiveFallback(plan.fallback, before.config)) as Record<string, string | string[]>;
+      const map = (key === "default" ? plan.default : plan.fallback) as Record<string, string | string[]>;
       const was = key === "default" ? before.config.default : before.config.fallback;
       if (same(sorted(map), sorted(was as Record<string, unknown>))) continue;
       const children = sections(lines)!.children;
@@ -331,15 +344,6 @@ export function addTermText(current: string | undefined, term: string, env: Reco
 }
 const sorted = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a.localeCompare(b)));
 
-/** live keeps the provider it had: written out, so a new ASR default cannot carry it along. */
-function withLive(def: SpeechConfig["default"], base: SpeechConfig): SpeechConfig["default"] {
-  return { ...def, ...(base.default.live ? { live: base.default.live } : {}) };
-}
-function withLiveFallback(fb: SpeechConfig["fallback"], base: SpeechConfig): SpeechConfig["fallback"] {
-  const { live: _, ...rest } = fb;
-  return { ...rest, ...(base.fallback.live?.length ? { live: base.fallback.live } : {}) };
-}
-
 function verify(before: SpeechConfig, after: SpeechConfig, plan: Planned): void {
   const fail = (what: string) => {
     throw new GatewayEditError(`could not write the speech choice to ${PROVIDERS_FILE} safely (${what}); change it by hand`);
@@ -348,12 +352,11 @@ function verify(before: SpeechConfig, after: SpeechConfig, plan: Planned): void 
   if (others(before) !== others(after)) fail("other providers changed");
   if (JSON.stringify(before.voices) !== JSON.stringify(after.voices)) fail("named voices changed");
   if (JSON.stringify(before.terms ?? []) !== JSON.stringify(after.terms ?? [])) fail("terms changed");
-  // Live stays where it was; with none before, the file may give it to a new ASR default that can stream, as it always has.
-  const liveChain = (c: SpeechConfig) => JSON.stringify(chainOf(c, "live"));
-  if (chainOf(before, "live").length && liveChain(before) !== liveChain(after)) fail("live changed");
   for (const role of ROLES) {
     const want = plan.default[role] ? [plan.default[role]!, ...(plan.fallback[role] ?? []).filter((n) => n !== plan.default[role])] : [];
-    if (JSON.stringify(chainOf(after, role)) !== JSON.stringify(want)) fail(`${role} would not answer as chosen`);
+    const got = chainOf(after, role);
+    // What live does not name the file gives it from ASR's order, where that can stream (speech/config.ts).
+    if (JSON.stringify(role === "live" ? got.slice(0, want.length) : got) !== JSON.stringify(want)) fail(`${role} would not answer as chosen`);
   }
   for (const [name, e] of Object.entries(plan.entries)) {
     const got = after.providers.find((p) => p.name === name);
@@ -362,7 +365,11 @@ function verify(before: SpeechConfig, after: SpeechConfig, plan: Planned): void 
       continue;
     }
     if (!got || got.kind !== e.kind || !isManaged(got) || got.gateway?.provider !== e.provider) fail(`${name} was not written`);
-    const g = got as Managed;
+    if (got?.kind === "gemini") {
+      if (got.model !== e.model) fail(`${name} differs from the choice`);
+      continue;
+    }
+    const g = got as Exclude<Managed, { kind: "gemini" }>;
     // openai-compatible keeps the gateway's ids (`<provider>/<model>`), minimax its vendor's own.
     const id = (m: string) => (e.kind === "openai-compatible" ? `${e.provider}/${m}` : m);
     if ((e.asrModel && g.asrModel !== id(e.asrModel)) || (e.ttsModel && g.ttsModel !== id(e.ttsModel)) || (e.voice ?? undefined) !== g.voice) fail(`${name} differs from the choice`);

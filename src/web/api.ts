@@ -133,9 +133,9 @@ export type GatewayModelList = { source: "vendor" | "defaults"; models: string[]
 export type SpeechChains = { asr: string[]; tts: string[]; live: string[] };
 /** One place in an ASR or TTS order: a provider of the speech configuration by name, or a gateway provider with its model. */
 export type SpeechChainItem = { provider: string } | { gateway: string; model: string; voice?: string };
-export type SpeechOrder = { asr: SpeechChainItem[]; tts: SpeechChainItem[] };
+export type SpeechOrder = { asr: SpeechChainItem[]; tts: SpeechChainItem[]; live: SpeechChainItem[] };
 /** One gateway provider as the Speech and Image groups offer it (`GET /api/model/gateway/speech`). */
-export type GatewayMediaProvider = { name: string; label: string; off?: string; serves: { asr: true | string; tts: true | string; image: true | string }; asrModels: string[]; ttsModels: string[]; imageModels: string[]; voices: Record<string, string[]>; voicesOpen?: boolean };
+export type GatewayMediaProvider = { name: string; label: string; off?: string; serves: { asr: true | string; tts: true | string; live: true | string; image: true | string }; liveModels: string[]; asrModels: string[]; ttsModels: string[]; imageModels: string[]; voices: Record<string, string[]>; voicesOpen?: boolean };
 /** A speech provider that is not the gateway's: written in providers.yaml by hand, or the built-in one when it is here. */
 export type SpeechCustomProvider = { name: string; kind: string; serves: { asr: boolean; tts: boolean; live: boolean }; machine?: string; located?: boolean; off?: string; testable: boolean };
 export type GatewaySpeechInfo = {
@@ -146,8 +146,6 @@ export type GatewaySpeechInfo = {
   source: string;
   custom: SpeechCustomProvider[];
   order: SpeechOrder;
-  /** Live's order, read-only; absent when no provider can do live. */
-  live?: string[];
   providers: GatewayMediaProvider[];
   restart?: boolean;
 };
