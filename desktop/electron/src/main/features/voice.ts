@@ -20,12 +20,13 @@
  * dev/voice-drive.ts runs it): `--voice-drive=field|note|try|toggle` feeds the key down and up and
  * `--voice-wav=<file>` as the microphone, and prints what would be pasted or sent
  * (`[voice] …`), never pasting (`--voice-hold=<ms>` how long the key is held, `--voice-cookie=
- * <name>=<value>` a cookie put in the Space's session first, `tap` a press too short to count);
+ * <name>=<value>` a cookie put in the Space's session first, `--voice-click=<selector>,…` pressed on a correction's card, `tap` a press too short to count);
  * `--voice-shots=<dir>` saves the overlay in each of its states. With `--desktop-selftest`
  * (src/main/features/desktop-selftest.ts) the keys are real (the native hook, or the portal under Wayland)
  * while the microphone is the WAV and nothing is pasted or put on the clipboard.
  */
 import { app, clipboard, powerMonitor } from "electron";
+import { correct, pieces, toggle as toggleMark } from "../../../../../src/web/spoken-edits.ts";
 import { ownCommand } from "../own-command.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -45,6 +46,7 @@ import { devDrive, selftestHooks } from "../drive/selftest-hooks.ts";
 import type { VoiceView } from "../../shared/voice.ts";
 import { wavTo16k } from "../../shared/audio.ts";
 import type { Ctx, Feature } from "../ctx.ts";
+import { floatLook } from "../float-look.ts";
 import { type FlowDeps, type MicEvents, type VoiceKey, VoiceFlow } from "../voice-flow.ts";
 import { type HoldBinding, isWayland, KeyHook } from "../voice-keys.ts";
 import { VoiceOverlay } from "../voice-overlay.ts";
@@ -122,7 +124,7 @@ export const voiceFeature: Feature = {
             },
           })
         : null;
-    const overlay = new VoiceOverlay({ distDir: dist, platform, quiet: !!ctx.flags.screenshot, log: ctx.log });
+    const overlay = new VoiceOverlay({ distDir: dist, platform, quiet: !!ctx.flags.screenshot, log: ctx.log, look: () => floatLook(ctx), act: (a) => flow.review(a) });
     let targets: VoiceView["targets"] = { state: "idle", list: [] };
     let trial: VoiceView["trial"] = { phase: "idle" };
 
@@ -142,6 +144,13 @@ export const voiceFeature: Feature = {
       tryFooter: t("voiceTryFooter"),
       toggleFooter: t("voiceToggleFooter"),
       transcribing: t("voiceTranscribing"),
+      checking: t("voiceChecking"),
+      reviewHint: t("voiceReviewHint"),
+      reviewUndo: t("voiceReviewUndo"),
+      reviewRedo: (old, now) => (now ? t("voiceReviewRedo", { old, now }) : t("voiceReviewRedoGone", { old })),
+      reviewAsSaid: t("voiceReviewAsSaid"),
+      insertNow: t("voiceInsertNow"),
+      sendNow: t("voiceSendNow"),
       sending: (a) => t("voiceSending", { app: a }),
       sendingUnknown: t("voiceSendingUnknown"),
       kept: (a, label, shot) => (label ? t(shot ? "voiceKeptLabelShot" : "voiceKeptLabel", { app: a, label }) : t(shot ? "voiceKeptShot" : "voiceKept", { app: a })),
@@ -210,7 +219,7 @@ export const voiceFeature: Feature = {
       },
       mic,
       overlay: (s) => {
-        const line = s ? `overlay ${s.phase}${s.text ? ` "${s.text}"` : ""}${s.message ? ` "${s.message}"` : ""}${s.shot ? " (screenshot)" : ""}` : "overlay hidden";
+        const line = s ? `overlay ${s.phase}${s.review ? ` "${pieces(s.review.doc).map((p) => (p.struck ? `[${p.text}]` : p.text)).join("")}"` : s.text ? ` "${s.text}"` : ""}${s.message ? ` "${s.message}"` : ""}${s.shot ? " (screenshot)" : ""}` : "overlay hidden";
         if (quietOut && line !== lastLine) out(line);
         lastLine = line;
         void overlay.show(s ? overlayView(s, words()) : null);
@@ -441,7 +450,7 @@ export const voiceFeature: Feature = {
     });
 
     if (driveShots) return void startShots(ctx, overlay, driveShots, words, out);
-    if (driveFlow) return void startDrive(ctx, hook, flow, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
+    if (driveFlow) return void startDrive(ctx, hook, flow, overlay, settings, driveFlow, out, driveFlow === "note-toggle" ? toggleNote : toggle, (s) => (settings = s));
     if (selftest) out(`keys: session ${session}, ${portal ? "the portal's shortcuts" : hookDry ? "fed by the drive (no native hook)" : "the native hook"}; notes ${settings.notes ? `on (${settings.notesKey})` : "off"}`);
 
     if (selftest) selftestHooks.voice = { feed: (code, down) => hook.feed(code, down), busy: () => flow.busy, listening: () => flow.listening, mechanism: () => (portal ? "portal" : hookDry ? "drive" : "hook") };
@@ -464,7 +473,7 @@ async function whenReady(ctx: Ctx, ms = 15_000): Promise<boolean> {
   return false;
 }
 
-async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, s: VoiceSettings, which: string, out: (l: string) => void, toggle: () => void, setSettings: (s: VoiceSettings) => void): Promise<void> {
+async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, overlay: VoiceOverlay, s: VoiceSettings, which: string, out: (l: string) => void, toggle: () => void, setSettings: (s: VoiceSettings) => void): Promise<void> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const settings = { ...s, dictation: true, notes: true, notesKey: s.notesKey === s.dictationKey ? holdKeys(ctx.platform, "notes").find((k) => k !== s.dictationKey)! : s.notesKey };
   setSettings(settings);
@@ -507,6 +516,19 @@ async function startDrive(ctx: Ctx, hook: KeyHook, flow: VoiceFlow, s: VoiceSett
     await sleep(holdMs);
     hook.feed(HOOK_CODE[key], false);
   }
+  // `--voice-click=<selector>,…`: pressed one after the other on the card of a correction.
+  const clicks = argValue("voice-click")?.split(",") ?? [];
+  const review = Date.now() + 10_000;
+  while (clicks.length && flow.busy !== "review" && Date.now() < review) await sleep(50);
+  for (const c of clicks) {
+    await sleep(400);
+    out(`click ${c}: ${await overlay.click(c)}`);
+  }
+  if (clicks.length) {
+    await sleep(3600);
+    out(`the pointer still on the card: ${flow.busy}`);
+    if (flow.busy === "review") await overlay.click(".vo-go");
+  }
   const end = Date.now() + 20_000;
   while (flow.busy !== "idle" && Date.now() < end) await sleep(100);
   await sleep(300);
@@ -522,6 +544,7 @@ async function startShots(ctx: Ctx, overlay: VoiceOverlay, dir: string, words: (
   const space = "Studio";
   const app2 = zh ? "口谕" : "Orders";
   const said = zh ? "周五订去杭州的高铁，把行程发我" : "Book the train to Hangzhou on Friday and send me the plan";
+  const fixed = correct({ text: zh ? "明天下午3点开个会，不对，是4点。" : "Let's meet tomorrow at 3 pm, no, 4 pm.", marks: [] });
   const startedAt = Date.now() - 7_000;
   const mac = ctx.platform === "darwin";
   const fieldCap = holdKeyLabel(mac ? "rightCommand" : "rightCtrl", ctx.i18n.lang());
@@ -531,6 +554,9 @@ async function startShots(ctx: Ctx, overlay: VoiceOverlay, dir: string, words: (
     ["listening", { dest: "field", phase: "listening", space, text: said, levels, startedAt, keyCap: fieldCap }],
     ["listening-long", { dest: "field", phase: "listening", space, text: Array(6).fill(said).join(zh ? "，" : ", "), levels, startedAt: Date.now() - 84_000, keyCap: fieldCap }],
     ["transcribing", { dest: "field", phase: "transcribing", space, text: said, levels, startedAt, keyCap: fieldCap }],
+    ["review", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: fixed, checking: false, held: true, round: 1 } }],
+    ["review-off", { dest: "note", phase: "review", space, app: app2, text: "", levels: [], shot: true, review: { doc: toggleMark(fixed, 0), checking: false, held: true, round: 1 } }],
+    ["review-checking", { dest: "field", phase: "review", space, text: "", levels: [], review: { doc: { text: zh ? "周末去上海，不对，北京。" : "Ask Tom, sorry, I mean Anna.", marks: [] }, checking: true, held: false, round: 1 } }],
     ["note-listening", { dest: "note", phase: "listening", space, app: app2, text: said, levels, startedAt, shot: true, keyCap: noteCap }],
     ["note-sending", { dest: "note", phase: "sending", space, app: app2, text: said, levels, startedAt, shot: true }],
     ["note-kept", { dest: "note", phase: "kept", space, app: app2, text: said, levels: [], label: zh ? "口谕 #12" : "Order #12", shot: true }],

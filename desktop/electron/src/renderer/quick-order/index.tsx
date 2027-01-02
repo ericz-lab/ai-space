@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BRAND } from "../../brand.ts";
 import { type Key, t as clientT, type Vars } from "../../shared/i18n.ts";
+import { wear } from "../wear.ts";
 import { canSend, choiceKeyText, MAX_ORDER, type QuickOrderBridge, type QuickOrderView } from "../../shared/quick-order.ts";
 
 declare global {
@@ -41,9 +42,9 @@ const Pencil = () => (
   </svg>
 );
 const Check = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
     <circle cx="12" cy="12" r="10" fill="currentColor" />
-    <path d="M7.4 12.4l3 3 6.2-6.6" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M7.4 12.4l3 3 6.2-6.6" fill="none" stroke="var(--solid)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -59,9 +60,7 @@ function Box() {
   useEffect(() => {
     if (!v) return;
     const root = document.documentElement;
-    root.dataset.theme = v.dark ? "dark" : "light";
-    root.style.colorScheme = v.dark ? "dark" : "light";
-    root.dataset.platform = v.platform;
+    wear(v);
     root.lang = v.lang === "zh" ? "zh-CN" : "en";
     // A new box starts empty; a screenshot taken again keeps the words.
     if (v.session !== session.current) {

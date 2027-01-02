@@ -4,6 +4,7 @@
  * note goes and with what, and the screenshot's size. The recording itself is core's
  * `LiveSession` (src/core/voice.ts). Pure; the tests check them.
  */
+import { type Doc, KINDS, type Piece, pieces, type Said } from "../../../../src/web/spoken-edits.ts";
 import { MAX_SECONDS, type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";
 import { type HoldKeyId, holdKeyOf } from "./hold-key.ts";
 import type { Platform } from "./platform.ts";
@@ -104,7 +105,40 @@ export const pasteKeys = (platform: Platform) => (platform === "darwin" ? "⌘V"
 
 // ---------------------------------------------------------------- the overlay
 
-export type OverlayPhase = "starting" | "listening" | "transcribing" | "sending" | "kept" | "note";
+export type OverlayPhase = "starting" | "listening" | "transcribing" | "review" | "sending" | "kept" | "note";
+
+/** Corrections said while dictating, shown before the words go: struck words can be had back (docs/electron-desktop.md#spoken-corrections). */
+export type Review = {
+  doc: Doc;
+  /** A model is still asked whether there are more. */
+  checking: boolean;
+  /** The pointer is on the card, or the key is down: the words wait. */
+  held: boolean;
+  /** Counts up each time the wait starts again. */
+  round: number;
+};
+/** How long a corrected text shows before it goes, and how long a model may take to find more. */
+export const REVIEW_MS = 3000;
+export const CHECK_MS = 7000;
+/** What the person does on the card. */
+export type ReviewAct = { kind: "toggle"; mark: number } | { kind: "hold"; on: boolean } | { kind: "go" } | { kind: "asSaid" };
+export function reviewAct(raw: unknown): ReviewAct | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind === "toggle") return Number.isInteger(r.mark) ? { kind: "toggle", mark: r.mark as number } : null;
+  if (r.kind === "hold") return { kind: "hold", on: r.on === true };
+  return r.kind === "go" || r.kind === "asSaid" ? { kind: r.kind } : null;
+}
+/** The corrections the Space's model named; what is not in their form is left out. */
+export function saidOf(answer: unknown): Said[] {
+  const edits = (answer as { edits?: unknown } | null)?.edits;
+  if (!Array.isArray(edits)) return [];
+  return edits.flatMap((e: unknown) => {
+    const r = (e ?? {}) as Record<string, unknown>;
+    const kind = KINDS.find((k) => k === r.kind);
+    return kind && typeof r.old === "string" && typeof r.now === "string" && typeof r.said === "string" ? [{ kind, old: r.old, now: r.now, said: r.said }] : [];
+  });
+}
 
 export type OverlayState = {
   dest: Destination;
@@ -132,6 +166,8 @@ export type OverlayState = {
   keyCap?: string;
   /** Started by `--dictate`: running it again stops. */
   toggle?: boolean;
+  /** Phase "review". */
+  review?: Review;
 };
 
 /** The overlay as drawn: every word already in the client's language. */
@@ -153,6 +189,8 @@ export type OverlayView = {
   footer?: string;
   /** The meter becomes a running line. */
   progress: boolean;
+  /** The corrections, drawn into the words, with what can be done about them. */
+  review?: { pieces: Piece[]; off: { mark: number; label: string; old: string; now: string }[]; undo: string; go: string; asSaid?: string; checking: boolean; held: boolean; round: number; ms: number };
 };
 
 export type OverlayWords = {
@@ -170,6 +208,13 @@ export type OverlayWords = {
   tryFooter: string;
   toggleFooter: string;
   transcribing: string;
+  checking: string;
+  reviewHint: string;
+  reviewUndo: string;
+  reviewRedo: (old: string, now: string) => string;
+  reviewAsSaid: string;
+  insertNow: string;
+  sendNow: string;
   sending: (app: string) => string;
   sendingUnknown: string;
   kept: (app: string, label: string | undefined, shot: boolean) => string;
@@ -182,8 +227,8 @@ export function elapsedLabel(seconds: number): string {
   return `${Math.floor(s / 60)}:${s % 60 < 10 ? "0" : ""}${s % 60}`;
 }
 
-/** How much of the live transcript shows: within three lines of the large type (the clamp would cut the newest words); a CJK character counts twice. */
-export const OVERLAY_UNITS = 120;
+/** How much of the live transcript shows: within three lines (the clamp would cut the newest words); a CJK character counts twice. */
+export const OVERLAY_UNITS = 150;
 
 const wideChar = (c: string | undefined) => {
   if (!c) return false;
@@ -219,11 +264,35 @@ export function overlayView(s: OverlayState, w: OverlayWords): OverlayView {
     ...(detail ? { detail } : {}),
     ...(note && s.shot && (live || s.phase === "transcribing" || s.phase === "sending") ? { mark: w.shotMark } : {}),
     ...(s.space ? { space: s.space } : {}),
-    ...(s.startedAt !== undefined && s.phase !== "kept" && s.phase !== "note" ? { startedAt: s.startedAt, ...(s.maxSeconds !== undefined ? { maxSeconds: s.maxSeconds } : {}) } : {}),
+    ...(s.startedAt !== undefined && s.phase !== "kept" && s.phase !== "note" && s.phase !== "review" ? { startedAt: s.startedAt, ...(s.maxSeconds !== undefined ? { maxSeconds: s.maxSeconds } : {}) } : {}),
     levels: s.levels,
   };
   if (s.phase === "note") return { ...base, tone: "warn", words: s.message ?? "", placeholder: false, dim: false, progress: false };
   if (s.phase === "kept") return { ...base, tone: "ok", badge: w.kept(s.app ?? "", s.label, !!s.shot), words: tailUnits(s.text), placeholder: false, dim: false, progress: false };
+  if (s.phase === "review" && s.review) {
+    const { doc, checking, held, round } = s.review;
+    const on = doc.marks.some((m) => m.on);
+    return {
+      ...base,
+      tone: note ? "note" : "field",
+      words: doc.text,
+      placeholder: false,
+      dim: false,
+      progress: false,
+      footer: checking ? w.checking : on ? w.reviewHint : "",
+      review: {
+        pieces: pieces(doc),
+        off: doc.marks.flatMap((m, mark) => (m.on ? [] : [{ mark, old: m.old.trim(), now: m.now, label: w.reviewRedo(m.old.trim(), m.now) }])),
+        undo: w.reviewUndo,
+        go: note ? w.sendNow : w.insertNow,
+        ...(on ? { asSaid: w.reviewAsSaid } : {}),
+        checking,
+        held,
+        round,
+        ms: REVIEW_MS,
+      },
+    };
+  }
   const words = tailUnits(s.text);
   const footer = live
     ? s.toggle

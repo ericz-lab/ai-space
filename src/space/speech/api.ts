@@ -25,6 +25,7 @@ import { error as fail, json } from "../http.ts";
  *   POST /api/voice/transcribe          as /api/speech/transcribe, tag voice-input, the Space's terms in its context
  *   GET  /api/voice/realtime            as /api/speech/live, tag voice-input
  *   GET, PUT /api/voice/length          the owner's: how long one dictation may be (length.ts)
+ *   GET, PUT, POST /api/voice/corrections, POST /api/voice/terms   the owner's: corrections spoken in a dictation (corrections.ts)
  *
  * and the assistant widget's dictation, which an app's server forwards with its token (docs/speech.md#assistant):
  *
@@ -43,6 +44,8 @@ export type SpeechApiOptions = {
   appForToken?: (token: string) => Promise<string | undefined>;
   /** How long one dictation may be (length.ts); absent: the clients' own 90 seconds. */
   dictationSeconds?: () => number;
+  /** Whether corrections spoken in a dictation are made (corrections.ts); told in the live session's `ready`. */
+  corrections?: () => boolean;
   /** Opens a provider's live socket; tests replace it. */
   connect?: Connect;
 };
@@ -214,7 +217,7 @@ function speechHandlers(opts: SpeechApiOptions, callerOf: Who) {
     const caller: SpeechCaller = { app, tag: defaultTag };
     const why = service.liveUnavailable(caller);
     if (why) return fail(503, why);
-    if (server.upgrade(req, { data: { attachment: liveAttachment({ service, caller, ...(assistant ? { fixedTag: true } : {}), ...(opts.dictationSeconds ? { dictationSeconds: opts.dictationSeconds } : {}), ...(opts.connect ? { connect: opts.connect } : {}) }) } })) return undefined;
+    if (server.upgrade(req, { data: { attachment: liveAttachment({ service, caller, ...(assistant ? { fixedTag: true } : {}), ...(opts.dictationSeconds ? { dictationSeconds: opts.dictationSeconds } : {}), ...(opts.corrections ? { corrections: opts.corrections } : {}), ...(opts.connect ? { connect: opts.connect } : {}) }) } })) return undefined;
     return fail(400, "websocket upgrade failed");
   };
 

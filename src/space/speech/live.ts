@@ -31,7 +31,7 @@ const defaultConnect: Connect = (url, headers) => openSocket(url, { headers });
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };
 
 /** `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). `dictationSeconds`: how long the person's own dictation may be, told with `ready`. */
-export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; dictationSeconds?: () => number; connect?: Connect; log?: (line: string) => void }): WsAttachment {
+export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; dictationSeconds?: () => number; corrections?: () => boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
@@ -140,7 +140,7 @@ export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "te
       if (typeof event.language === "string" && event.language) language = event.language;
       if (event.type === "ready") {
         const most = typeof event.max_seconds === "number" && event.max_seconds > 0 ? event.max_seconds : Infinity;
-        event = { ...event, provider: candidate.name, ...(opts.dictationSeconds && caller.tag === "voice-input" ? { dictation_seconds: Math.min(opts.dictationSeconds(), most) } : {}) };
+        event = { ...event, provider: candidate.name, ...(opts.dictationSeconds && caller.tag === "voice-input" ? { dictation_seconds: Math.min(opts.dictationSeconds(), most) } : {}), ...(opts.corrections && caller.tag === "voice-input" ? { corrections: opts.corrections() } : {}) };
       }
       else if (event.type === "final" && Number.isInteger(event.segment_id) && typeof event.text === "string") finals.set(event.segment_id as number, [...event.text].length);
       else if (event.type === "done") done = true;

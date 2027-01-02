@@ -5,6 +5,7 @@
  * routes (dev/fake-voice.ts), with a scripted microphone. Never a real microphone, never a paste.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { correct, toggle } from "../../../../src/web/spoken-edits.ts";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import { Resampler, parseWav, pcm16FromFloat, rmsOfPcm16, wavTo16k } from "../shared/audio.ts";
 import {
@@ -22,7 +23,10 @@ import {
   parseVoiceSettings,
   pushLevel,
   restores,
+  REVIEW_MS,
+  reviewAct,
   route,
+  saidOf,
   SHOT_BUDGET,
   shotSize,
   shows,
@@ -141,6 +145,13 @@ const words: OverlayWords = {
   tryFooter: "click Stop",
   toggleFooter: "run it again",
   transcribing: "Transcribing…",
+  checking: "Looking…",
+  reviewHint: "Click struck words",
+  reviewUndo: "Have them back",
+  reviewRedo: (o, n) => `${o} → ${n}`,
+  reviewAsSaid: "As I said it",
+  insertNow: "Insert now",
+  sendNow: "Send now",
   sending: (a) => `Sending to ${a}…`,
   sendingUnknown: "Sending…",
   kept: (a, l, s) => `Kept in ${a}${l ? ` · ${l}` : ""}${s ? " · with a screenshot" : ""}`,
@@ -166,6 +177,23 @@ describe("overlay", () => {
     expect(shows({ phase: "note" })).toBe(4000);
     expect(shows({ phase: "note", clipboard: true })).toBe(6000);
     expect(shows({ phase: "listening" })).toBeNull();
+  });
+  test("corrections: the struck words in place, what was had back beside them", () => {
+    const doc = correct({ text: "Let's meet at 3 pm, no, 4 pm.", marks: [] });
+    const review = { doc, checking: false, held: false, round: 1 };
+    const v = overlayView({ ...base, phase: "review", review }, words);
+    expect(v.review).toMatchObject({ off: [], go: "Insert now", asSaid: "As I said it", ms: REVIEW_MS });
+    expect(v.review!.pieces.map((p) => (p.struck ? `[${p.text}]` : p.text)).join("")).toBe("Let's meet at [3 pm]4 pm.");
+    expect(v.startedAt).toBeUndefined();
+    const o = overlayView({ ...base, dest: "note", phase: "review", review: { ...review, doc: toggle(doc, 0) } }, words);
+    expect(o.words).toBe("Let's meet at 3 pm, no, 4 pm.");
+    expect(o.review).toMatchObject({ off: [{ mark: 0, old: "3 pm", now: "4 pm" }], go: "Send now" });
+    expect(o.review!.asSaid).toBeUndefined();
+  });
+  test("what the page and the Space may say of corrections", () => {
+    expect([reviewAct({ kind: "toggle", mark: 1 }), reviewAct({ kind: "toggle" }), reviewAct({ kind: "hold" }), reviewAct({ kind: "x" }), reviewAct(null)]).toEqual([{ kind: "toggle", mark: 1 }, null, { kind: "hold", on: false }, null, null]);
+    expect(saidOf({ edits: [{ kind: "fix", old: "a", now: "b", said: "c" }, { kind: "other", old: "a", now: "b", said: "c" }, 3] })).toEqual([{ kind: "fix", old: "a", now: "b", said: "c" }]);
+    expect([saidOf(null), saidOf({ edits: 1 })]).toEqual([[], []]);
   });
   test("--dictate shows no key cap", () => {
     expect(overlayView({ ...base, toggle: true }, words)).toMatchObject({ footer: "run it again" });
@@ -276,7 +304,7 @@ beforeAll(() => {
 afterAll(() => fake.stop());
 beforeEach(() => {
   fake.setMode("ready");
-  Object.assign(fake.voice, { speech: "live", live: [], clips: [], notes: [], captureFail: [], noTargets: false });
+  Object.assign(fake.voice, { speech: "live", live: [], clips: [], notes: [], captureFail: [], noTargets: false, heard: null, corrections: false, edits: null, editsMs: 0 });
 });
 
 const say = (key: keyof typeof en, vars: Record<string, string> = {}) => en[key].replace(/\{(\w+)\}/g, (m, k: string) => vars[k] ?? m);
@@ -395,6 +423,96 @@ describe("flow", () => {
     h.flow.cancel();
     expect(h.flow.busy).toBe("idle");
     expect(h.fields).toEqual([]);
+  });
+
+  /** Says it and lets go. */
+  const spoken = async (h: Harness, heard: string, dest: "field" | "note" | "try" = "field") => {
+    Object.assign(fake.voice, { heard: [heard], corrections: true });
+    h.flow.press(dest);
+    await until(() => fake.voice.live[0]?.audioBytes! >= 3200 * 12);
+    h.flow.release(dest);
+  };
+  const MEET = "Let's meet at 3 pm, no, 4 pm.";
+
+  test("a correction said on the way is shown, then goes by itself", async () => {
+    const h = harness();
+    await spoken(h, MEET);
+    await until(() => h.flow.busy === "review");
+    expect(h.fields).toEqual([]);
+    expect(h.overlays.at(-1)).toMatchObject({ phase: "review", review: { checking: false, held: false } });
+    await until(() => h.fields.length === 1);
+    expect(h.fields).toEqual(["Let's meet at 4 pm."]);
+    expect(h.overlays.at(-1)).toBeNull();
+  }, 8000);
+
+  test("struck words had back; the pointer on the card holds it", async () => {
+    const h = harness();
+    await spoken(h, MEET);
+    await until(() => h.flow.busy === "review");
+    h.flow.review({ kind: "hold", on: true });
+    h.flow.review({ kind: "toggle", mark: 7 });
+    h.flow.review({ kind: "toggle", mark: 0 });
+    expect(h.overlays.at(-1)?.review).toMatchObject({ held: true, doc: { text: MEET } });
+    await Bun.sleep(REVIEW_MS + 200);
+    expect(h.fields).toEqual([]);
+    h.flow.review({ kind: "go" });
+    h.flow.review({ kind: "go" });
+    await until(() => h.fields.length === 1);
+    expect(h.fields).toEqual([MEET]);
+  }, 9000);
+
+  test("the key again: nothing while it is down, at once when let go, and no new recording", async () => {
+    const h = harness();
+    await spoken(h, MEET);
+    await until(() => h.flow.busy === "review");
+    h.flow.press("field");
+    h.flow.release("note");
+    expect([h.fields, h.overlays.at(-1)?.review?.held]).toEqual([[], true]);
+    h.flow.release("field");
+    expect(h.fields).toEqual(["Let's meet at 4 pm."]);
+    expect([h.flow.busy, h.mic.started]).toEqual(["idle", 1]);
+  });
+
+  test("what the rules cannot tell the Space's model does; nothing found goes at once", async () => {
+    const h = harness();
+    Object.assign(fake.voice, { edits: [{ kind: "fix", old: "Tom", now: "Anna", said: "sorry, I mean Anna" }], editsMs: 150 });
+    await spoken(h, "Ask Tom to review it, sorry, I mean Anna.");
+    await until(() => h.flow.busy === "review");
+    expect(h.overlays.at(-1)?.review).toMatchObject({ checking: true });
+    await until(() => h.overlays.at(-1)?.review?.checking === false);
+    h.flow.review({ kind: "go" });
+    expect(h.fields).toEqual(["Ask Anna to review it."]);
+    fake.voice.live = [];
+    fake.voice.edits = null;
+    await spoken(h, "Ask Tom to review it, sorry, I mean Anna.");
+    await until(() => h.fields.length === 2);
+    expect(h.fields[1]).toBe("Ask Tom to review it, sorry, I mean Anna.");
+  });
+
+  test("not waiting for the model: the words as they are, and its late answer changes nothing", async () => {
+    const h = harness();
+    Object.assign(fake.voice, { edits: [{ kind: "fix", old: "Tom", now: "Anna", said: "sorry, I mean Anna" }], editsMs: 300 });
+    await spoken(h, "Ask Tom to review it, sorry, I mean Anna.");
+    await until(() => h.flow.busy === "review");
+    h.flow.review({ kind: "go" });
+    await Bun.sleep(400);
+    expect(h.fields).toEqual(["Ask Tom to review it, sorry, I mean Anna."]);
+  });
+
+  test("a note is sent corrected, and as said when asked; an earlier Space's words stay", async () => {
+    const h = harness({ target: "notes/keep" });
+    await spoken(h, MEET, "note");
+    await until(() => h.flow.busy === "review");
+    h.flow.review({ kind: "asSaid" });
+    await until(() => fake.voice.notes.length === 1);
+    expect(fake.voice.notes[0]!.text).toBe(MEET);
+    await until(() => h.flow.busy === "idle");
+    Object.assign(fake.voice, { live: [], heard: [MEET], corrections: false });
+    h.flow.press("field");
+    await until(() => fake.voice.live[0]?.audioBytes! >= 3200 * 12);
+    h.flow.release("field");
+    await until(() => h.fields.length === 1);
+    expect(h.fields).toEqual([MEET]);
   });
 
   test("a Space without a live socket: the recording goes up as a clip", async () => {

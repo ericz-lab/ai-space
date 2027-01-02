@@ -13,11 +13,12 @@
  *   `MAX_FLAT` bytes is accepted from it.
  * - A hidden run (`quiet`) never shows it, never writes the clipboard and never asks for a file.
  */
-import { app, BrowserWindow, ClipboardItem, clipboard, dialog, type IpcMainEvent, ipcMain, nativeImage, nativeTheme, screen } from "electron";
+import { app, BrowserWindow, ClipboardItem, clipboard, dialog, type IpcMainEvent, ipcMain, nativeImage, screen } from "electron";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type EditorPicture, isFlatPng, placeEditor, SE, type ShotEditorView, shotFileName } from "../shared/shot-editor.ts";
 import type { Ctx } from "./ctx.ts";
+import { floatLook } from "./float-look.ts";
 
 const PARTITION = "quick-order";
 
@@ -105,7 +106,7 @@ export class ShotEditor {
   }
 
   private full(): ShotEditorView {
-    return { session: this.session, focus: this.focusSeq, lang: this.d.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.d.ctx.platform, ...(this.sample ? { sample: true } : {}) };
+    return { session: this.session, focus: this.focusSeq, lang: this.d.ctx.i18n.lang(), ...floatLook(this.d.ctx), platform: this.d.ctx.platform, ...(this.sample ? { sample: true } : {}) };
   }
 
   /** Sends the view to the page (theme, language, a new showing). */

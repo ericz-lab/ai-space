@@ -34,3 +34,31 @@ export function VoiceLength() {
     </>
   );
 }
+
+/** Whether corrections said in a dictation are made, for every device of the Space (docs/speech.md#spoken-corrections). Nothing while a Space does not know it. */
+export function VoiceCorrections() {
+  const { t } = useLang();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    getJson<{ on: boolean }>("/api/voice/corrections").then((d) => setOn(d.on), () => {});
+  }, []);
+  if (on === null) return null;
+  const pick = (next: boolean) => {
+    setOn(next);
+    setErr("");
+    sendJson("PUT", "/api/voice/corrections", { on: next }).catch((e: Error) => {
+      setOn(on);
+      setErr(e.message);
+    });
+  };
+  return (
+    <>
+      <label className="setrow">
+        {t("settings.voiceCorrections")}
+        <input type="checkbox" role="switch" checked={on} onChange={() => pick(!on)} />
+      </label>
+      <p className="setnote" role={err ? "alert" : undefined}>{err || t("settings.voiceCorrectionsHelp")}</p>
+    </>
+  );
+}

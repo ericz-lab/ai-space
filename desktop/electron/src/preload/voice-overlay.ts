@@ -1,6 +1,6 @@
 /**
  * The voice overlay's bridge (src/main/voice-overlay.ts): what to draw comes in, the microphone's
- * PCM and its state go out, on the overlay's own channels and nothing else. A message that came
+ * PCM, its state and what is done about a correction go out, on the overlay's own channels and nothing else. A message that came
  * before the page listened is handed over when it does. Runs sandboxed; bundled to
  * dist/voice-overlay.cjs.
  */
@@ -33,4 +33,5 @@ contextBridge.exposeInMainWorld("voiceOverlay", {
   },
   mic: (state: { kind: string; detail?: string }) => ipcRenderer.send(VO.mic, state),
   audio: (pcm: ArrayBuffer) => ipcRenderer.send(VO.audio, pcm),
+  act: (act: unknown) => ipcRenderer.send(VO.act, act),
 });

@@ -11,9 +11,12 @@
  *   `POST /api/voice/transcribe` when the live route will not answer.
  * - The words go into the field in front (`field`), to the note's app (`note`:
  *   `POST /api/capture/text|image?to=`), or back to Preferences (`try`).
+ * - Corrections said in them ("at 3, no, 4") are made first and shown on the card for a moment,
+ *   where the person has any of them back; the key pressed again, or the button, sends at once.
  * - A press of either key while something is on its way is ignored; only the key that started a
  *   recording ends it. One Space only: the one on show; it never falls over to another.
  */
+import { asSaid, correct, type Doc, toggle, unsure } from "../../../../src/web/spoken-edits.ts";
 import { SpaceError } from "../core/check.ts";
 import { canTranscribe, LiveSession, startMessage, uploadFields, type VoiceFailure } from "../core/voice.ts";
 import { rmsOfPcm16 } from "../shared/audio.ts";
@@ -23,6 +26,7 @@ import {
   captureBody,
   capturePath,
   captureTarget,
+  CHECK_MS,
   type Delivery,
   type Destination,
   failReason,
@@ -32,8 +36,11 @@ import {
   nextRoute,
   type OverlayState,
   pushLevel,
+  REVIEW_MS,
+  type ReviewAct,
   type Route,
   route as routeFor,
+  saidOf,
   SHOT_WAIT_MS,
   shows,
   smooth,
@@ -102,7 +109,7 @@ export type PressOptions = { keyCap?: string; toggle?: boolean };
 type Run = {
   seq: number;
   dest: Destination;
-  phase: "asking" | "recording" | "finishing" | "sending";
+  phase: "asking" | "recording" | "finishing" | "review" | "sending";
   conn: string;
   space: string;
   opts: PressOptions;
@@ -118,6 +125,14 @@ type Run = {
   ended: boolean;
   timers: Set<() => void>;
   arm?: () => void;
+  /** Phase "review": the corrected words, and what they wait for. */
+  doc?: Doc;
+  checking?: boolean;
+  /** The pointer is on the card; the key that is down again. */
+  over?: boolean;
+  again?: Destination;
+  round: number;
+  wait?: () => void;
 };
 
 const failureOf = (e: unknown) => (e instanceof SpaceError ? { network: e.kind === "network", status: e.status, message: e.message } : { network: false, status: 0, message: e instanceof Error ? e.message : String(e) });
@@ -131,7 +146,7 @@ export class VoiceFlow {
   constructor(private readonly d: FlowDeps) {}
 
   /** What a press would do now (`--dictate` toggles by it). */
-  get busy(): "idle" | "asking" | "recording" | "finishing" {
+  get busy(): "idle" | "asking" | "recording" | "finishing" | "review" {
     const r = this.run;
     if (!r) return "idle";
     return r.phase === "sending" ? "finishing" : r.phase;
@@ -146,10 +161,15 @@ export class VoiceFlow {
 
   /** The key went down long enough (or `--dictate`, or Try it). Ignored while something is on its way. */
   press(dest: Destination, opts: PressOptions = {}): void {
+    if (this.run?.phase === "review") {
+      // It goes when the key is let go: a paste with the key down would be another shortcut.
+      this.run.again = dest;
+      return this.hold(this.run);
+    }
     if (this.run) return;
     const sp = this.d.space();
     if (!sp) return this.note(dest, undefined, this.d.say("voiceNoSpace"));
-    const r: Run = { seq: ++this.seq, dest, phase: "asking", conn: sp.id, space: sp.name, opts, levels: [], level: 0, lastLevelAt: 0, ended: false, timers: new Set() };
+    const r: Run = { seq: ++this.seq, dest, phase: "asking", conn: sp.id, space: sp.name, opts, levels: [], level: 0, lastLevelAt: 0, ended: false, round: 0, timers: new Set() };
     this.run = r;
     if (sp.status === "signin") return this.endWith(r, this.d.say("voiceSignIn", { space: sp.name }));
     if (sp.status === "unpaired") return this.endWith(r, this.d.say("unpairedFirst", { space: sp.name }));
@@ -162,6 +182,10 @@ export class VoiceFlow {
   /** That key was let go: only the key that started a recording ends it. */
   release(dest: Destination): void {
     const r = this.run;
+    if (r?.phase === "review") {
+      if (r.again === dest || r.opts.toggle) this.settle(r);
+      return;
+    }
     if (!r || r.dest !== dest) return;
     if (r.phase === "asking") return this.cancel();
     if (r.phase === "recording") r.session?.stop();
@@ -170,6 +194,10 @@ export class VoiceFlow {
   /** Another key went with the held one: nothing is sent. */
   cancel(): void {
     const r = this.run;
+    if (r?.phase === "review") {
+      delete r.again;
+      return this.hold(r);
+    }
     if (!r || r.phase === "finishing" || r.phase === "sending") return;
     this.finish(r);
     r.session?.abort();
@@ -237,7 +265,7 @@ export class VoiceFlow {
         }
       },
       changed: () => this.changed(r),
-      deliver: (text) => void this.deliver(r, text),
+      deliver: (text) => this.deliver(r, text),
       failed: (why, heard) => this.failed(r, why, heard),
     });
     r.session = session;
@@ -318,7 +346,7 @@ export class VoiceFlow {
       // The session calls `deliver` or `failed` right after it ended; with neither, nothing was
       // heard (a cancel ends the run first).
       queueMicrotask(() => {
-        if (this.run === r && !r.ended && r.phase !== "sending") this.endWith(r, this.d.say("voiceNotHeard"), r.dest === "try" ? { error: this.d.say("voiceTryNothing") } : undefined);
+        if (this.run === r && !r.ended && r.phase !== "sending" && r.phase !== "review") this.endWith(r, this.d.say("voiceNotHeard"), r.dest === "try" ? { error: this.d.say("voiceTryNothing") } : undefined);
       });
       return;
     }
@@ -328,8 +356,74 @@ export class VoiceFlow {
 
   // ------------------------------------------------------------ where the words go
 
-  private async deliver(r: Run, text: string): Promise<void> {
+  private deliver(r: Run, heard: string): void {
     if (this.run !== r) return;
+    const said: Doc = { text: heard, marks: [] };
+    const doc = r.session?.corrections ? correct(said) : said;
+    if (r.dest === "try" || !r.session?.corrections) return void this.hand(r, doc.text);
+    const asks = unsure(doc);
+    if (!asks && !doc.marks.length) return void this.hand(r, doc.text);
+    r.phase = "review";
+    r.doc = doc;
+    r.checking = asks;
+    this.hold(r);
+    if (asks) void this.check(r, doc);
+  }
+
+  /** What the rules could not tell, a model of the Space says, if it does in time. */
+  private async check(r: Run, doc: Doc): Promise<void> {
+    const late = new Promise<null>((res) => r.timers.add(this.d.after(CHECK_MS, () => res(null))));
+    const answer = await Promise.race([this.d.postJson(r.conn, "/api/voice/corrections", { text: doc.text }).catch(() => null), late]);
+    if (this.run !== r || !r.checking) return;
+    r.checking = false;
+    // Words the person had back meanwhile stay so.
+    if (r.doc === doc) r.doc = correct(doc, 0, saidOf(answer));
+    if (!r.doc!.marks.length) return this.settle(r);
+    this.hold(r);
+  }
+
+  /** Shows the corrected words, and starts the wait again unless something holds it. */
+  private hold(r: Run): void {
+    if (r.wait) {
+      r.wait();
+      r.timers.delete(r.wait);
+      delete r.wait;
+    }
+    const held = !!r.over || r.again !== undefined;
+    r.round++;
+    if (!held && !r.checking) {
+      r.wait = this.d.after(REVIEW_MS, () => this.settle(r));
+      r.timers.add(r.wait);
+    }
+    this.show(r, { review: { doc: r.doc!, checking: !!r.checking, held, round: r.round } });
+  }
+
+  /** What the person did on the card. */
+  review(act: ReviewAct): void {
+    const r = this.run;
+    if (!r || r.phase !== "review" || !r.doc) return;
+    if (act.kind === "go") return this.settle(r);
+    if (act.kind === "asSaid") {
+      r.doc = asSaid(r.doc);
+      return this.settle(r);
+    }
+    if (act.kind === "hold") {
+      if (!!r.over === act.on) return;
+      r.over = act.on;
+    } else {
+      if (!r.doc.marks[act.mark]) return;
+      r.doc = toggle(r.doc, act.mark);
+    }
+    this.hold(r);
+  }
+
+  private settle(r: Run): void {
+    if (this.run !== r || r.phase !== "review") return;
+    r.checking = false;
+    void this.hand(r, r.doc!.text);
+  }
+
+  private async hand(r: Run, text: string): Promise<void> {
     if (r.dest === "try") {
       this.finish(r);
       this.d.tried?.({ text });
@@ -412,7 +506,7 @@ export class VoiceFlow {
   private state(r: Run): OverlayState {
     return {
       dest: r.dest,
-      phase: r.phase === "asking" ? "starting" : r.phase === "recording" ? (r.startedAt ? "listening" : "starting") : r.phase === "finishing" ? "transcribing" : "sending",
+      phase: r.phase === "asking" ? "starting" : r.phase === "recording" ? (r.startedAt ? "listening" : "starting") : r.phase === "finishing" ? "transcribing" : r.phase,
       space: r.space,
       ...(r.target ? { app: targetTitle(r.target, this.d.lang()) } : {}),
       text: r.session?.text ?? "",

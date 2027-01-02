@@ -9,6 +9,7 @@
  *                                    (403) when an Origin other than the Space's is sent, 503 when
  *                                    `speech` is "clip" (a provider without a live socket)
  *   POST /api/voice/transcribe       multipart `file` + `language` → { ok, text }
+ *   POST /api/voice/corrections      { text } → { ok, edits }: `edits`, 404 when null (an earlier Space)
  *   GET  /api/capture                the targets (docs/events.md#capture): Orders (text, image) and
  *                                    Notes (text); `targets` sets others (`captureTargets(n)`)
  *   POST /api/capture/text?to=       { text, via, id } → { ok, url, label }; a repeated id answers the first; an app's
@@ -34,12 +35,18 @@ export type VoiceState = {
   noTargets: boolean;
   /** Frames between partials. */
   framesPerPartial: number;
+  /** What is heard instead of `FAKE_HEARD`, and that corrections said in it are made. */
+  heard: string[] | null;
+  corrections: boolean;
+  /** What its model names as corrections, after `editsMs`. */
+  edits: unknown[] | null;
+  editsMs: number;
 };
 
 /** A live socket's data; `kind` lets dev/fake-space.ts tell it from its own sockets in one handler. */
 export type WsData = { kind: "realtime"; i: number; rec: LiveRec; lang: "zh" | "en"; frames: number; seg: number; text: string };
 
-export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], targets: TARGETS, noTargets: false, framesPerPartial: 4 });
+export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], targets: TARGETS, noTargets: false, framesPerPartial: 4, heard: null, corrections: false, edits: null, editsMs: 0 });
 
 /** What the fake transcriber "hears", by the language of the `start`. */
 export const FAKE_HEARD = {
@@ -99,6 +106,10 @@ export async function voiceRoute(req: Request, srv: VoiceServer, st: VoiceState,
     const heard = FAKE_HEARD[language === "zh" ? "zh" : "en"];
     return json({ ok: true, text: bytes > 44 + 3200 ? heard.join(language === "zh" ? "" : " ") : "" });
   }
+  if (path === "/api/voice/corrections" && req.method === "POST") {
+    await Bun.sleep(st.editsMs);
+    return st.edits ? json({ ok: true, edits: st.edits }) : json({ ok: false, error: "not found" }, 404);
+  }
   if (path === "/api/capture" && req.method === "GET") {
     const t = st.noTargets ? [] : st.targets;
     return json({ ok: true, image: true, targets: t.filter((x) => x.kinds.includes("image")), text: true, textTargets: t.filter((x) => x.kinds.includes("text")) });
@@ -150,7 +161,7 @@ export function voiceSocket(st: VoiceState) {
           rec.start = m;
           d.lang = m.language === "zh" ? "zh" : "en";
           ws.send(JSON.stringify({ type: "loading" }));
-          setTimeout(() => ws.send(JSON.stringify({ type: "ready", sample_rate: 16000, max_seconds: 90, max_frame_bytes: 3200 })), 30);
+          setTimeout(() => ws.send(JSON.stringify({ type: "ready", sample_rate: 16000, max_seconds: 90, max_frame_bytes: 3200, corrections: st.corrections })), 30);
         } else if (m.type === "stop") {
           rec.stopped = true;
           if (d.text) ws.send(JSON.stringify({ type: "final", segment_id: d.seg, text: d.text }));
@@ -164,7 +175,7 @@ export function voiceSocket(st: VoiceState) {
       }
       rec.audioBytes += msg.byteLength;
       d.frames++;
-      const heard = FAKE_HEARD[d.lang];
+      const heard = st.heard ?? FAKE_HEARD[d.lang];
       if (d.frames % st.framesPerPartial === 0 && d.seg < heard.length) {
         d.text = heard[d.seg]!;
         ws.send(JSON.stringify({ type: "partial", segment_id: d.seg, text: d.text }));

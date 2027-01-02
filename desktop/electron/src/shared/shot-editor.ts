@@ -9,6 +9,7 @@
  * picture's own pixels, so the flattened picture is always at its natural size. Pure (no DOM, no
  * Electron); the window is src/main/shot-editor.ts, its page src/renderer/shot-editor/.
  */
+import type { FloatLook } from "./panel-look.ts";
 import type { Platform } from "./platform.ts";
 import type { Rect } from "./quick-order.ts";
 
@@ -394,13 +395,12 @@ export function isFlatPng(v: unknown): v is Uint8Array {
 export type EditorPicture = { session: number; data: Uint8Array; type: "image/png" | "image/jpeg"; width: number; height: number; scale: number };
 
 /** What the page draws around the picture (main → page), sent again on a change of theme or language. */
-export type ShotEditorView = {
+export type ShotEditorView = FloatLook & {
   /** A new picture, a new history; the same number keeps the marks (Edit from the box). */
   session: number;
   /** Changes each time the window is shown: the page takes the keyboard and is ready for another action. */
   focus: number;
   lang: "en" | "zh";
-  dark: boolean;
   platform: Platform;
   /** A developer screenshot: a few marks placed on the picture to show the look. */
   sample?: boolean;

@@ -1106,6 +1106,9 @@ stop at each end of the place. ⌘K and ⌘B in the view are the page's, the win
 marked up in an editor, then a small box to write an order ([orders.md](orders.md)) with the
 picture attached, or a note with it to another app that takes both.
 
+The box, the editor and the voice overlay wear what the page of the selected Space says it wears (`src/main/float-look.ts`,
+`src/renderer/wear.ts`), and the panel's default palette until one has said so.
+
 - **The screenshot** is taken at the press:
   - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
     pick a window. Esc there takes none, and nothing opens. The file goes to a temporary folder and
@@ -1334,6 +1337,24 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
 - **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (in the Space's
   Settings › General when connected, and in Desktop Client's Settings › Voice when standalone).
   It is sent in the socket's `start` message and with the clip.
+
+### Spoken corrections
+
+Corrections said while holding the key are made before the words go, by the rules of the message box
+([develop.md](develop.md#spoken-corrections)). A text pasted into another app can no longer be changed from here, so the overlay
+shows it first:
+
+- **The card stays 3 s** with the struck words in place, then the corrected text is pasted, or the note sent. Text
+  without a correction goes at once, as before.
+- **A click on struck words brings them back**; "As I said it" brings back all of them and goes. The wait starts
+  again after each click and stands still while the pointer is on the card.
+- **"Insert now"**, or the key pressed and let go again, goes at once. It goes when the key is let go, as a paste with the
+  key down would be another shortcut.
+- **When the rules cannot tell** and the words hint at a correction, the Space's model is asked for at most 7 s, with "Insert now" beside it.
+
+The overlay takes the pointer only then, and only while it is on the card (on Linux, for as long as the card waits); it never takes the keyboard. The Space says in
+its `ready` whether corrections are on; an earlier Space does not, and a clip sent without the live route has no `ready`, so their words
+go as heard.
 
 ### The keys
 

@@ -4,6 +4,9 @@
  */
 export type PanelLook = { scheme: "light" | "dark"; vars: Record<string, string> };
 
+/** What a floating window of the client wears (src/main/float-look.ts, src/renderer/wear.ts). */
+export type FloatLook = { dark: boolean; look: PanelLook | null };
+
 const VAR = /^--[a-z0-9-]{1,40}$/;
 
 /** A look as a page sent it, or null: only custom properties with plain values. */

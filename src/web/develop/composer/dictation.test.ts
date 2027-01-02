@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import type { VoiceNote, VoiceState } from "../../voice.ts";
-import { type Trouble, dictate, dictationAt } from "./dictation.ts";
+import { type Mark, type Said, pieces, toggle } from "../../spoken-edits.ts";
+import { type Correcting, type Trouble, dictate, dictationAt } from "./dictation.ts";
 
 /** A recorder the test speaks for: `heard`, `turn` and `fail` are what the speech service would say. */
-function spoken(at: string, before = "", waitMs?: number, typingMs?: number) {
+function spoken(at: string, before = "", waitMs?: number, typingMs?: number, correcting?: Correcting, pauseMs?: number) {
   let on!: { text: (t: string) => void; state: (s: VoiceState) => void; error: (e: string) => void; note: (n: VoiceNote | null) => void };
   const did: string[] = [];
   const d = dictate(at, before, (text, state, error, note) => {
     on = { text, state, error, note };
     return { start: async () => void did.push("start"), stop: () => void did.push("stop"), dispose: () => void did.push("dispose") };
-  }, waitMs, typingMs);
+  }, waitMs, typingMs, correcting, pauseMs);
   d.start();
   on.state("recording");
   return { d, did, heard: (t: string) => on.text(t), turn: (s: VoiceState) => on.state(s), note: (n: VoiceNote | null) => on.note(n), fail: (e: string) => (on.error(e), on.state("idle")) };
@@ -273,4 +274,83 @@ test("Enter before the microphone was open, over an empty box: it says that noth
   v.d.send(false);
   v.turn("idle");
   expect(b.told).toEqual([{ note: { kind: "silent" } }]);
+});
+
+/** A dictation whose corrections are made, and a box that keeps what it shows; `model`: what one would name. */
+function corrected(at: string, model: Said[] = [], before = "") {
+  const asked: string[] = [], mended: Said[][] = [];
+  let show = { text: before, marks: [] as Mark[] };
+  const v = spoken(at, before, undefined, 20, { on: () => true, ask: async (text) => (asked.push(text), model) }, 20);
+  const b = { ...box(), write: (text: string, marks: Mark[]) => void (show = { text, marks }), mend: (said: Said[]) => void mended.push(said) };
+  v.d.attach(b);
+  return { ...v, b, asked, mended, doc: () => show, drawn: () => pieces(show).map((p) => (p.struck ? `[${p.text}]` : p.text)).join("") };
+}
+
+test("a correction is made once the person pauses, and grows with its last word", async () => {
+  const v = corrected("c1");
+  v.heard("明天3点开会，不对，是4点");
+  expect(v.drawn()).toBe("明天3点开会，不对，是4点");
+  await Bun.sleep(40);
+  expect(v.drawn()).toBe("明天[3点]4点开会");
+  v.heard("明天3点开会，不对，是4点半，带电脑。");
+  expect(v.drawn()).toBe("明天[3点]4点半开会，带电脑。");
+  expect(v.asked).toEqual([]);
+  v.d.drop();
+});
+
+test("Enter sends the corrected words, also those no pause came after", () => {
+  const v = corrected("c2");
+  v.heard("明天3点开会");
+  v.d.send(false);
+  v.heard("明天3点开会，不对，是4点。");
+  v.turn("idle");
+  expect(v.b.sent).toEqual([["明天4点开会。", false]]);
+});
+
+test("taken back, the person's words stay so while more is said", async () => {
+  const v = corrected("c3");
+  v.heard("明天3点开会，不对，是4点");
+  await Bun.sleep(40);
+  const off = toggle(v.doc(), 0);
+  v.d.edit(off.text, off.text.length, off.marks);
+  await Bun.sleep(40);
+  v.heard("明天3点开会，不对，是4点。在5号楼，不对，6号楼。");
+  await Bun.sleep(40);
+  expect(v.drawn()).toBe("明天3点开会，不对，是4点。在[5号]6号楼。");
+  v.d.stop();
+  v.turn("idle");
+  expect(v.doc().text).toBe("明天3点开会，不对，是4点。在6号楼。");
+});
+
+test("written around, a correction can still be taken back; what was typed asks for nothing", async () => {
+  const v = corrected("c4", [], "不是A，不对，是4点。");
+  v.heard("明天3点开会，不对，是5点");
+  await Bun.sleep(40);
+  expect(v.doc().text).toBe("不是A，不对，是4点。 明天5点开会");
+  v.d.drop();
+});
+
+test("a model is asked about the rest, once; its answer comes late as well", async () => {
+  const said: Said = { kind: "fix", old: "上海", now: "北京", said: "不对，北京" };
+  const v = corrected("c5", [said]);
+  v.heard("周末去上海，不对，北京。");
+  await Bun.sleep(40);
+  expect(v.asked).toEqual(["周末去上海，不对，北京。"]);
+  expect(v.drawn()).toBe("周末去[上海]北京。");
+  v.d.drop();
+
+  const late = corrected("c6", [said]);
+  late.heard("周末去上海，不对，北京。");
+  late.d.stop();
+  late.turn("idle");
+  expect(late.doc().text).toBe("周末去上海，不对，北京。");
+  await Bun.sleep(5);
+  expect(late.mended).toEqual([[said]]);
+
+  const sent = corrected("c7", [said]);
+  sent.heard("周末去上海，不对，北京。");
+  sent.d.send(false);
+  sent.turn("idle");
+  await Bun.sleep(5);
+  expect([sent.asked.length, sent.b.sent.length]).toEqual([0, 1]);
 });

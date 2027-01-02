@@ -4179,6 +4179,15 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-voice-wait > button:hover { background: var(--fill-hover); }
 .develop-composer.waits :is(.orders-composer-tools > :not(.develop-voice-wait), .orders-composer-send > :not(.chat-send)) { display: none; }
 .develop-composer.waits textarea { color: var(--muted); }
+/* Corrections said into a box (SpokenMarks.tsx): the lines through its words, and each one under it. */
+.spoken-layer { position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+.spoken-layer s { border-radius: 4px; background: color-mix(in srgb, var(--solid) 50%, transparent); text-decoration: line-through 1.5px var(--muted); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.spoken-layer mark { border-radius: 4px; background: var(--fill-on); color: transparent; }
+.spoken-note { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 6px 4px 0; font-size: 12px; line-height: 18px; color: var(--muted); }
+.spoken-note button { display: inline-flex; gap: 5px; max-width: 100%; min-height: 24px; align-items: center; padding: 2px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.spoken-note button:hover { background: var(--fill-hover); color: var(--text); }
+.spoken-note button > * { min-width: 0; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spoken-note :is(.now, .all) { color: var(--text); font-weight: 500; }
 /* The ring's popover hangs over the box, from its right edge, as the menus do. */
 .develop-ring-wrap { display: inline-flex; }
 .develop-ring { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: var(--ctl-s); height: var(--ctl-s); padding: 0 5px; border: 0; border-radius: 999px; background: none; cursor: pointer; color: var(--muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; }
