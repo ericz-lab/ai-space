@@ -28,6 +28,8 @@ class PhoneWidgetsTests {
     private lateinit var space: Connection
     private lateinit var widgets: PhoneWidgets
     private val asked: MutableList<String> = Collections.synchronizedList(ArrayList())
+    /** The `done` of each action that came, null when it had none. */
+    private val wanted: MutableList<Boolean?> = Collections.synchronizedList(ArrayList())
     private val dir = Files.createTempDirectory("aispace-phone-widgets").toFile()
     private val store = PhoneWidgetStore(dir)
     private var now = Instant.ofEpochSecond(1_790_000_000)
@@ -35,10 +37,10 @@ class PhoneWidgetsTests {
     private var isSigningOut = false
     private var isDone = false
 
-    /** What the Space does: an action turns [isDone], as an app would, unless a test says otherwise. */
+    /** What the Space does: an action sets [isDone] as it asks, unless a test says otherwise. */
     private var onRead: () -> MockResponse = { MockResponse().setBody("""{"ok":true,"widgets":[${row()},${row("todo/b")}]}""") }
     private var onAction: () -> MockResponse = {
-        isDone = !isDone
+        isDone = wanted.last() ?: !isDone
         MockResponse().setBody("""{"ok":true,"message":"Well done","widget":${row()}}""")
     }
 
@@ -51,7 +53,9 @@ class PhoneWidgetsTests {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                asked.add("${request.method} ${request.path} ${if (request.method == "POST") JSONObject(request.body.readUtf8()).optString("action") else ""}".trim())
+                val body = if (request.method == "POST") JSONObject(request.body.readUtf8()) else null
+                body?.let { wanted.add(it.opt("done") as Boolean?) }
+                asked.add("${request.method} ${request.path} ${body?.optString("action").orEmpty()}".trim())
                 return if (request.method == "POST") onAction() else onRead()
             }
         }
@@ -107,26 +111,19 @@ class PhoneWidgetsTests {
         now = now.plusSeconds(600)
         assertTrue(widgets.tap(1, "t1"))
         widgets.send()
-        assertEquals(0, asked.count { it.startsWith("POST") })
+        // The wanted state goes along, so the Space has nothing to change.
+        assertEquals(listOf<Boolean?>(true), wanted)
         assertTrue(isTicked())
-        assertTrue(shown().pending.isEmpty())
         assertNull(shown().note)
-        // And one that still is as it was drawn is turned.
         now = now.plusSeconds(600)
         widgets.tap(1, "t1")
         widgets.send()
-        assertEquals(1, asked.count { it.startsWith("POST") })
+        assertEquals(listOf<Boolean?>(true, false), wanted)
         assertFalse(isTicked())
-    }
-
-    @Test fun aCheckIsNotSentWhenItsStateCannotBeAsked() = runBlocking {
-        widgets.read()
-        now = now.plusSeconds(600)
-        widgets.tap(1, "t1")
-        onRead = { MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        // A button has no state to want.
+        widgets.tap(1, "run")
         widgets.send()
-        assertEquals(0, asked.count { it.startsWith("POST") })
-        assertEquals(WidgetNote(true, "Not saved"), shown().note)
+        assertEquals(listOf(true, false, null), wanted)
     }
 
     @Test fun aDoubleTapIsOne() = runBlocking {

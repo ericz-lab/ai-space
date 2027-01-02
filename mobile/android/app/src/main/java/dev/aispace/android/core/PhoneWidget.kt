@@ -140,10 +140,7 @@ data class SpaceWidgets(
         fun sendsFromHome(widget: CatalogWidget, action: WidgetAction): Boolean =
             widget.peer == null && action.confirm == null && action.kind.onBlock
 
-        /** How long a check is taken to be as it was last read. */
-        val CHECK_HOLDS: Duration = Duration.ofSeconds(10)
-
-        /** Whether [widget] already has the check of [tick] as it was to become. Sent now, the action would undo that. */
+        /** Whether [widget] already has the check of [tick] as it was to become. */
         fun isSo(widget: CatalogWidget, tick: WidgetTick): Boolean =
             action(widget, tick.action)?.let { it.kind == WidgetAction.Kind.check && it.done == tick.done } == true
 

@@ -221,29 +221,14 @@ class PhoneWidgets(
         if (isSigningOut(space)) return
         // It waited for a network that did not come.
         if (Duration.between(tick.at, now()) > SpaceWidgets.ACTION_ENDS) return fail(space, tick)
-        val kept = store.known(space.id)?.kept?.get(tick.widget)
-        val widget = kept?.widget ?: return fail(space, tick)
+        val widget = store.known(space.id)?.kept?.get(tick.widget)?.widget ?: return fail(space, tick)
         val isCheck = WidgetFace.blocks(widget).any { it.action?.id == tick.action && it.action.kind == WidgetAction.Kind.check }
-        // A check is turned, not set: one ticked elsewhere since it was drawn here would be unticked.
-        if (isCheck && Duration.between(kept.readAt, now()) > SpaceWidgets.CHECK_HOLDS) {
-            val row = when (val a = ask(space)) {
-                is Answer.Shut -> return shut(space.id, a.access)
-                is Answer.Away -> return fail(space, tick)
-                is Answer.Body -> SpaceWidgets.rows(a.text)?.get(tick.widget)?.takeIf { it.opt("ok") != false }
-            }
-            if (isSigningOut(space) || !isSaved(space)) return
-            val seen = row?.let { KeptWidget(it.toString(), now()) }
-            if (seen?.widget?.let { SpaceWidgets.isSo(it, tick) } == true) {
-                store.change(space.id) { it.done(tick, seen.json, null, now()) }
-                return
-            }
-            // What changed there shows here, whatever becomes of the action.
-            if (seen != null) store.change(space.id) { if (tick.widget in it.kept) it.copy(kept = it.kept + (tick.widget to seen)) else it }
-        }
         val path = "${SpaceWidgets.PATH}/${Urls.encodeComponent(widget.app)}/${Urls.encodeComponent(widget.name)}/action"
+        // What it is to become, not only that it was pressed: this one may be older than a tick made elsewhere.
+        val body = org.json.JSONObject().put("action", tick.action).apply { if (isCheck) put("done", tick.done) }
         val (api, unpaired) = reach(space)
         val answer = try {
-            api.answer("POST", path, org.json.JSONObject().put("action", tick.action))
+            api.answer("POST", path, body)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SpaceApiError.AuthenticationRequired) {
