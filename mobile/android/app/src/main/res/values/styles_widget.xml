@@ -2,6 +2,8 @@
 <resources>
     <style name="WidgetText">
         <item name="android:ellipsize">end</item>
+        <!-- A line of Chinese is as high as any other: the rows are counted before they are drawn (WidgetPlan). -->
+        <item name="android:fallbackLineSpacing">false</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:maxLines">1</item>
         <item name="android:textColor">@color/widget_text</item>
