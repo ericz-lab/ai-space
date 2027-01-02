@@ -234,11 +234,13 @@ final class WebSession: NSObject, ObservableObject {
         onGround(now)
     }
 
-    /// Tells the shell's page whether iOS keeps the microphone from this app; asked again whenever that may have changed.
-    func sayMicrophone() {
+    /// Tells the shell's page what it cannot know of this app: whether iOS keeps the microphone from it, asked again
+    /// whenever that may have changed, and that it has widgets for the Home Screen.
+    func sayClient() {
         guard holdsShell, showsShell else { return }
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         webView.evaluateJavaScript(ShellPage.microphoneScript(denied: status == .denied || status == .restricted), in: nil, in: .defaultClient)
+        if PhoneWidgets.exist { webView.evaluateJavaScript(ShellPage.widgetsScript, in: nil, in: .defaultClient) }
     }
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -681,7 +683,7 @@ extension WebSession: WKNavigationDelegate {
         drewEarly = false
         // Its frames went with the last page.
         lent = LentOrigins()
-        sayMicrophone()
+        sayClient()
         // A page came where the failure was.
         if state.isFailure {
             state = .connecting
@@ -696,7 +698,7 @@ extension WebSession: WKNavigationDelegate {
         isLoading = false
         landed()
         takeGround(webView.themeColor)
-        sayMicrophone()
+        sayClient()
         // Over a phone's network what the shell reads to fill its page may be a while behind the page.
         if drewEarly || isRemote && holdsShell { return }
         hasContent = true
@@ -712,7 +714,7 @@ extension WebSession: WKNavigationDelegate {
             self.drewEarly = true
             self.hasContent = true
             self.takeGround(self.webView.themeColor)
-            self.sayMicrophone()
+            self.sayClient()
             self.check()
         }
     }

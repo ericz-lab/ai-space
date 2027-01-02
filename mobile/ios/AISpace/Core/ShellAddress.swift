@@ -111,6 +111,8 @@ enum ShellLinks {
         if r.url.scheme?.lowercased() == DeepLink.scheme {
             // The shell's own button for it is a script's navigation (src/web/MicNotice.tsx).
             if inShell, r.isMainFrame, r.fromConnectionPage, r.url.host?.lowercased() == ShellPage.microphoneLink { return .microphone }
+            // So is its button on a widget's card; all it brings up is a sheet.
+            if inShell, r.isMainFrame, r.fromConnectionPage, let link = DeepLink(r.url), case .widget = link { return .native(link) }
             return r.isLinkActivation ? DeepLink(r.url).map(Route.native) ?? .page : .page
         }
         guard !r.shouldDownload, r.isMainFrame || r.opensNewWindow, hosts.contains(r.url) else { return .page }

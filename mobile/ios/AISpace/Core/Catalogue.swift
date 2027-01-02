@@ -5,25 +5,6 @@ import Foundation
 /// widgets.ts, layout.ts and src/space/peers/client.ts). Every field the app can live without
 /// is optional and a malformed row is skipped, so an older or newer server still decodes.
 
-/// An array that drops the elements it cannot decode instead of failing as a whole.
-struct Lossy<Element: Decodable>: Decodable {
-    var elements: [Element]
-
-    init(from decoder: Decoder) throws {
-        var container = try decoder.unkeyedContainer()
-        var out: [Element] = []
-        while !container.isAtEnd {
-            if let value = try? container.decode(Element.self) { out.append(value) } else { _ = try? container.decode(Skipped.self) }
-        }
-        elements = out
-    }
-
-    private struct Skipped: Decodable {}
-}
-
-extension Lossy: Equatable where Element: Equatable {}
-extension Lossy: Hashable where Element: Hashable {}
-
 struct CatalogApp: Decodable, Hashable {
     struct Service: Decodable, Hashable {
         var port: Int?
@@ -45,41 +26,6 @@ struct CatalogApp: Decodable, Hashable {
     var service: Service?
     /// Set when the app is a package another Space shares over a connection: used here, never managed.
     var connection: String?
-}
-
-struct CatalogWidget: Decodable, Hashable, Identifiable {
-    struct Item: Decodable, Hashable {
-        var text: String
-        var url: String?
-        var time: String?
-    }
-
-    var id: String
-    var peer: String?
-    var stale: Bool?
-    var app: String
-    var name: String
-    var title: String
-    var i18n: I18n?
-    var icon: String?
-    var link: String?
-    var kind: String?
-    /// The card size the operator or the manifest chose: 1x1, 2x1, 1x2 or 2x2.
-    var size: String?
-    var ok: Bool?
-    var items: [Item]?
-    /// A state card instead of the list (Core/WidgetBlocks.swift); empty or absent means the list.
-    var blocks: Lossy<WidgetBlock>?
-    var asOf: String?
-    var staleAfterMs: Double?
-    var error: String?
-    /// The read-only switches inside the card; read leniently (Core/WidgetInteract.swift), so an
-    /// older Space without them, or a malformed one, leaves the card as it was.
-    var views: Lenient<Lossy<WidgetViewDef>>?
-    /// The card's own write-back controls.
-    var actions: Lenient<Lossy<WidgetAction>>?
-    /// The frame the stepless layout keeps for the card (Core/WidgetLayout.swift); nil without one.
-    var frame: Lenient<WidgetFrame>?
 }
 
 struct PeerStatus: Decodable, Hashable, Identifiable {

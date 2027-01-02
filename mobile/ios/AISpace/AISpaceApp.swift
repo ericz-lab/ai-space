@@ -21,6 +21,7 @@ struct AISpaceApp: App {
                 .onChange(of: phase) { before, now in
                     model.setUsageActive(now == .active)
                     if now == .active { model.becameActive() } else if before == .active { model.resigned() }
+                    if now == .background { PhoneWidgets.left(model.store.connections) }
                 }
                 .onAppear {
                     model.network.start()
