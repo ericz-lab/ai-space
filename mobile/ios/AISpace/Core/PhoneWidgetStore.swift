@@ -156,23 +156,33 @@ struct PhoneWidgetStore {
         try SharedFiles.locked(lock) {
             let url = path(space)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            if kept()?.pick.space == space { try FileManager.default.removeItem(at: wishPath) }
         }
     }
 
     // MARK: The widget a new place starts with
 
-    private struct Wish: Codable { var pick: PhoneWidgetPick; var at: Date }
-    private var wishPath: URL { directory.appendingPathComponent("next.json") }
+    private struct Start: Codable { var pick: PhoneWidgetPick; var at: Date }
+    private var startPath: URL { directory.appendingPathComponent("next.json") }
 
-    /// The widget the app was just asked to put on the Home Screen.
-    func wish(_ pick: PhoneWidgetPick, at now: Date) throws { try SharedFiles.write(JSONEncoder().encode(Wish(pick: pick, at: now)), to: wishPath) }
+    /// The widget of a place whose setting nobody touched. iOS does not write it into the place but asks for it each
+    /// time it draws, so it stays the same one for as long as a place shows it, also when it is gone.
+    func start() -> PhoneWidgetPick? { starting()?.pick }
 
-    func wished(_ now: Date) -> PhoneWidgetPick? {
-        kept().flatMap { abs(now.timeIntervalSince($0.at)) < 3600 ? $0.pick : nil }
+    /// The widget the app was just asked to put on the Home Screen, or the first there is. `placed`: what stands there
+    /// now, nil when iOS did not say.
+    func start(with pick: PhoneWidgetPick, at now: Date, placed: Set<PhoneWidgetPick>?) throws {
+        if let old = starting()?.pick, placed?.contains(old) ?? true { return }
+        try SharedFiles.write(JSONEncoder().encode(Start(pick: pick, at: now)), to: startPath)
     }
 
-    private func kept() -> Wish? { (try? Data(contentsOf: wishPath)).flatMap { try? JSONDecoder().decode(Wish.self, from: $0) } }
+    /// One that nobody placed is over after an hour, or with its widget.
+    func endStart(_ now: Date, placed: Set<PhoneWidgetPick>?) throws {
+        guard let old = starting(), let placed, !placed.contains(old.pick) else { return }
+        if abs(now.timeIntervalSince(old.at)) < 3600, content(old.pick.space)?.widget(old.pick.widget) != nil { return }
+        try FileManager.default.removeItem(at: startPath)
+    }
+
+    private func starting() -> Start? { (try? Data(contentsOf: startPath)).flatMap { try? JSONDecoder().decode(Start.self, from: $0) } }
 
     // MARK: The file
 

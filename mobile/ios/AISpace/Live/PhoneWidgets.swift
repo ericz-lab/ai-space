@@ -26,6 +26,7 @@ enum PhoneWidgets {
         guard let store else { return }
         for c in connections { try? store.makeDue(c.id, at: Date()) }
         draw()
+        Task { try? store.endStart(Date(), placed: await placed()) }
     }
 
     /// Signed out, or the Space was removed: what it showed goes with its sign-in.
@@ -35,18 +36,20 @@ enum PhoneWidgets {
         draw()
     }
 
-    /// The widget the sheet is about: a new place on the Home Screen starts with it.
-    static func wish(_ pick: PhoneWidgetPick) {
-        try? store?.wish(pick, at: Date())
-        if exist { WidgetCenter.shared.invalidateConfigurationRecommendations() }
+    /// The widget the sheet is about: a new place on the Home Screen starts with it, unless one stands there that
+    /// lives by what it started with.
+    static func start(with pick: PhoneWidgetPick) async {
+        guard let store else { return }
+        try? store.start(with: pick, at: Date(), placed: await placed())
     }
 
-    static func placed() async -> Set<PhoneWidgetPick> {
+    /// Nil when iOS does not say.
+    static func placed() async -> Set<PhoneWidgetPick>? {
         guard exist else { return [] }
         return await withCheckedContinuation { done in
             WidgetCenter.shared.getCurrentConfigurations { result in
-                let keys = ((try? result.get()) ?? []).compactMap { $0.widgetConfigurationIntent(of: PickWidgetIntent.self)?.widget?.id }
-                done.resume(returning: Set(keys.compactMap(PhoneWidgetPick.init(key:))))
+                let keys = (try? result.get())?.compactMap { $0.widgetConfigurationIntent(of: PickWidgetIntent.self)?.widget?.id }
+                done.resume(returning: keys.map { Set($0.compactMap(PhoneWidgetPick.init(key:))) })
             }
         }
     }

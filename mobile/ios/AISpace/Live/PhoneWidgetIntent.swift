@@ -56,16 +56,20 @@ struct PhoneWidgetQuery: EntityStringQuery {
         await sections { $0.title.localizedCaseInsensitiveContains(text) }
     }
 
-    /// What a new place starts with: the widget the app was just asked to put there, else the first there is.
+    /// What a place shows until someone picks for it: the widget the app was asked to put there, else the first there
+    /// is, and from then on the same one (`PhoneWidgetStore.start`).
     @MainActor
     func defaultResult() async -> PhoneWidgetEntity? {
         guard let reader = PhoneWidgetReader.shared, let store = try? ShareAccess.widgets() else { return nil }
         let spaces = reader.connections()
-        if let wish = store.wished(Date()), let space = spaces.first(where: { $0.id == wish.space }), let w = store.content(space.id)?.widget(wish.widget) {
+        if let pick = store.start() {
+            guard let space = spaces.first(where: { $0.id == pick.space }), let w = store.content(space.id)?.widget(pick.widget) else { return PhoneWidgetEntity(gone: pick) }
             return PhoneWidgetEntity(w, of: space)
         }
         for space in spaces.sorted(by: { $0.isDefault && !$1.isDefault }) {
-            if let w = await reader.content(space).content?.widgets.first { return PhoneWidgetEntity(w, of: space) }
+            guard let w = await reader.content(space).content?.widgets.first else { continue }
+            try? store.start(with: PhoneWidgetPick(space: space.id, widget: w.id), at: Date(), placed: [])
+            return PhoneWidgetEntity(w, of: space)
         }
         return nil
     }

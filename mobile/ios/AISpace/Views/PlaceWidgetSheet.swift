@@ -45,9 +45,9 @@ struct PlaceWidgetSheet: View {
             // One that was just made is not in the catalogue of a moment ago.
             await loader.refresh()
             asked = true
-            PhoneWidgets.wish(pick)
+            await PhoneWidgets.start(with: pick)
         }
-        .task(id: phase) { isPlaced = await PhoneWidgets.placed().contains(pick) }
+        .task(id: phase) { isPlaced = await PhoneWidgets.placed()?.contains(pick) ?? false }
     }
 
     private func picture(_ widget: CatalogWidget) -> some View {

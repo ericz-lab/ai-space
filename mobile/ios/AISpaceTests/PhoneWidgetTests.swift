@@ -431,13 +431,39 @@ struct PhoneWidgetReaderTests {
         for bad in ["", "<html>", "[]", "{}", #"{"ok":true}"#, #"{"widgets":{}}"#, #"{"widgets":[1,2"#, #"{"widgets":[{"a":"]}"#, #"{"widgets":[1,]}"#, #"{"widgets":"x\"#] { #expect(elements(bad) == nil) }
     }
 
-    @Test func aNewPlaceStartsWithTheWidgetTheAppWasAskedFor() throws {
-        let desk = Desk()
-        #expect(desk.store.wished(noon) == nil)
-        try desk.store.wish(desk.pick, at: noon)
-        #expect(desk.store.wished(noon.addingTimeInterval(600)) == desk.pick)
-        #expect(desk.store.wished(noon.addingTimeInterval(7200)) == nil)
+    @Test func aPlaceKeepsTheWidgetItStartedWith() async throws {
+        let desk = Desk(), other = PhoneWidgetPick(space: space, widget: "a/other")
+        desk.answer = { list(todo(), #"{"id":"a/other","app":"a","name":"other","title":"O","kind":"items"}"#) }
+        _ = await desk.state()
+        #expect(desk.store.start() == nil)
+        // None stands there yet: the last one asked for.
+        try desk.store.start(with: other, at: noon, placed: [])
+        try desk.store.start(with: desk.pick, at: noon, placed: [])
+        #expect(desk.store.start() == desk.pick)
+        // iOS asks for it again each time it draws the place.
+        try desk.store.start(with: other, at: noon, placed: [desk.pick])
+        try desk.store.start(with: other, at: noon, placed: nil)
+        try desk.store.endStart(noon.addingTimeInterval(7200), placed: [desk.pick])
+        try desk.store.endStart(noon.addingTimeInterval(7200), placed: nil)
         try desk.store.remove(space)
-        #expect(desk.store.wished(noon) == nil)
+        #expect(desk.store.start() == desk.pick)
+        // The person took it off, or picked another for it.
+        try desk.store.start(with: other, at: noon, placed: [PhoneWidgetPick(space: space, widget: "a/third")])
+        #expect(desk.store.start() == other)
+    }
+
+    @Test func aStartNobodyPlacedIsOver() async throws {
+        let desk = Desk()
+        _ = await desk.state()
+        try desk.store.start(with: desk.pick, at: noon, placed: [])
+        try desk.store.endStart(noon.addingTimeInterval(600), placed: [])
+        #expect(desk.store.start() == desk.pick)
+        try desk.store.endStart(noon.addingTimeInterval(7200), placed: [])
+        #expect(desk.store.start() == nil)
+        // Its widget is gone, or the person signed out.
+        try desk.store.start(with: desk.pick, at: noon, placed: [])
+        try desk.store.remove(space)
+        try desk.store.endStart(noon, placed: [])
+        #expect(desk.store.start() == nil)
     }
 }

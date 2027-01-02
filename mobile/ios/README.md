@@ -393,9 +393,10 @@ Touch and hold the Home Screen → **Edit** → **Add Widget** → **ai-space**,
 widget it shows is its one setting (touch and hold it → **Edit Widget**): every widget of `kind: items` of every
 saved Space, under the Space's name. The shell leads there from a widget's card: on its page `<html>` carries
 `data-client-widgets="1"`, and `aispace://widget?id=<widget id>` opens a sheet with the widget as it will look in
-each size, the steps, and whether it is placed already. iOS lets no app place a widget itself. The first one that
-is added after that starts with the sheet's widget; iOS keeps that default for later ones, so the steps end with
-how to pick.
+each size, the steps, and whether it is placed already. iOS lets no app place a widget itself. One that is added
+after that starts with the sheet's widget. iOS does not write that into the place but asks for it each time it draws,
+so what places start with stays the same for as long as one shows it (`PhoneWidgetStore.start`); a further one starts
+with it too, and the steps end with how to pick.
 
 **What it shows.** The first view of `views`, else `blocks`, else `items`
 ([app-spec.md#widgets](../../docs/app-spec.md#widgets)). Small has the first block, medium rows beside it, large rows
