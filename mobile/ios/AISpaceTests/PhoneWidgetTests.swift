@@ -214,6 +214,30 @@ struct PhoneWidgetReaderTests {
         #expect(await desk.reader.state(nil).state == .unpicked(noSpace: true))
     }
 
+    @Test func aRefusedSignInTakesTheContentAway() async throws {
+        for refusal in [SpaceAPIError.authenticationRequired as Error, PhoneWidgetReader.Unpaired()] {
+            let desk = Desk()
+            _ = await desk.state()
+            desk.time += 600
+            desk.answer = { throw refusal }
+            _ = await desk.state()
+            #expect(desk.store.content(space) == nil)
+            // Out of reach a while later: nothing of it is left to show.
+            desk.time += 600
+            desk.answer = { throw URLError(.timedOut) }
+            #expect(await desk.state() == .unreachable(space: "Home"))
+            // The app signed in and read while an old question was being refused.
+            desk.time += 600
+            desk.answer = {
+                desk.time += 1
+                try desk.store.save(list(todo()), at: desk.time, for: space)
+                throw refusal
+            }
+            _ = await desk.state()
+            #expect(desk.store.content(space) != nil)
+        }
+    }
+
     @Test func nothingIsKeptOfASpaceThatWasSignedOutOfMeanwhile() async {
         let desk = Desk()
         desk.answer = { desk.cookies = nil; return list(todo()) }

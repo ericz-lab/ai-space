@@ -86,12 +86,20 @@ final class PhoneWidgetReader {
             if (try? session(space)) == nil { return .signedOut }
             return taken ? .read : .unreachable
         } catch is Unpaired {
+            shut(space, asked)
             return .unpaired
         } catch SpaceAPIError.authenticationRequired {
+            shut(space, asked)
             return .signedOut
         } catch {
             return .unreachable
         }
+    }
+
+    /// The Space lets this phone in no more, for instance after a sign-out on its page: what it said goes too, and is
+    /// not shown again when the Space is out of reach. Not what the app read since, having signed in again.
+    private func shut(_ space: Connection, _ asked: Date) {
+        if let kept = store.content(space.id), kept.readAt <= asked { try? store.remove(space.id) }
     }
 
     /// What a place on the Home Screen shows, and the word about its last touch. `isUnasked`: that is what was kept
@@ -160,7 +168,7 @@ final class PhoneWidgetReader {
         do {
             let path = WidgetRequest.path(app: widget.app, name: widget.name, "action")
             let (status, data) = try await post(space, path, WidgetRequest.actionBody(touched))
-            // The look that follows finds the same, and says it.
+            // The look that follows finds the same, says it, and takes the content away.
             if (300..<400).contains(status) || status == 401 || (status == 403 && SpaceCheck.refusal(status, data) == nil) { return }
             switch WidgetAnswer.decode(status: status, data: data) {
             case .ok(_, let message):
