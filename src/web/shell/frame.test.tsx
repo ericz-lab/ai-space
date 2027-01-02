@@ -135,6 +135,19 @@ test("an app is framed; one that refuses frames offers a tab in one line, and ne
   expect(own).toContain(translate("en", "shell.app.ownTab", { name: "To-do" }));
 });
 
+test("an app has a way back once the shell was somewhere else before it", () => {
+  const was = Reflect.get(globalThis, "navigation"), entry = (hash: string, index: number) => ({ url: `https://hub.example.com/${hash}`, key: hash, index });
+  const entries = [entry("#/app/signal-desk", 0), entry("#/app/todo", 1)];
+  try {
+    Object.assign(globalThis, { navigation: { currentEntry: entries[1], entries: () => entries } });
+    expect(view({})).toContain("sh-back");
+    Object.assign(globalThis, { navigation: { currentEntry: entries[0], entries: () => entries } });
+    expect(view({})).not.toContain("sh-back");
+  } finally {
+    Object.assign(globalThis, { navigation: was });
+  }
+});
+
 test("an app missing from the lists is looked for again before it is called gone, and an unreachable machine is named", () => {
   const gone = translate("en", "shell.app.gone");
   expect(view({}, { apps: [], loaded: true })).not.toContain(gone);

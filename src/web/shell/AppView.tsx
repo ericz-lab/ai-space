@@ -16,6 +16,7 @@ import { useAppearance } from "../theme.ts";
 import { IconButton } from "../Window.tsx";
 import { BarItems, useAppBar } from "./AppBar.tsx";
 import { type AppMic, useAppMic } from "./AppMic.tsx";
+import { arrive, backOf, heard, leaves, placeBefore } from "./app-back.ts";
 import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf, tookPage, useAskedPage } from "./app-front.ts";
 import { hrefAt } from "./app-links.ts";
@@ -107,6 +108,17 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
     setPage(wanted.page);
     if (ready) setShown((s) => ({ url: hrefAt(ready, wanted.page), n: (s?.n ?? 0) + 1 }));
   }, [wanted]);
+  // Back leads out of what is open in the app, then to the place the person came from.
+  const arrival = useRef(arrive([], 0));
+  useEffect(() => {
+    if (front) arrival.current = arrive(bar.items, performance.now());
+  }, [front]);
+  useEffect(() => {
+    arrival.current = arrive([], performance.now());
+  }, [shown?.n]);
+  useEffect(() => {
+    if (front) arrival.current = heard(arrival.current, bar.items, performance.now(), document.activeElement === frame.current);
+  }, [bar.items]);
   const mic = useAppMic(app, shown && isPackage(shown.url) ? shown.url : undefined, bar.send, () => frame.current?.focus());
   lends.current = mic;
   // One this page has not heard of may have been installed since the list was read: read it again before saying it is gone.
@@ -156,13 +168,20 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
     ownTab()
   );
   if (bare) return <>{slot && createPortal(<BarItems {...bar} />, slot)}{mic.view}{body}</>;
+  const own = backOf(bar.items), before = front ? placeBefore() : undefined;
+  const back = () => {
+    const leave = placeBefore();
+    if (leave && leaves(arrival.current, bar.items)) leave();
+    else if (own) bar.send({ type: "press", id: own.id });
+  };
   return (
     <div className="sh-app">
       <header className="sh-head">
         <EntryIcon entry={appEntry(app, lang)} />
         <h1>{title}</h1>
         {app.peer && <span className="sh-machine">{app.peer}</span>}
-        <BarItems {...bar} />
+        {(own || before) && <IconButton icon="back" className="sh-back" label={own?.label ?? t("shell.back")} disabled={!before && own?.disabled} onClick={back} />}
+        <BarItems items={bar.items.filter((i) => i !== own)} send={bar.send} />
         <span className="sh-head-actions">
           {app.url && onTalk && beside && (
             <button type="button" className="btn2 sm ghost sh-talk" aria-label={t("shell.app.talkWith", { name: title })} title={t("shell.app.talkWith", { name: title })} onClick={() => onTalk(app)}>
