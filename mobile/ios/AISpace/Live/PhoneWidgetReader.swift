@@ -135,35 +135,30 @@ final class PhoneWidgetReader {
     private func deliver(_ action: String, done: Bool, from pick: PhoneWidgetPick) async {
         guard let space = connections().first(where: { $0.id == pick.space }), (try? session(space)) != nil,
               let content = store.content(space.id), let widget = content.widget(pick.widget) else { return }
-        guard let touched = PhoneWidgetRules.current(action, done: done, in: widget) else {
-            try? store.makeDue(space.id)
-            return
-        }
         /// What came of it goes to the content it was sent from: none of it is left after a sign-out.
-        func say(_ text: String?, isError: Bool) {
-            try? store.note(text.map { PhoneWidgetNote(text: $0, isError: isError, at: now()) }, on: pick.widget, in: space.id, of: content.born)
+        func settle(with answer: Data? = nil, _ text: String? = nil, isError: Bool = true) {
+            try? store.settle(pick.widget, with: answer, note: text.map { PhoneWidgetNote(text: $0, isError: isError, at: now()) }, at: now(), in: space.id, of: content.born)
         }
+        guard let touched = PhoneWidgetRules.current(action, done: done, in: widget) else { return settle() }
+        // Before it goes: iOS may end this process while it waits, and the next one is to ask what became of it.
+        try? store.send(pick.widget, at: now(), in: space.id, of: content.born)
         do {
             let path = WidgetRequest.path(app: widget.app, name: widget.name, "action")
             let (status, data) = try await post(space, path, WidgetRequest.actionBody(touched))
-            if (300..<400).contains(status) || status == 401 || (status == 403 && SpaceCheck.refusal(status, data) == nil) {
-                // The look that follows finds the same, and says it.
-                return try store.makeDue(space.id)
-            }
+            // The look that follows finds the same, and says it.
+            if (300..<400).contains(status) || status == 401 || (status == 403 && SpaceCheck.refusal(status, data) == nil) { return }
             switch WidgetAnswer.decode(status: status, data: data) {
             case .ok(_, let message):
-                try store.replace(widget.id, with: data, at: now(), in: space.id, of: content.born)
-                say(WidgetRequest.message(message), isError: false)
+                settle(with: data, WidgetRequest.message(message), isError: false)
             case .failed(let why):
                 let reason = why.hasPrefix("HTTP") ? "" : String(why.prefix(120))
-                say(reason.isEmpty ? String(localized: "Not done") : String(format: String(localized: "Not done: %@"), reason), isError: true)
+                settle(reason.isEmpty ? String(localized: "Not done") : String(format: String(localized: "Not done: %@"), reason))
             }
         } catch let error as URLError where [.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(error.code) {
-            say(String(localized: "Not sent: no connection"), isError: true)
+            settle(String(localized: "Not sent: no connection"))
         } catch {
-            // It may have arrived: what is shown next is what the Space says then.
-            try? store.makeDue(space.id)
-            say(String(localized: "No answer. Check in the app."), isError: true)
+            // It may have arrived.
+            settle(String(localized: "No answer. Check in the app."))
         }
     }
 }

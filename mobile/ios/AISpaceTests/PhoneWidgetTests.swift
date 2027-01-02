@@ -145,6 +145,13 @@ private final class Desk {
     let pick = PhoneWidgetPick(space: space, widget: "space/made-abcd1234")
 
     init() { spaces = [connection] }
+    /// Another process with the same files.
+    convenience init(like other: Desk) {
+        self.init()
+        store = other.store
+        time = other.time
+        answer = { other.reads += 1; return try await other.answer() }
+    }
     deinit { try? FileManager.default.removeItem(at: folder) }
 
     func state() async -> PhoneWidgetState { await reader.state(pick).state }
@@ -313,6 +320,19 @@ struct PhoneWidgetReaderTests {
         await desk.reader.send("one", done: false, from: desk.pick)
         #expect(desk.sent.count == 2)
         _ = await desk.state()
+        #expect(desk.reads == 3 && desk.isTicked)
+    }
+
+    @Test func aTouchWhoseProcessEndedIsAskedAbout() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.reply = {
+            // What another process finds while this one waits, or after it was ended.
+            desk.answer = { list(todo(done: true)) }
+            _ = await Desk(like: desk).state()
+            throw CancellationError()
+        }
+        await desk.reader.send("one", done: false, from: desk.pick)
         #expect(desk.reads == 2 && desk.isTicked)
     }
 

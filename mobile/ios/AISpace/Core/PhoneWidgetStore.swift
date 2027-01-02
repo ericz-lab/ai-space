@@ -9,7 +9,8 @@ struct PhoneWidgetStore {
         var born: UUID
         /// When the Space was last read.
         var readAt: Date
-        /// The person may have changed something since: the next look asks the Space, however new this is.
+        /// The person may have changed something since, or a touch was sent whose answer is not here: the next look
+        /// asks the Space, however new this is.
         var isDue: Bool
         var widgets: [CatalogWidget]
         /// When a widget whose app fails now last said what is kept of it.
@@ -25,7 +26,10 @@ struct PhoneWidgetStore {
     private struct File: Codable {
         var born = UUID()
         var readAt: Date
-        var isDue = false
+        /// Since when the Space is to be asked again.
+        var due: Date?
+        /// Touches on their way; one that is still here when its process has ended has no answer.
+        var sent: [String: Date] = [:]
         var kept: [String: Date] = [:]
         var notes: [String: PhoneWidgetNote] = [:]
         var widgets: Data
@@ -35,7 +39,8 @@ struct PhoneWidgetStore {
 
     func content(_ space: UUID) -> Content? {
         guard let file = file(space), let list = try? JSONDecoder().decode(Lossy<CatalogWidget>.self, from: file.widgets) else { return nil }
-        return Content(born: file.born, readAt: file.readAt, isDue: file.isDue, widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes)
+        return Content(born: file.born, readAt: file.readAt, isDue: file.due != nil || !file.sent.isEmpty,
+                       widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes)
     }
 
     /// Takes an answer of `GET /api/widgets`; false when it is none. `allowed` is asked with the file held, so that
@@ -48,49 +53,61 @@ struct PhoneWidgetStore {
         var widgets = all.filter { $0["kind"] as? String == "items" }
         try change(space) { old in
             guard allowed(), before == nil || old?.born == before else { return nil }
-            var kept: [String: Date] = [:]
-            if let old {
-                let before = Self.objects(old.widgets)
-                for (i, w) in widgets.enumerated() where w["ok"] as? Bool == false {
-                    guard let id = w["id"] as? String, let last = before.first(where: { $0["id"] as? String == id }), last["ok"] as? Bool != false else { continue }
-                    widgets[i] = last
-                    kept[id] = old.kept[id] ?? old.readAt
-                }
+            guard let old else { return File(readAt: now, widgets: try JSONSerialization.data(withJSONObject: widgets)) }
+            var file = old
+            file.readAt = now
+            file.kept = [:]
+            let last = Self.objects(old.widgets)
+            for (i, w) in widgets.enumerated() {
+                guard let id = w["id"] as? String else { continue }
+                guard w["ok"] as? Bool == false, let before = last.first(where: { $0["id"] as? String == id }), before["ok"] as? Bool != false else { continue }
+                widgets[i] = before
+                file.kept[id] = old.kept[id] ?? old.readAt
             }
-            return File(born: old?.born ?? UUID(), readAt: now, kept: kept, notes: old?.notes.filter { $0.value.ends > now } ?? [:], widgets: try JSONSerialization.data(withJSONObject: widgets))
+            file.due = nil
+            file.sent = [:]
+            file.notes = old.notes.filter { $0.value.ends > now }
+            file.widgets = try JSONSerialization.data(withJSONObject: widgets)
+            return file
         }
         return true
     }
 
-    /// Puts the card an action answered with (`{ ok, widget, … }`) in place of the one that was there.
-    func replace(_ id: String, with answer: Data, at now: Date, in space: UUID, of born: UUID) throws {
-        guard let card = (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["widget"] as? [String: Any], card["id"] as? String == id else { return }
+    /// A touch goes out. Until `settle`, or a read that was asked for later, nobody knows what it did.
+    func send(_ id: String, at now: Date, in space: UUID, of born: UUID) throws {
         try change(space) { old in
             guard var file = old, file.born == born else { return nil }
-            var widgets = Self.objects(file.widgets)
-            guard let i = widgets.firstIndex(where: { $0["id"] as? String == id }) else { return file }
-            guard card["ok"] as? Bool != false else { file.isDue = true; return file }
-            widgets[i] = card
-            file.widgets = try JSONSerialization.data(withJSONObject: widgets)
-            // The others are as old as they were; this one counts from now.
-            file.kept[id] = now
+            file.sent[id] = now
             return file
         }
     }
 
-    func note(_ note: PhoneWidgetNote?, on id: String, in space: UUID, of born: UUID) throws {
+    /// What came of a touch: the card it was answered with (`{ ok, widget, … }`) in place of the one that was there,
+    /// and a word about it. Without a card the Space is asked what is true (`isDue`).
+    func settle(_ id: String, with answer: Data? = nil, note: PhoneWidgetNote? = nil, at now: Date, in space: UUID, of born: UUID) throws {
+        let card = answer.flatMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["widget"] as? [String: Any] }
         try change(space) { old in
             guard var file = old, file.born == born else { return nil }
+            file.sent[id] = nil
             file.notes[id] = note
+            var widgets = Self.objects(file.widgets)
+            if let card, card["id"] as? String == id, card["ok"] as? Bool != false, let i = widgets.firstIndex(where: { $0["id"] as? String == id }) {
+                widgets[i] = card
+                file.widgets = try JSONSerialization.data(withJSONObject: widgets)
+                // The others are as old as they were; this one counts from now.
+                file.kept[id] = now
+            } else {
+                file.due = now
+            }
             return file
         }
     }
 
     /// The next look asks the Space.
-    func makeDue(_ space: UUID) throws {
+    func makeDue(_ space: UUID, at now: Date) throws {
         try change(space) { old in
-            guard var file = old, !file.isDue else { return old }
-            file.isDue = true
+            guard var file = old else { return nil }
+            file.due = now
             return file
         }
     }

@@ -24,7 +24,7 @@ enum PhoneWidgets {
     /// The person leaves the app, having changed who knows what: the next look asks the Spaces.
     static func left(_ connections: [Connection]) {
         guard let store else { return }
-        for c in connections { try? store.makeDue(c.id) }
+        for c in connections { try? store.makeDue(c.id, at: Date()) }
         draw()
     }
 
