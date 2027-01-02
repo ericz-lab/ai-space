@@ -167,7 +167,7 @@ export type GatewayLink = {
   choices(): { text: string[]; image: string[] };
   /**
    * The text models of the providers that are on, for a conversation (docs/model-gateway.md#in-a-conversation); no groups.
-   * `only`: its provider has no `messages` base, so Claude Code cannot run it. Empty while the gateway cannot answer.
+   * `only`: it is not asked in Messages (`textApiOf`), which is all Claude Code speaks. Empty while the gateway cannot answer.
    */
   chatModels(): { id: string; vendor: string; only?: "space-harness"; refused?: true }[];
   /** The API that `provider/model` or a group is asked through by a caller that speaks all of them; undefined when none of it answers text. */

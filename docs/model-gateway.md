@@ -78,11 +78,15 @@ Which API a provider's text models are asked in: OpenAI Responses for OpenAI's o
   router:
     messages: https://llm.example.com
     openai: https://llm.example.com/v1
-    models: [glm-5, gpt-6.2-sol]
-    textApi: { gpt-6.2-sol: responses }   # or one word for all: messages, chat, responses
+    models: [glm-5, kimi-k3]
+    textApi: { kimi-k3: chat }   # or one word for all: messages, chat, responses
 ```
 
-Each needs its base. It is written by hand only; Settings keeps it. The Space harness asks in it; the gateway itself forwards what arrives. A model for which it says another API than Messages is not offered on Claude Code: say `responses` for a GPT model whose gateway cannot answer Claude Code for it. A group is asked in Messages if one of its members speaks it, else in Chat Completions, else in Responses, and only the members that speak the group's API should be in it. An ai-space from before this key refuses a `gateway.yaml` that has it.
+Each needs its base. It is written by hand only; Settings keeps it. The gateway itself forwards what arrives.
+
+The API decides which harness runs a model in a conversation. Claude Code speaks Messages alone, so it is offered for those models only. The Space harness speaks all three and runs every model. A GPT model behind a gateway whose Messages address does answer for it can go to Claude Code with `textApi: { <model>: messages }`.
+
+A group is asked in Messages if one of its members speaks it, else in Chat Completions, else in Responses, and only the members that speak the group's API should be in it. An ai-space from before this key refuses a `gateway.yaml` that has it.
 
 ### Kinds
 

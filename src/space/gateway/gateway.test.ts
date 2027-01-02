@@ -507,7 +507,7 @@ groups:
 `);
     const apis = Object.fromEntries(["ds/deepseek-flash", "oa/gpt-6-sol", "gr/openai/gpt-oss-120b", "both/glm", "both/gpt-6-sol", "na/gpt-6.2-sol", "na/gpt-oss-20b", "na/claude-x", "live/talk", "no/such", "mixed", "open", "gpt"].map((id) => [id, link.textApi(id)]));
     expect(apis).toEqual({ "ds/deepseek-flash": "messages", "oa/gpt-6-sol": "responses", "gr/openai/gpt-oss-120b": "chat", "both/glm": "chat", "both/gpt-6-sol": "responses", "na/gpt-6.2-sol": "responses", "na/gpt-oss-20b": "messages", "na/claude-x": "messages", "live/talk": undefined, "no/such": undefined, mixed: "messages", open: "chat", gpt: "responses" });
-    expect(link.chatModels().map((m) => [m.id, m.only])).toEqual([["ds/deepseek-flash", undefined], ["oa/gpt-6-sol", "space-harness"], ["gr/openai/gpt-oss-120b", "space-harness"], ["both/glm", "space-harness"], ["both/gpt-6-sol", undefined], ["na/gpt-6.2-sol", undefined], ["na/gpt-oss-20b", undefined], ["na/claude-x", undefined]]);
+    expect(link.chatModels().map((m) => [m.id, m.only])).toEqual([["ds/deepseek-flash", undefined], ["oa/gpt-6-sol", "space-harness"], ["gr/openai/gpt-oss-120b", "space-harness"], ["both/glm", "space-harness"], ["both/gpt-6-sol", "space-harness"], ["na/gpt-6.2-sol", "space-harness"], ["na/gpt-oss-20b", undefined], ["na/claude-x", undefined]]);
   });
 
   test("textApi must be one of the three and have its base", () => {

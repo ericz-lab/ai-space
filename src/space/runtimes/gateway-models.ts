@@ -52,7 +52,7 @@ export const gatewayModelName = (id: string): string => id.slice(id.indexOf("/")
 
 /** Why a turn does not start: the model was removed or turned off, and nothing else answers in its place. */
 export const gatewayModelGone = (id: string): string => `${id} is no longer in the model gateway; pick another model`;
-/** Why a turn does not start in Claude Code: the model's vendor has no Anthropic Messages API there. */
-export const gatewayModelElsewhere = (id: string): string => `${id} answers OpenAI's API only, which Claude Code does not speak; start a new conversation with it in ai-space's own harness`;
+/** Why a turn does not start in Claude Code: the model is not asked in Anthropic Messages (`textApiOf`). */
+export const gatewayModelElsewhere = (id: string): string => `${id} is asked in OpenAI's API, which Claude Code does not speak; start a new conversation with it in ai-space's own harness`;
 /** The `provider/model` such a refusal is about, for the panel to say it in the person's language. */
 export const goneGatewayModel = (error: string): string | undefined => /(\S+) is no longer in the model gateway;/.exec(error)?.[1];
