@@ -32,7 +32,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
 import type { Result } from "../../shared/ipc.ts";
-import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, REVIEW_MS, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
+import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, METER_BARS, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, REVIEW_MS, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
 import { keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
 import { helps, PERMISSION_HELP, type PermissionHelp } from "../../shared/permission-helper.ts";
@@ -553,7 +553,7 @@ async function startShots(ctx: Ctx, overlay: VoiceOverlay, dir: string, words: (
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const theme = ctx.flags.theme ?? "light";
   const zh = ctx.i18n.lang() === "zh";
-  const levels = Array.from({ length: 36 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.3 * Math.sin(i / 2.2) + 0.2 * Math.sin(i * 1.7))));
+  const levels = Array.from({ length: METER_BARS }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.3 * Math.sin(i / 2.2) + 0.2 * Math.sin(i * 1.7))));
   const space = "Studio";
   const app2 = zh ? "口谕" : "Orders";
   const said = zh ? "周五订去杭州的高铁，把行程发我" : "Book the train to Hangzhou on Friday and send me the plan";

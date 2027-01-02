@@ -91,7 +91,9 @@ function Meter({ levels, progress, live }: { levels: number[]; progress: boolean
         <i />
       </div>
     );
-  const bars = levels.length ? levels : Array<number>(METER_BARS).fill(0);
+  const kept = levels.length ? levels : Array<number>(METER_BARS).fill(0);
+  // The newest in the middle, moving out to both ends: even at the first word it is not a half-empty line.
+  const bars = [...kept, ...kept.toReversed()];
   return (
     <div className={`vo-meter${live ? "" : " idle"}`} aria-hidden="true">
       {bars.map((l, i) => (
