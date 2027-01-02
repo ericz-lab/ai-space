@@ -74,8 +74,10 @@ struct PhoneWidgetQuery: EntityStringQuery {
     private func sections(_ fits: (PhoneWidgetEntity) -> Bool) async -> IntentItemCollection<PhoneWidgetEntity> {
         guard let reader = PhoneWidgetReader.shared else { return IntentItemCollection(items: []) }
         var sections: [IntentItemSection<PhoneWidgetEntity>] = []
-        for space in reader.connections() {
-            let (outcome, content) = await reader.content(space)
+        // All at the same time: iOS does not wait long, and one that does not answer would hold up the others.
+        let reads = reader.connections().map { space in (space, Task { await reader.content(space) }) }
+        for (space, read) in reads {
+            let (outcome, content) = await read.value
             guard outcome == .read || outcome == .unreachable else { continue }
             let found = (content?.widgets ?? []).map { PhoneWidgetEntity($0, of: space) }.filter(fits)
             if !found.isEmpty { sections.append(IntentItemSection("\(space.name)", items: found.map { IntentItem($0) })) }
