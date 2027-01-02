@@ -189,3 +189,47 @@
 
 /* Terminal */
 "Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead." = "Not pasted: more than 8 MB does not fit into a terminal. Put it in a file instead.";
+
+/* Home Screen widgets */
+"Widget" = "Widget";
+"Space Widget" = "Space Widget";
+"Action" = "Action";
+"Shows one of your Space's widgets." = "Shows one of your Space's widgets.";
+"No data right now" = "No data right now";
+"Add a Space in the app first" = "Add a Space in the app first";
+"No widget picked" = "No widget picked";
+"Touch and hold, then Edit Widget." = "Touch and hold, then Edit Widget.";
+"Signed out" = "Signed out";
+"Tap to sign in." = "Tap to sign in.";
+"This device is not connected any more" = "This device is not connected any more";
+"Tap to scan a new code." = "Tap to scan a new code.";
+"This Space was removed" = "This Space was removed";
+"Touch and hold to pick another widget." = "Touch and hold to pick another widget.";
+"This widget is gone" = "This widget is gone";
+"Touch and hold to pick another." = "Touch and hold to pick another.";
+"The Space does not answer" = "The Space does not answer";
+"It is tried again by itself." = "It is tried again by itself.";
+"Nothing to show." = "Nothing to show.";
+"%lld more" = "%lld more";
+"As of %@" = "As of %@";
+"Its machine is offline" = "Its machine is offline";
+"Not done" = "Not done";
+"Not done: %@" = "Not done: %@";
+"Not sent: no connection" = "Not sent: no connection";
+"No answer. Check in the app." = "No answer. Check in the app.";
+"This widget is a page of its app, which the Home Screen cannot show." = "This widget is a page of its app, which the Home Screen cannot show.";
+"%@ has no such widget." = "%@ has no such widget.";
+"Add to Home Screen" = "Add to Home Screen";
+"Preview" = "Preview";
+"Size" = "Size";
+"Small" = "Small";
+"Medium" = "Medium";
+"Large" = "Large";
+"It is on your Home Screen already." = "It is on your Home Screen already.";
+"You can add another one, in another size:" = "You can add another one, in another size:";
+"Touch and hold an empty place on your Home Screen until the icons move." = "Touch and hold an empty place on your Home Screen until the icons move.";
+"Tap Edit at the top, then Add Widget." = "Tap Edit at the top, then Add Widget.";
+"Tap the + button at the top." = "Tap the + button at the top.";
+"Find ai-space, swipe to the size you want, and tap Add Widget." = "Find ai-space, swipe to the size you want, and tap Add Widget.";
+"If it shows something else, touch and hold it, tap Edit Widget, and pick “%@”." = "If it shows something else, touch and hold it, tap Edit Widget, and pick “%@”.";
+"It is read again about every half hour, as iOS allows, and when you open or leave this app." = "It is read again about every half hour, as iOS allows, and when you open or leave this app.";

@@ -54,6 +54,8 @@ struct CatalogWidget: Decodable, Hashable, Identifiable {
     var actions: Lenient<Lossy<WidgetAction>>?
     /// The frame the stepless layout keeps for the card (Core/WidgetLayout.swift); nil without one.
     var frame: Lenient<WidgetFrame>?
+    /// The conversation a tap on a made widget opens.
+    var conversation: Lenient<String>?
 
     func displayTitle(lang: String = Lang.current) -> String { Lang.pick(title, i18n, \.title, lang: lang) }
 }

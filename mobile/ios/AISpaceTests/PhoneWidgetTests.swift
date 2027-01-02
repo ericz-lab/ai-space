@@ -1,0 +1,303 @@
+import Foundation
+import Testing
+#if canImport(AISpace)
+@testable import AISpace
+#endif
+
+private let space = UUID(uuidString: "6F1C2A52-6B0E-4B6A-9C57-3B1F3C9F0A11")!
+private let noon = ISO8601.parse("2026-03-10T12:00:00Z")!
+
+private func widget(_ json: String) throws -> CatalogWidget { try JSONDecoder().decode(CatalogWidget.self, from: Data(json.utf8)) }
+
+private func todo(done: Bool = false, extra: String = "") -> String {
+    #"{"id":"space/made-abcd1234","app":"space","name":"made-abcd1234","title":"Today","kind":"items","ok":true,"blocks":[{"type":"status","label":"Call Anna","value":"today","action":{"id":"one","kind":"check","label":"Call Anna","done":\#(done)}},{"type":"status","label":"Send it","value":"draft","action":{"id":"two","kind":"button","label":"Send","confirm":"Really?"}}]\#(extra)}"#
+}
+
+private func list(_ widgets: String...) -> Data { Data(#"{"ok":true,"widgets":[\#(widgets.joined(separator: ","))]}"#.utf8) }
+
+struct PhoneWidgetRulesTests {
+    @Test func theFirstViewLeadsThenTheBlocksThenTheList() throws {
+        let views = #","views":[{"id":"a","label":"A","blocks":[{"type":"metric","label":"First","value":1}]},{"id":"b","label":"B","blocks":[{"type":"metric","label":"Second","value":2}]}]"#
+        guard case .block(let first) = try #require(PhoneWidgetRules.lines(widget(todo(extra: views))).first) else { return #expect(Bool(false)) }
+        #expect(first.label.text(lang: "en") == "First")
+        #expect(try PhoneWidgetRules.lines(widget(todo())).count == 2)
+        let items = try PhoneWidgetRules.lines(widget(#"{"id":"n/l","app":"n","name":"l","title":"L","items":[{"text":"One"},{"text":""}]}"#))
+        #expect(items == [.item(.init(text: "One"))])
+        #expect(PhoneWidgetRules.isList(items))
+    }
+
+    @Test func dataIsOldByItsOwnWordElseAnHourAfterItWasRead() throws {
+        let timed = try widget(todo(extra: #","asOf":"2026-03-10T11:00:00Z","staleAfterMs":600000"#))
+        #expect(PhoneWidgetRules.age(timed, readAt: noon, now: noon) == ISO8601.parse("2026-03-10T11:00:00Z"))
+        let plain = try widget(todo())
+        #expect(PhoneWidgetRules.age(plain, readAt: noon, now: noon.addingTimeInterval(3600)) == nil)
+        #expect(PhoneWidgetRules.age(plain, readAt: noon, now: noon.addingTimeInterval(3601)) == noon)
+        // Its own word counts for longer than an hour too.
+        let slow = try widget(todo(extra: #","asOf":"2026-03-10T11:00:00Z","staleAfterMs":86400000"#))
+        #expect(PhoneWidgetRules.age(slow, readAt: noon, now: noon.addingTimeInterval(7200)) == nil)
+    }
+
+    @Test func aTimelineMovesWhenThePictureDoes() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let note = PhoneWidgetNote(text: "Done", isError: false, at: noon)
+        let at = PhoneWidgetRules.moments(.card(try widget(todo()), readAt: noon), note: note, now: noon, calendar: utc)
+        #expect(at == [noon, noon.addingTimeInterval(60), noon.addingTimeInterval(3601), noon.addingTimeInterval(12 * 3600)])
+        #expect(PhoneWidgetRules.moments(.spaceGone, note: nil, now: noon, calendar: utc).count == 2)
+    }
+
+    @Test func onlyAChecksOwnStateIsSent() throws {
+        let w = try widget(todo())
+        #expect(PhoneWidgetRules.current("one", done: false, in: w)?.id == "one")
+        // Turned over meanwhile; asks first; not there.
+        #expect(PhoneWidgetRules.current("one", done: true, in: w) == nil)
+        #expect(PhoneWidgetRules.current("two", done: false, in: w) == nil)
+        #expect(PhoneWidgetRules.current("three", done: false, in: w) == nil)
+        // A peer's widget has no controls, whatever it says.
+        #expect(PhoneWidgetRules.current("one", done: false, in: try widget(todo(extra: #","peer":"mac""#))) == nil)
+    }
+
+    @Test func aTapGoesToTheConversationElseTheApp() throws {
+        func open(_ json: String) throws -> String { PhoneWidgetLink.open(try widget(json), space: space).absoluteString }
+        let tail = "space=\(space.uuidString)"
+        #expect(try open(todo(extra: #","conversation":"ab-12","link":"/#/talk/ab-12""#)) == "aispace://talk?id=ab-12&\(tail)")
+        #expect(try open(#"{"id":"news/top","app":"news","name":"top","title":"News"}"#) == "aispace://open?app=news&\(tail)")
+        #expect(try open(#"{"id":"mac/news/top","peer":"mac","app":"news","name":"top","title":"News"}"#) == "aispace://open?app=mac/news&\(tail)")
+        // A place of the shell, and nothing that is none.
+        let work = try DeepLink(#require(URL(string: open(#"{"id":"space/work","app":"space","name":"work","title":"W","link":"/#/work"}"#))))
+        guard case .place = work else { return #expect(Bool(false)) }
+        #expect(try open(#"{"id":"space/x","app":"space","name":"x","title":"W","link":"https://evil.example/#/work"}"#) == "aispace://show?\(tail)")
+        #expect(try open(todo(extra: #","conversation":"../x""#)) == "aispace://show?\(tail)")
+    }
+
+    @Test func aRowLeadsOnlyToAPageTheWidgetNames() throws {
+        let base = URL(string: "https://space.example")!
+        let w = try widget(#"{"id":"news/top","app":"news","name":"top","title":"N","items":[{"text":"a","url":"/apps/news/1"},{"text":"b","url":"https://example.org/x"},{"text":"c","url":"tel:123"},{"text":"d","url":"javascript:alert(1)"},{"text":"e","url":"aispace://settings"}]}"#)
+        func link(_ i: Int) -> URL? { PhoneWidgetLink.row(w.items?[i].url, of: w, space: space) }
+        func target(_ url: URL?) throws -> URL? {
+            guard let url, case .widgetRow(let id, let mark) = DeepLink(url), id == w.id else { return nil }
+            #expect(DeepLink.space(of: url) == space)
+            return PhoneWidgetLink.address(mark, in: w, of: base)
+        }
+        #expect(try target(link(0))?.absoluteString == "https://space.example/apps/news/1")
+        #expect(try target(link(1))?.absoluteString == "https://example.org/x")
+        #expect(link(2) == nil && link(3) == nil && link(4) == nil)
+        #expect(PhoneWidgetLink.address("0011223344556677", in: w, of: base) == nil)
+    }
+
+    @Test func theLinkOfAWidget() {
+        func link(_ s: String) -> DeepLink? { URL(string: s).flatMap { DeepLink($0) } }
+        #expect(link("aispace://widget?id=space%2Fmade-abcd1234") == .widget(id: "space/made-abcd1234"))
+        #expect(link("aispace://widget?id=mac/news/top") == .widget(id: "mac/news/top"))
+        #expect(link("aispace://widget?id=news") == nil)
+        #expect(link("aispace://widget?id=a%20b/c") == nil)
+        #expect(link("aispace://widget") == nil)
+        #expect(DeepLink.space(of: URL(string: "aispace://show")!) == nil)
+    }
+
+    @Test func aTimeIsTheClockTodayElseTheDay() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let today = PhoneWidgetClock.text(noon, now: noon.addingTimeInterval(60), lang: "zh", calendar: utc)
+        #expect(today.contains("12:00"))
+        #expect(PhoneWidgetClock.text(noon, now: noon.addingTimeInterval(86400), lang: "zh", calendar: utc) == "3月10日")
+    }
+
+    @Test func aPickIsKeptByItsKey() {
+        let pick = PhoneWidgetPick(space: space, widget: "mac/news/top")
+        #expect(PhoneWidgetPick(key: pick.key) == pick)
+        #expect(PhoneWidgetPick(key: "news/top") == nil)
+    }
+}
+
+/// A folder of its own, and a Space whose answers the test gives.
+@MainActor
+private final class Desk {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-widgets-\(UUID().uuidString)")
+    lazy var store = PhoneWidgetStore(directory: folder)
+    let connection = Connection(id: space, name: "Home", url: URL(string: "https://space.example")!)
+    var spaces: [Connection]
+    var cookies: [HTTPCookie]? = []
+    var time = noon
+    var reads = 0
+    var sent: [String] = []
+    var answer: () async throws -> Data = { list(todo()) }
+    var reply: () async throws -> (status: Int, data: Data) = { (200, Data(#"{"ok":true,"widget":\#(todo(done: true)),"message":"Ticked"}"#.utf8)) }
+    lazy var reader = PhoneWidgetReader(
+        store: store, spaces: { self.spaces }, session: { _ in self.cookies },
+        get: { _ in self.reads += 1; return try await self.answer() },
+        post: { _, path, body in self.sent.append("\(path) \(body["action"] ?? "")"); return try await self.reply() },
+        now: { self.time })
+    let pick = PhoneWidgetPick(space: space, widget: "space/made-abcd1234")
+
+    init() { spaces = [connection] }
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    func state() async -> PhoneWidgetState { await reader.state(pick).state }
+    var isTicked: Bool {
+        guard let w = store.content(space)?.widget(pick.widget) else { return false }
+        return PhoneWidgetRules.current("one", done: true, in: w) != nil
+    }
+}
+
+@MainActor
+struct PhoneWidgetReaderTests {
+    @Test func oneReadServesAllWidgetsOfASpace() async {
+        let desk = Desk()
+        desk.answer = { try await Task.sleep(for: .milliseconds(20)); return list(todo()) }
+        async let a = desk.state(), b = desk.state(), c = desk.state()
+        for state in await [a, b, c] { guard case .card = state else { return #expect(Bool(false)) } }
+        #expect(desk.reads == 1)
+        desk.time += 200
+        _ = await desk.state()
+        #expect(desk.reads == 1)
+        desk.time += 200
+        _ = await desk.state()
+        #expect(desk.reads == 2)
+    }
+
+    @Test func whatWasReadStaysWhileNobodyAnswers() async throws {
+        let desk = Desk()
+        desk.answer = { throw URLError(.timedOut) }
+        #expect(await desk.state() == .unreachable(space: "Home"))
+        desk.time += 60
+        desk.answer = { list(todo()) }
+        let read = desk.time
+        _ = await desk.state()
+        desk.time += 7200
+        desk.answer = { throw URLError(.timedOut) }
+        #expect(await desk.state() == .card(try widget(todo()), readAt: read))
+    }
+
+    @Test func signedOutAndGoneAreSaid() async throws {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.time += 600
+        desk.answer = { throw SpaceAPIError.authenticationRequired }
+        #expect(await desk.state() == .signedOut(space: "Home"))
+        // The app signed in and read: the failure of a moment ago does not stand in its way.
+        try desk.store.save(list(todo()), at: desk.time, for: space)
+        guard case .card = await desk.state() else { return #expect(Bool(false)) }
+        desk.cookies = nil
+        #expect(await desk.state() == .signedOut(space: "Home"))
+        #expect(desk.reads == 2)
+        desk.cookies = []
+        desk.time += 600
+        desk.answer = { throw PhoneWidgetReader.Unpaired() }
+        #expect(await desk.state() == .unpaired(space: "Home"))
+        desk.time += 600
+        desk.answer = { list() }
+        #expect(await desk.state() == .widgetGone(space: "Home"))
+        desk.spaces = []
+        #expect(await desk.state() == .spaceGone)
+        #expect(await desk.reader.state(nil).state == .unpicked(noSpace: true))
+    }
+
+    @Test func nothingIsKeptOfASpaceThatWasSignedOutOfMeanwhile() async {
+        let desk = Desk()
+        desk.answer = { desk.cookies = nil; return list(todo()) }
+        _ = await desk.state()
+        #expect(desk.store.content(space) == nil)
+    }
+
+    @Test func aFailingAppKeepsItsLastWordAndItsAge() async throws {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.time += 600
+        desk.answer = { list(#"{"id":"space/made-abcd1234","app":"space","name":"made-abcd1234","title":"Today","kind":"items","ok":false,"error":"down"}"#) }
+        #expect(await desk.state() == .card(try widget(todo()), readAt: noon))
+        desk.time += 600
+        #expect(await desk.state() == .card(try widget(todo()), readAt: noon))
+        try desk.store.remove(space)
+        guard case .failed(_, "down") = await desk.state() else { return #expect(Bool(false)) }
+    }
+
+    @Test func aTickIsSentOnceAndShowsTheAnswer() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.reply = { try await Task.sleep(for: .milliseconds(20)); return (200, Data(#"{"ok":true,"widget":\#(todo(done: true)),"message":"Ticked"}"#.utf8)) }
+        async let a: Void = desk.reader.send("one", done: false, from: desk.pick)
+        async let b: Void = desk.reader.send("one", done: false, from: desk.pick)
+        _ = await (a, b)
+        #expect(desk.sent == ["/api/widgets/space/made-abcd1234/action one"])
+        #expect(desk.isTicked)
+        #expect(await desk.reader.state(desk.pick).note?.text == "Ticked")
+        #expect(desk.reads == 1)
+        // The picture that was touched is not what is there now.
+        await desk.reader.send("one", done: false, from: desk.pick)
+        #expect(desk.sent.count == 1)
+    }
+
+    @Test func ticksOnTwoRowsBothGoOneAfterTheOther() async {
+        let desk = Desk()
+        let card = { (a: Bool, b: Bool) in
+            #"{"id":"space/made-abcd1234","app":"space","name":"made-abcd1234","title":"T","kind":"items","ok":true,"blocks":[{"type":"status","label":"A","value":"x","action":{"id":"one","kind":"check","label":"A","done":\#(a)}},{"type":"status","label":"B","value":"x","action":{"id":"two","kind":"check","label":"B","done":\#(b)}}]}"#
+        }
+        var done = Set<String>(), running = 0, most = 0
+        desk.answer = { list(card(false, false)) }
+        _ = await desk.state()
+        desk.reply = {
+            running += 1
+            most = max(most, running)
+            try await Task.sleep(for: .milliseconds(20))
+            running -= 1
+            done.insert(done.isEmpty ? "one" : "two")
+            return (200, Data(#"{"ok":true,"widget":\#(card(done.contains("one"), done.contains("two")))}"#.utf8))
+        }
+        let first = Task { await desk.reader.send("one", done: false, from: desk.pick) }
+        await Task.yield()
+        let second = Task { await desk.reader.send("two", done: false, from: desk.pick) }
+        _ = await (first.value, second.value)
+        #expect(desk.sent.count == 2 && most == 1)
+        let w = desk.store.content(space)?.widget(desk.pick.widget)
+        #expect(w.flatMap { PhoneWidgetRules.current("two", done: true, in: $0) } != nil)
+    }
+
+    @Test func aTickThatFailedIsPutBackWithAWord() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.reply = { (502, Data(#"{"ok":false,"error":"The list is locked."}"#.utf8)) }
+        await desk.reader.send("one", done: false, from: desk.pick)
+        #expect(!desk.isTicked)
+        let note = await desk.reader.state(desk.pick).note
+        #expect(note?.isError == true && note?.text.contains("The list is locked.") == true)
+
+        // No answer: it may have arrived, so the Space is asked what is true.
+        desk.reply = { throw URLError(.timedOut) }
+        desk.answer = { list(todo(done: true)) }
+        await desk.reader.send("one", done: false, from: desk.pick)
+        #expect(desk.sent.count == 2)
+        _ = await desk.state()
+        #expect(desk.reads == 2 && desk.isTicked)
+    }
+
+    @Test func nothingIsSentWithoutASignIn() async {
+        let desk = Desk()
+        _ = await desk.state()
+        desk.cookies = nil
+        await desk.reader.send("one", done: false, from: desk.pick)
+        #expect(desk.sent.isEmpty)
+    }
+
+    @Test func theFileHoldsListsOnlyAndNoSignIn() async throws {
+        let desk = Desk()
+        let cookie = try #require(HTTPCookie(properties: [.name: "CF_Authorization", .value: "secret-value", .domain: "space.example", .path: "/"]))
+        desk.cookies = [cookie]
+        desk.answer = { list(todo(), #"{"id":"a/page","app":"a","name":"page","title":"P","kind":"html"}"#) }
+        _ = await desk.state()
+        #expect(desk.store.content(space)?.widgets.map(\.id) == ["space/made-abcd1234"])
+        for file in try FileManager.default.contentsOfDirectory(at: desk.folder, includingPropertiesForKeys: nil) {
+            #expect(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("secret-value"))
+        }
+    }
+
+    @Test func aNewPlaceStartsWithTheWidgetTheAppWasAskedFor() throws {
+        let desk = Desk()
+        #expect(desk.store.wished(noon) == nil)
+        try desk.store.wish(desk.pick, at: noon)
+        #expect(desk.store.wished(noon.addingTimeInterval(600)) == desk.pick)
+        #expect(desk.store.wished(noon.addingTimeInterval(7200)) == nil)
+        try desk.store.remove(space)
+        #expect(desk.store.wished(noon) == nil)
+    }
+}

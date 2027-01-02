@@ -1,29 +1,45 @@
 import Foundation
 import Security
 
-/// Only cookies matching the capture endpoint are shared, isolated by saved Space and origin.
-/// Credentials stay in a device-only shared Keychain group; App Group files hold no cookies.
+/// What an extension may have of a Space's sign-in: the cookies its own routes are sent, kept apart for each
+/// extension, saved Space and origin. They stay in a device-only shared Keychain group; App Group files hold none.
 enum ShareAccess {
+    enum Purpose: String, CaseIterable {
+        /// The share extension.
+        case capture = "ai-space.capture-session"
+        /// The Home Screen widget.
+        case widgets = "ai-space.widget-session"
+
+        fileprivate var route: String { self == .capture ? "/api/capture/image" : "/api/widgets" }
+    }
+
     static let appGroup = "group.dev.ai-space.ios"
 
-    static func store() throws -> SharedCaptureStore {
+    /// A folder in the App Group.
+    static func folder(_ name: String) throws -> URL {
         guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
             throw ShareAccessError.unavailable
         }
-        return SharedCaptureStore(directory: url.appendingPathComponent("Capture", isDirectory: true))
+        return url.appendingPathComponent(name, isDirectory: true)
     }
 
-    private static func query(_ connection: Connection) throws -> [String: Any] {
+    static func store() throws -> SharedCaptureStore { SharedCaptureStore(directory: try folder("Capture")) }
+
+    private static func query(_ connection: Connection, _ purpose: Purpose) throws -> [String: Any] {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "ShareKeychainGroup") as? String,
               !group.contains("$("), !group.isEmpty else { throw ShareAccessError.unavailable }
         return [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: "ai-space.capture-session",
+                kSecAttrService as String: purpose.rawValue,
                 kSecAttrAccount as String: "\(connection.id.uuidString)|\(connection.url.absoluteString)",
                 kSecAttrAccessGroup as String: group]
     }
 
     static func publish(_ cookies: [HTTPCookie], for connection: Connection) throws {
-        let endpoint = URL(string: "/api/capture/image", relativeTo: connection.url)!.absoluteURL
+        for purpose in Purpose.allCases { try publish(cookies, for: connection, purpose) }
+    }
+
+    private static func publish(_ cookies: [HTTPCookie], for connection: Connection, _ purpose: Purpose) throws {
+        let endpoint = URL(string: purpose.route, relativeTo: connection.url)!.absoluteURL
         let selected = Cookies.matching(cookies, for: endpoint)
         let properties = selected.map { cookie -> [String: Any] in
             // Use an explicit property-list shape; WebKit may include URL-valued properties.
@@ -41,7 +57,7 @@ enum ShareAccess {
             return values
         }
         let data = try PropertyListSerialization.data(fromPropertyList: properties, format: .binary, options: 0)
-        let q = try query(connection)
+        let q = try query(connection, purpose)
         let attributes: [String: Any] = [kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var status = SecItemUpdate(q as CFDictionary, attributes as CFDictionary)
@@ -49,13 +65,17 @@ enum ShareAccess {
         guard status == errSecSuccess else { throw ShareAccessError.keychain(status) }
     }
 
-    static func cookies(for connection: Connection) throws -> [HTTPCookie] {
-        var q = try query(connection)
+    static func cookies(for connection: Connection) throws -> [HTTPCookie] { try session(for: connection, .capture) ?? [] }
+
+    /// The cookies, none for a Space that asks for no sign-in; nil once the person signed out, or before the app
+    /// has shared a session at all.
+    static func session(for connection: Connection, _ purpose: Purpose) throws -> [HTTPCookie]? {
+        var q = try query(connection, purpose)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
+        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw ShareAccessError.keychain(status) }
         guard let raw = try PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else {
             throw SpaceAPIError.invalidResponse
@@ -64,8 +84,9 @@ enum ShareAccess {
     }
 
     static func clear(_ connection: Connection) throws {
-        let status = SecItemDelete(try query(connection) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw ShareAccessError.keychain(status) }
+        // Each goes, whatever became of the other.
+        let statuses = try Purpose.allCases.map { SecItemDelete(try query(connection, $0) as CFDictionary) }
+        if let failed = statuses.first(where: { $0 != errSecSuccess && $0 != errSecItemNotFound }) { throw ShareAccessError.keychain(failed) }
     }
 }
 

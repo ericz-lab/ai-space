@@ -1099,6 +1099,7 @@ final class AppModel: ObservableObject {
                 return
             }
             if let entry = catalogue.app(named: app) { open(entry) }
+        case .widget, .widgetRow: break
         }
     }
 
@@ -1123,6 +1124,7 @@ final class AppModel: ObservableObject {
             // A link app's page is another site's, which Safari opens.
             if let url = entry.pageURL(space: connection.url), !hosts(for: connection).contains(url) { return openInBrowser(url) }
             showShell(ShellAddress.app(entry.ref), in: connection)
+        case .widget, .widgetRow: break
         }
     }
 
