@@ -111,6 +111,12 @@ An agent makes a widget from data, without an app behind it: the payload an app'
 
 **On a hub.** A hub can neither make, change nor tick a peer's made widgets, also not with its token. A peer's made widgets are among its other widgets, as `<peer>/space/made-<id>`. Like every peer widget's their actions are left out, so the ticks are only on the machine that has them. Their links to a conversation or an app lead to the peer's, and a link to another page of that Space is left out.
 
+### On a phone's Home Screen
+
+The iPhone and Android apps show a widget of `GET /api/widgets` on the Home Screen: its first view, or its `items` when it has no blocks. They read it about every half hour; nothing is pushed to them.
+
+An app that can do this says `data-client-widgets="1"` on the page's `<html>`. A widget's card in a conversation and on a dashboard then has **Add to Home Screen**, a link to `aispace://widget?id=<widget id>` (percent-encoded), which the app takes and opens its own page for adding it. In a conversation it is a button under the card, on a dashboard a picture in the card's corner. Only a tap follows it. In a browser and the desktop client nothing of this shows.
+
 ## A card in a conversation
 
 A tool that prints `[[show component:<id>]]` (or `widget`, `dashboard`, `app`) alone on a line shows it there, live, with Pin and Open. Inside a sentence or a quoted string it is only words, so an agent may read a page or source that mentions one; examples write the id as `<id>`, which is never a card. A widget's links open its app beside the conversation ([where a card opens](#where-a-card-opens)). Pin lists the dashboards; a dashboard is pinned to the rail.

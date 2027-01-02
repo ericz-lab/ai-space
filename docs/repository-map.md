@@ -1394,6 +1394,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `OnItsWay.tsx` (a message that has no answer yet, or one of a page that is gone, and what the person can do about it), `unsent.ts` (what the Space does not have yet, kept in this browser: a record per page, taken over when its page is gone), `kept.ts` (what a page that is gone left: whether it arrived, and sending it on a tap)
 - `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
 - `UpdatePill.tsx` (an update waits: restart the desktop client, or load a newer page) with `client-update.ts` (what the client says of its own) and `build-watch.ts` (whether the Server serves a newer page)
+- `client-widgets.ts`: whether the client can put a widget on the phone's Home Screen, and the link that asks it to
 - `AppMic.tsx` with `mic-grants.ts` (the microphone lent to a framed package the person allowed)
 - `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
 - `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts), `tools.css` (the built-in pages in the shell's look); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
