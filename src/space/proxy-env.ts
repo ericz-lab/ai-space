@@ -72,7 +72,7 @@ export function isLocalHost(hostname: string): boolean {
   return isLoopback(h);
 }
 
-const isLoopback = (h: string) => h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127(?:\.\d{1,3}){3}$/.test(h);
+export const isLoopback = (h: string) => h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127(?:\.\d{1,3}){3}$/.test(h);
 
 /**
  * Whether ai-space goes to `url` without a proxy whatever the environment names: a service configured at a private

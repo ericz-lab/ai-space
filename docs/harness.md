@@ -34,6 +34,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | P1 | Swarm | several agents on one goal with a shared board: tasks are claimed once, findings are posted, one result | `swarm` |
 | P1 | MCP | servers of `.mcp.json` over stdio and HTTP as tools | `mcp` |
 | P1 | Web | fetch a page as text | `web-fetch` |
+| P1 | Screenshot | see a page, of a file or an address, on a computer's screen and a phone's; its errors and what does not fit are said beside the pictures | `page-look` |
 | P1 | Hooks | PreToolUse, PostToolUse, Stop commands that may refuse | `hook-*` |
 
 ## Protocol
@@ -84,6 +85,22 @@ Writes to `.git`, `.mcp.json`, `.claude/settings*`, `.claude/hooks`, the harness
 An agent or a swarm in the background can ask only while a turn runs. Between turns what would ask is refused, in `default` every edit too, a question still open when the turn ends is taken back and refused as well, and the agent says in its report what it left out; work that must ask belongs in the foreground.
 
 Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds. What a rule such as `Read(./private/**)` forbids is also left out of a Grep that starts above it, and Grep says that such files are left out. A command that would print such a file without naming it (`grep -r x .`, `cat */*`) is refused and sent to Grep; a script, or the history in git, can still show it. A deny or ask rule that cannot match, for a key or a tool with a wrong name, is told at the start.
+
+### Looking at a page
+
+Screenshot runs a browser of its own (Chrome, Chromium, Edge, Brave, or one Playwright brought along; `CHROME` in the harness's own environment names another), which the sandbox would not let a command start. So it has limits of its own, by where the page is:
+
+| The page | Asks as | May load |
+|---|---|---|
+| a file | reading the file, or its folder when that is outside the work directories | files of the work directories, without those that hold keys and those a rule hides |
+| an address of this machine | a web page | what this machine serves, without the Space's own Server |
+| another address | a web page | the internet, without this machine and its network |
+| the first two with `online: true` | a web page, each time | the internet too |
+
+- A page that loads from the internet can also send there, so a rule for one site does not allow `online`; the rule `Screenshot` does. A `script` runs only in the first two.
+- Each call has an empty profile, deleted afterwards: nobody is signed in. Downloads are refused. `bypassPermissions` lifts these limits but for rules that hide files.
+- The browser keeps its own sandbox. Where Linux refuses it that (Ubuntu 23.10 and later do for a Chromium of Playwright's), the call fails and says so; Google's package of Chrome works there.
+- The pictures are screens one below the other, each taken where the page then stands, after what moves in has come to rest. One picture of the whole length would show a fixed header in the middle and parts that appear on scrolling not at all.
 
 ### Trusted projects
 

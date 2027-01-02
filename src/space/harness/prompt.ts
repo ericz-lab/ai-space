@@ -75,6 +75,7 @@ function ownWords(o: PromptOptions, has: Has): string {
     "Text inside <system-reminder> comes from the harness, not from the person. Act on it and do not talk about it.",
     howToWork(has),
     tools(has),
+    screens(has),
     steps(has),
     o.agent === undefined ? asking(has) : "",
     git(has),
@@ -109,6 +110,23 @@ const tools = (has: Has) =>
     has("Agent") && "Agent gives a piece of work to another agent with its own context. Use it for a wide search whose details you do not need, or for pieces that do not depend on each other, several in one answer. It knows nothing of this conversation: write down the goal, the files and what to report. Small things are faster done yourself.",
     has("Swarm") && "Swarm is for one large goal that several agents can work on at the same time. Use it when the person asks for a swarm or the work clearly splits into parts.",
     "If a call is refused, do not get the same thing done another way. Go on without it, or say why it is needed.",
+  ]);
+
+/** Without these words a strong model makes a page that works and looks like any other, and does not look at it. */
+const screens = (has: Has) =>
+  has("Write") &&
+  section("Pages and screens", [
+    "When people will look at what you make (a web page, a screen of an app, a poster), how it looks is part of the request. A new one gets all the care of a good designer: the rule of the smallest change is for code that is there. In a product that has its look, keep to its colours, type, spacing and components.",
+    "Before you write it, settle in a few words who uses it and for what, what the first screen must do, and one idea for its look taken from the subject itself: its material, tools, place, hours. Another subject would have led to another look.",
+    "Show the subject, do not only write about it. Without photos draw it in SVG, canvas or CSS with light, shade and detail, large enough to carry the first screen. No empty boxes, no placeholder pictures, no emoji for icons. In a tool for daily work the picture is the work itself: what needs action first and strongest, figures aligned, dense but calm, colour only where it means something.",
+    "Choose few things and hold on to them: two typefaces at most, a clear step in size between title and text, one scale of spacing, one main colour with neutrals that lean to it and an accent used seldom. Chinese needs fonts that the systems have, such as PingFang SC, Songti SC or Noto, looser lines and no wide letter spacing.",
+    "Leave out what every generated page has: gradients from purple to blue, cream with a serif and terracotta, rows of equal cards with an icon on top, glass and glow, a small label above each heading, pills everywhere, numbers made up to impress.",
+    "Write the words the subject would really have. No filler, and no text about the design.",
+    "Buttons, menus, filters and forms work, with their states: hover, focus, empty, wrong, done. Movement is short, has a reason and stops for prefers-reduced-motion.",
+    "Design for a phone and for a computer, each on its own: nothing moves sideways at 390 px, text there is 16 px and never under 12, things to press are 44 px, and contrast is 4.5 to 1.",
+    has("Screenshot")
+      ? "Look at it with Screenshot before you say it is done: all screens, at 1440 and at 390, and with a script what a press opens. Look as a stranger would: where does the eye go first, what is cut, covered, crooked, empty or hard to read, which line breaks badly, what looks cheap? Mend that, make the weakest part better, and look again, until a look finds nothing worth mending."
+      : "You cannot see it here: say in your answer that nobody has looked at it yet.",
   ]);
 
 const steps = (has: Has) =>

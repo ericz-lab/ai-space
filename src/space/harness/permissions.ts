@@ -255,19 +255,22 @@ export function createPermissions(o: PermissionOptions): Permissions {
       const verdict = strictest(access.paths.map((path) => file(tool, kind, path)));
       return verdict.decision === "allow" && mode !== "bypassPermissions" && whole(asked) ? ask(`a rule asks before ${tool}`) : verdict;
     }
+    const files = access.kind === "network" && access.paths ? strictest(access.paths.map((path) => file(tool, "read", path))) : ALLOW;
+    if (files.decision !== "allow") return files;
     if (mode === "bypassPermissions") return ALLOW;
     if (whole(asked)) return ask(`a rule asks before ${tool}`);
     if (access.kind === "none") return ALLOW;
     if (access.kind === "mcp" && mode === "plan" && !access.readOnly) return deny(`${tool} was not called: it may change something. ${PLAN}`);
-    if (whole(allowed)) return ALLOW;
-    return ask(access.kind === "network" ? `it reads ${access.url}` : `it calls ${tool} of the MCP server ${access.server}`);
+    const anywhere = access.kind === "network" && access.anywhere;
+    if (anywhere ? allowed.some((r) => r.tool === tool && r.content === undefined) : whole(allowed)) return ALLOW;
+    return ask(access.kind === "network" ? `it reads ${access.url}${anywhere ? " and lets it load from the internet" : ""}` : `it calls ${tool} of the MCP server ${access.server}`);
   }
 
   function suggest(tool: string, _input: unknown, access: Access): string[] {
     if (access.kind === "mcp") return [tool];
     if (access.kind === "network") {
       const host = hostOf(access.url);
-      return host ? [`WebFetch(domain:${host})`] : [];
+      return host && !access.anywhere ? [`WebFetch(domain:${host})`] : [];
     }
     if (access.kind === "read" || access.kind === "write") {
       const real = access.paths.flatMap(places);
@@ -381,7 +384,8 @@ function hostOf(url: string): string | null {
 
 /** Rules for a tool as a whole, for a server's tools, for a site, and for a named skill or agent. Files and commands have their own. */
 function toolMatches(rule: Rule, tool: string, input: unknown, access: Access): boolean {
-  const family = rule.tool === tool || (tool.startsWith("mcp__") && (tool.startsWith(`${rule.tool}__`) || (rule.tool.includes("*") && new Bun.Glob(rule.tool).match(tool))));
+  // A rule for a site holds for every way to open it.
+  const family = rule.tool === tool || (rule.tool === "WebFetch" && access.kind === "network") || (tool.startsWith("mcp__") && (tool.startsWith(`${rule.tool}__`) || (rule.tool.includes("*") && new Bun.Glob(rule.tool).match(tool))));
   if (rule.content === undefined) return family || (rule.tool === "Edit" && WRITERS.has(tool)) || (rule.tool === "Read" && FINDERS.has(tool));
   if (!family) return false;
   if (access.kind === "network") {

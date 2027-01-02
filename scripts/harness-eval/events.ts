@@ -7,7 +7,7 @@ const KINDS: Record<string, ToolKind> = {
   Read: "read", Write: "write", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Glob: "search", Grep: "search", LS: "search",
   Bash: "bash", BashOutput: "bash-output", TaskOutput: "bash-output", KillShell: "kill", KillBash: "kill", TaskStop: "kill",
   TodoWrite: "steps", TaskCreate: "steps", TaskUpdate: "steps", TaskList: "steps", TaskGet: "steps",
-  ExitPlanMode: "plan", AskUserQuestion: "question", Agent: "agent", Task: "agent", Skill: "skill", WebFetch: "web",
+  ExitPlanMode: "plan", AskUserQuestion: "question", Agent: "agent", Task: "agent", Skill: "skill", WebFetch: "web", Screenshot: "web",
   StartSession: "session", ListSessions: "session", SendMessage: "mail", Swarm: "swarm", Board: "swarm",
 };
 export const kindOf = (name: string): ToolKind => KINDS[name] ?? (name.startsWith("mcp__") ? "mcp" : "other");

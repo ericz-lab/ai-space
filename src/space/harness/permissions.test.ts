@@ -272,5 +272,8 @@ describe("the rules offered with a question", () => {
     expect(p.suggest("WebFetch", {}, web)).toEqual(["WebFetch(domain:docs.x.y)"]);
     p.allowForSession(p.suggest("WebFetch", {}, web));
     expect([p.decide("WebFetch", {}, web).decision, p.decide("WebFetch", {}, { kind: "network", url: "https://x.y" }).decision]).toEqual(["allow", "ask"]);
+    // A rule for a site holds for a picture of it, too, but not where the page may go on to any other.
+    expect(p.decide("Screenshot", {}, web).decision).toBe("allow");
+    expect([p.decide("Screenshot", {}, { ...web, anywhere: true }).decision, p.suggest("Screenshot", {}, { ...web, anywhere: true })]).toEqual(["ask", []]);
   });
 });
