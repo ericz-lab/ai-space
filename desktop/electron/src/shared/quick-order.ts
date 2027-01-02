@@ -11,6 +11,7 @@ import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { SpaceError } from "../core/check.ts";
 import { isLoopback, parseUrl, resolveUrl } from "../core/url.ts";
 import { answerLabel, type CaptureTarget, capturePath, kept, nextRoute, ORDERS_TARGET, type Route, takesImage, targetTitle, textTargets } from "./dictation.ts";
+import type { FloatLook } from "./panel-look.ts";
 import type { Platform } from "./platform.ts";
 import type { Result } from "./ipc.ts";
 
@@ -277,13 +278,12 @@ export function answerPage(url: string | undefined, target: CaptureTarget, o: { 
 export type OrderPicture = { src: string; width: number; height: number };
 
 /** What the box draws (main → page); every change sends it whole. */
-export type QuickOrderView = {
+export type QuickOrderView = FloatLook & {
   /** A new box (new id, empty field); the same number keeps the words (a screenshot taken again). */
   session: number;
   /** Changes when the field should take the keyboard again. */
   focus: number;
   lang: "en" | "zh";
-  dark: boolean;
   platform: Platform;
   /** The Space's name, when there is one. */
   space?: string;

@@ -68,6 +68,7 @@ import {
 } from "../../shared/quick-order.ts";
 import { QO } from "../../shared/quick-order-channels.ts";
 import type { Ctx, Feature } from "../ctx.ts";
+import { floatLook } from "../float-look.ts";
 import { devDrive } from "../drive/selftest-hooks.ts";
 import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
 import { postForm } from "../voice-space.ts";
@@ -133,7 +134,7 @@ class QuickOrder {
   private flat: { png: number; jpeg: number; width: number; height: number } | null = null;
   /** `--quick-order-shot=editor`: the stand-in screen is a mock app, and the editor places sample marks. */
   private sampleRun = false;
-  private view: Omit<QuickOrderView, "lang" | "dark" | "platform"> = { session: 0, focus: 0, status: "checking", phase: "idle" };
+  private view: Omit<QuickOrderView, "lang" | "dark" | "look" | "platform"> = { session: 0, focus: 0, status: "checking", phase: "idle" };
 
   constructor(private readonly ctx: Ctx) {
     this.quiet = !!ctx.flags.screenshot || drive;
@@ -384,7 +385,7 @@ class QuickOrder {
     const choices = orderChoices(this.targets, this.ctx.i18n.lang());
     const to = choices.find((c) => c.id === this.target()?.id);
     const targets = { ...(to ? { to: { ...to, orders: to.id === ORDERS_TARGET } } : {}), ...(choices.length > 1 ? { choices } : {}) };
-    return { ...this.view, ...targets, ...(this.view.picture && this.editor.has() ? { editable: true } : {}), lang: this.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.ctx.platform };
+    return { ...this.view, ...targets, ...(this.view.picture && this.editor.has() ? { editable: true } : {}), lang: this.ctx.i18n.lang(), ...floatLook(this.ctx), platform: this.ctx.platform };
   }
 
   /** Sends the view to the page (nothing before its window was made), and the editor's to its page. */

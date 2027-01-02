@@ -1,6 +1,6 @@
 /* Quick Order's screenshot editor (index.tsx): one card filling a frameless window, in the web
-   panel's tokens and buttons (src/web/styles.css, imported first), as the box's card (16 px
-   corners, the panel's surface on the page's ground). Two toolbar rows on top (their empty parts
+   panel's tokens and buttons (src/web/styles.css, imported first), in the palette the panel wears
+   (src/renderer/wear.ts), as the box's card. Two toolbar rows on top (their empty parts
    drag the window), the picture centred in the stage below. Own classes start with `se`. */
 
 html, body { background: transparent !important; height: 100%; overflow: hidden; }
@@ -10,9 +10,9 @@ body { margin: 0; }
 .se-card {
   box-sizing: border-box; height: 100%;
   display: flex; flex-direction: column;
-  border-radius: 16px; overflow: hidden;
+  border-radius: 22px; overflow: hidden;
   border: 1px solid var(--hairline);
-  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  background: var(--solid);
   color: var(--text);
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
   user-select: none; -webkit-user-select: none;
@@ -44,7 +44,7 @@ body { margin: 0; }
   background: var(--swatch);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 38%, transparent);
 }
-.se-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+.se-swatch.on { box-shadow: 0 0 0 2px var(--solid), 0 0 0 4px var(--text); }
 
 /* The sizes: a dot of the stroke's weight. */
 .se-size i { display: block; border-radius: 50%; background: currentColor; }

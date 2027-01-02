@@ -15,6 +15,7 @@ import "../../../../../src/web/styles.css";
 import "./shot-editor.css";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { wear } from "../wear.ts";
 import { type Key, t as clientT, type Vars } from "../../shared/i18n.ts";
 import type { Rect } from "../../shared/quick-order.ts";
 import {
@@ -186,9 +187,7 @@ function Editor() {
   useEffect(() => {
     if (!view) return;
     const root = document.documentElement;
-    root.dataset.theme = view.dark ? "dark" : "light";
-    root.style.colorScheme = view.dark ? "dark" : "light";
-    root.dataset.platform = view.platform;
+    wear(view);
     root.lang = view.lang === "zh" ? "zh-CN" : "en";
     document.title = clientT(view.lang, "shotEditor");
   }, [view]);
