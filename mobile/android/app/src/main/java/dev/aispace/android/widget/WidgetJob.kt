@@ -26,7 +26,6 @@ class WidgetJob : JobService() {
                 isSending = true
                 try {
                     // What is tapped meanwhile goes with this one.
-                    while (widgets.hasUnsent) widgets.send()
                     widgets.send()
                 } finally {
                     isSending = false

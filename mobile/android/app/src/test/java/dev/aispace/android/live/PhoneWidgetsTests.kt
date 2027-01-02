@@ -182,6 +182,21 @@ class PhoneWidgetsTests {
         assertTrue(shown().pending.isEmpty())
     }
 
+    @Test fun whatIsTappedWhileAnotherSpaceIsAskedGoesOutToo() = runBlocking {
+        val other = Connection(name = "Other", url = space.url)
+        spaces = listOf(space, other)
+        widgets.place(2, other.id, "todo/a")
+        widgets.read()
+        // Left by a process that ended: this Space is asked about it, and the other has nothing to send yet.
+        widgets.tap(1, "t1")
+        store.change(space.id) { it.next()?.first }
+        val answer = onRead
+        onRead = { widgets.tap(2, "t1"); answer() }
+        widgets.send()
+        assertEquals(1, asked.count { it.startsWith("POST") })
+        assertTrue(shown(2).pending.isEmpty())
+    }
+
     @Test fun anActionThatWaitedTooLongIsNotSent() = runBlocking {
         widgets.read()
         widgets.tap(1, "t1")
@@ -233,7 +248,7 @@ class PhoneWidgetsTests {
         assertEquals(2, times)
         // The tap is still to be sent, and still shows.
         assertTrue(isTicked())
-        assertTrue(widgets.hasUnsent)
+        assertTrue(store.known(space.id)!!.ticks.none { it.sent })
     }
 
     @Test fun unreachableKeepsWhatWasThere() = runBlocking {

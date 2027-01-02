@@ -184,10 +184,14 @@ class PhoneWidgets(
         draw(p.space)
     }
 
-    val hasUnsent: Boolean get() = spaces().any { c -> store.known(c.id)?.ticks.orEmpty().any { !it.sent } }
+    private val hasUnsent: Boolean get() = spaces().any { c -> store.known(c.id)?.ticks.orEmpty().any { !it.sent } }
 
-    /** Sends what was tapped, one after another, each once. */
+    /** Sends what was tapped, one after another, each once; also what is tapped meanwhile. */
     suspend fun send() {
+        do sendTapped() while (hasUnsent)
+    }
+
+    private suspend fun sendTapped() {
         for (space in spaces().filter { c -> store.known(c.id)?.ticks?.isNotEmpty() == true }) {
             // Sent by a process that ended before the answer: the Space says what became of it.
             store.known(space.id)?.ticks.orEmpty().filter { it.sent && it !in sending }.forEach { settle(space, it) }
