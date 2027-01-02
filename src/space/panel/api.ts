@@ -3,6 +3,7 @@ import { builtinAvatar } from "../agents/builtin-avatars.ts";
 import { agentOf } from "../agents/implicit.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import { dropSameLink, dropSameUrl } from "../peers/merge.ts";
+import { madeIdOf } from "../made-widgets/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 import type { Workspace } from "../workspace.ts";
 import type { HealthProbe } from "./health.ts";
@@ -12,7 +13,7 @@ import { createLinkApp, parseLinkApp } from "./links.ts";
 import type { AppRegistry, RegisteredApp } from "./registry.ts";
 import { type AppView, type ServiceView, appView, serviceView } from "./view.ts";
 import type { ManifestCheck } from "../checks/spec.ts";
-import { error, json, type Handler } from "../http.ts";
+import { error, json, type Handler, type RouteRequest } from "../http.ts";
 
 /** A check as GET /api/checks lists it; `i18n` carries the app's translated title and the check's text. */
 export type CheckView = ManifestCheck & { id: string; app: string; appTitle: string; url: string; i18n?: Record<string, { appTitle?: string; title?: string; description?: string }> };
@@ -74,6 +75,8 @@ export type PanelApiOptions = {
   widgets: WidgetFeed;
   /** The Space's own cards (docs/work.md): for its panel, not for its peers nor an app. */
   ownWidgets?: (req: Request) => Promise<WidgetView[]>;
+  /** The checks of the widgets agents made, which have no source to forward to (docs/dashboards.md#made-widgets). */
+  madeWidgets?: { act(req: Request, id: string, action: unknown): Promise<WidgetActResult>; refresh(id: string): WidgetActResult };
   /** The Space's own mood (agent turns, approvals, inbox, feedback); absent = always idle. */
   mood?: SpaceMood;
   health: HealthProbe;
@@ -234,6 +237,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     return json({ ok: true, widget: w, ...(r.message !== undefined ? { message: r.message } : {}) });
   };
 
+  const madeOf = (req: RouteRequest) => (req.params.app === SPACE_APP ? madeIdOf(req.params.name ?? "") : null);
+
   const listServices = async (): Promise<ServiceView[]> => {
     const hidden = new Set(layout.read().hidden);
     const sup = opts.supervision;
@@ -380,12 +385,17 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
       POST: wrap(async (req, server) => {
         const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "body must be { action, value? }");
+        const made = madeOf(req);
+        if (made !== null && opts.madeWidgets) return widgetAnswer(req, await opts.madeWidgets.act(req, made, body.action));
         return widgetAnswer(req, await widgets.act(name(req.params.app), name(req.params.name), body, isLocal(req, server)));
       }),
     },
 
     "/api/widgets/:app/:name/refresh": {
-      POST: wrap(async (req, server) => widgetAnswer(req, await widgets.refresh(name(req.params.app), name(req.params.name), isLocal(req, server)))),
+      POST: wrap(async (req, server) => {
+        const made = madeOf(req);
+        return widgetAnswer(req, made !== null && opts.madeWidgets ? opts.madeWidgets.refresh(made) : await widgets.refresh(name(req.params.app), name(req.params.name), isLocal(req, server)));
+      }),
     },
 
     "/api/widgets/:app/:name/embed": {

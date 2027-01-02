@@ -1,6 +1,6 @@
-# Dashboards and components
+# Dashboards, components and made widgets
 
-A dashboard is a page of cards in the shell ([unified-shell.md](unified-shell.md)): widgets, whole apps, components, conversations and links to other dashboards. A component is a small interactive page an agent makes. Code: `src/space/dashboards/`, `src/space/components/`, `src/cli/dashboard.ts`, `src/cli/component.ts`, `src/web/shell/`.
+A dashboard is a page of cards in the shell ([unified-shell.md](unified-shell.md)): widgets, whole apps, components, conversations and links to other dashboards. A component is a small interactive page an agent makes; a [made widget](#made-widgets) is a card of plain data it makes, which a phone can also show on its Home Screen. Code: `src/space/dashboards/`, `src/space/components/`, `src/space/made-widgets/`, `src/cli/dashboard.ts`, `src/cli/component.ts`, `src/cli/widget.ts`, `src/web/shell/`.
 
 ## The first dashboards
 
@@ -24,7 +24,7 @@ It begins without a card and is not in the rail; All lists it.
 
 The first dashboards are made once. A Space that has its dashboards keeps them, its rail and its order, whatever a later version would begin with.
 
-Home cannot be deleted. Deleting a dashboard or a component takes it off the rail and every dashboard.
+Home cannot be deleted. Deleting a dashboard, a component or a made widget takes it off the rail and every dashboard.
 
 ## Cards
 
@@ -47,7 +47,7 @@ A peer's app or widget has the peer's name in front (`app:david/todo`). A new ca
 
 A change carries `base`, the `updatedAt` it was made on. If the dashboard changed since, the answer is 409 with the present one, and the page and the command make their change again on that. So a person and an agent never undo each other's cards.
 
-ai-space has one card of its own, the widget `space/work`: the tasks that wait for the person, on every machine ([work.md](work.md#the-reading)).
+A widget an agent made is `widget:space/made-<id>` ([made widgets](#made-widgets)). ai-space has one card of its own, the widget `space/work`: the tasks that wait for the person, on every machine ([work.md](work.md#the-reading)).
 
 ## The page
 
@@ -97,26 +97,43 @@ The page takes a message only from the component's own window and only in the sh
 
 **Links.** A component cannot leave its frame, so its bridge takes every click on a link (an `<a href>`, with or without `target`, or an `<area>`). An `http` or `https` address goes to the page, which shows the person the whole of it and opens it in a new tab when they agree: an address is a way to carry data out, so a component never opens one by itself, and may only ask just after the person pressed something in it. An address over 2000 characters and any other scheme do nothing; `#part` scrolls. A handler of the component that calls `preventDefault()` keeps the click for itself. `window.open` and `location` stay refused.
 
+## Made widgets
+
+An agent makes a widget from data, without an app behind it: the payload an app's widget source answers ([app-spec.md](app-spec.md#blocks-a-state-card-instead-of-a-list)), with a title, an emoji and a size, kept by the Space. It is in `GET /api/widgets` beside the apps' as `space/made-<id>`, `kind: "items"`, so it is hidden, resized, pinned and put on a dashboard like any of them, and the phone apps offer it for the Home Screen. Its `link` is the conversation it was made in, which `conversation` names too.
+
+**The content** has `blocks`, `views` or `items`, and `asOf` and `staleAfter`. `items` may be left out: each block then gives one line, for a client without blocks. Without `asOf` the card says when the content was written. It goes through the same sanitizers as an app's, but what they would drop or cut is refused with the field's name (`blocks[1].tone must be positive, negative, warning or neutral`), since an agent reads the answer. At most 32 KiB, 20 items and a hundred widgets.
+
+**It is data.** Text is drawn as text, never as HTML. A link leads to an `http` or `https` address or to a place in this Space (`/#/talk/ID`, `/#/app/NAME`, `/#/dashboard/ID`, `/#/inbox` and the other pages); anything else is refused. The icon is one emoji, never an address.
+
+**Checks.** A block may carry an `action` of kind `check`; `button` and `input` are refused, since no app is there to answer them. Ticking one is kept by the Space and shown as `done: true`; the same press again unticks it. `space widget show` tells the agent what is ticked. New content replaces the old, and a tick stays on a check whose `id` is still there, unless the content says `done` itself. Only the person ticks.
+
+**Keeping one current.** A widget shows what was last written; the page has a change at once, a phone within about half an hour, when it next reads. For one that should stay current the person gets a scheduled order ([orders.md](orders.md#scheduled-orders)) whose text says where the data comes from and runs `space widget update made-<id>`. Another agent than the widget's maker carries out that order (the Director, or the team member it hands the work to), so an agent of the Space (`space/…`) may also update a widget that a scheduled order of its topic names by `made-<id>`. The person wrote or approved that text. It may not delete the widget, and an app's agent never changes another agent's.
+
+**On a hub.** A peer's made widgets are among its other widgets, as `<peer>/space/made-<id>`. Like every peer widget's their actions are left out, so the ticks are only on the machine that has them. Their links to a conversation or an app lead to the peer's, and a link to another page of that Space is left out.
+
 ## A card in a conversation
 
 A tool that prints `[[show component:<id>]]` (or `widget`, `dashboard`, `app`) alone on a line shows it there, live, with Pin and Open. Inside a sentence or a quoted string it is only words, so an agent may read a page or source that mentions one; examples write the id as `<id>`, which is never a card. A widget's links open its app beside the conversation ([where a card opens](#where-a-card-opens)). Pin lists the dashboards; a dashboard is pinned to the rail.
 
 ## Commands
 
-`space dashboard list | cards | show | create | add | remove | move | rename | delete` and `space component create | update | show | list | delete`; `create` and `show` end with the `[[show …]]` line. In an agent's turn they use its run token.
+`space dashboard list | cards | show | create | add | remove | move | rename | delete` `space component create | update | show | list | delete` and `space widget create | update | show | list | delete`; `create` and `show` end with the `[[show …]]` line. In an agent's turn they use its run token.
 
 ```bash
 space component create "Trip budget" budget.html
 space dashboard add home component:3f9a --size 2x3
+space widget create "Shopping" shopping.json --size 2x1 --icon 🛒
 ```
 
 ## Who may call
 
 | | The person | An agent's turn |
 | --- | --- | --- |
-| Read dashboards and components | yes | yes |
+| Read dashboards, components and made widgets | yes | yes |
 | Make one; change a dashboard | yes | yes |
-| Delete a dashboard; change or delete a component | yes | only what its own agent made |
+| Delete a dashboard; change or delete a component or a made widget | yes | only what its own agent made |
+| Update a made widget for a scheduled order that names it | yes | an agent of the Space ([keeping one current](#made-widgets)) |
+| Tick a check of a made widget | yes | no |
 | The rail | yes | only with `space interface`, where the person can undo it ([interface.md](interface.md)) |
 | A component's frame and state, the news stream | yes | no |
 
@@ -128,12 +145,15 @@ space dashboard add home component:3f9a --size 2x3
 | `PATCH`, `DELETE /api/dashboards/:id` | `{title?, items?, layout?, base?}`, `layout` being `page` or `canvas` |
 | `PUT /api/dashboards/rail` | `{refs}` |
 | `GET /api/dashboards/cards` | the ids of the apps and widgets a card can show |
-| `GET /api/dashboards/watch` | server-sent events: dashboards changed, a component has a new version, a state changed, the interface changed |
+| `GET /api/dashboards/watch` | server-sent events: dashboards changed, a component has a new version, a state changed, a made widget changed, the interface changed |
 | `GET`, `POST /api/components` | the components; make one `{title, html}` |
 | `GET`, `PATCH`, `DELETE /api/components/:id` | `?html=1[&version=N]` adds the HTML and the versions; `{title?, html?}` |
 | `GET /api/components/:id/frame` | the component in its sandbox |
 | `GET`, `PUT /api/components/:id/state` | `{state, by?}` |
+| `GET`, `POST /api/made-widgets` | the made widgets without their content; make one `{title, payload, icon?, size?}` |
+| `GET`, `PATCH`, `DELETE /api/made-widgets/:id` | one with its content and ticks; `{title?, icon?, size?, payload?}` |
+| `POST /api/widgets/space/made-<id>/action` | `{action}`: ticks or unticks a check, and answers the card |
 
 ## Data
 
-`space.db`: `dashboards`, `dashboard_rail`, `components`, `component_versions`.
+`space.db`: `dashboards`, `dashboard_rail`, `components`, `component_versions`, `made_widgets`.

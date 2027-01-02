@@ -355,7 +355,7 @@ export class DelegationService {
   }
 
   /** The ids the caller's session goes by: the one it resumed and the one its runtime reported. */
-  sessionsOf(caller: RunCaller): string[] {
+  sessionsOf(caller: Pick<RunCaller, "runId">): string[] {
     const run = this.runs.get(caller.runId);
     return [run?.sid, run?.sessionId].filter((s): s is string => !!s);
   }
@@ -382,7 +382,7 @@ export class DelegationService {
    * delegate's, its delegation and the topic of the conversation all of it started from; a topic
    * lead's, the topic of its own session.
    */
-  bindingOf(caller: RunCaller): { topicId: number | null; delegationId: number | null; agent: string } {
+  bindingOf(caller: Omit<RunCaller, "level">): { topicId: number | null; delegationId: number | null; agent: string } {
     if (caller.delegation !== undefined) {
       const d = this.store.get(caller.delegation);
       const topicId = d?.rootSession ? (this.opts.orders?.of(d.rootSession).topicId ?? null) : null;

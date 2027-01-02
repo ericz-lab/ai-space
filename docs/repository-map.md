@@ -128,7 +128,7 @@ Clients and panel:
 - `panel.md` (web UI, chat, widgets)
 - `work.md` (Progress: the work on every connected machine on one page for a phone, the reading for a home screen, answering what an agent asks from afar)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
-- `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
+- `dashboards.md` (dashboards, components and made widgets: the cards, the page, the component's frame and bridge, a widget's content and checks, a card in a conversation, the commands, who may call, routes)
 - `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
 - `electron-desktop.md` (AI Space Desktop, the Electron client for macOS, Windows and Linux, and the Server it carries)
 - `design-guidelines.md` (the panel's visual and interaction rules, marked implemented or proposed, with `design-guidelines-examples.svg`)
@@ -451,7 +451,7 @@ Dashboards and the rail (docs/dashboards.md):
 - `store.ts` (bun:sqlite: `dashboards`, `dashboard_rail`)
 - `seed.ts` (the first dashboards from the panel's screens; the apps and widgets a card can show)
 - `service.ts` (the checks on cards, a change made on an older copy refused, what a deleted thing leaves)
-- `caller.ts` (the owner or a turn's run token, for these routes and the components')
+- `caller.ts` (the owner or a turn's run token, for these routes, the components' and the made widgets')
 - `api.ts` (`/api/dashboards*`, the news stream).
 
 ### src/space/deploy/
@@ -638,6 +638,17 @@ The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk)
 An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `own-log.ts` (ai-space's own `logs/space.log` on macOS and Windows: kept under 10 MiB, and read with the generation before), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
 
 Design in `docs/cli.md`.
+
+### src/space/made-widgets/
+
+Widgets agents make (docs/dashboards.md#made-widgets):
+
+- `index.ts` (what `src/index.ts` imports)
+- `types.ts` (the wire shape and the ids; no server imports, so the CLI and the peers read it too)
+- `payload.ts` (what the content may hold, refused by field; its links, its checks, the list derived from its blocks)
+- `store.ts` (bun:sqlite: `made_widgets`, the ticks beside the content)
+- `service.ts` (who may change one, the ticks, one as `GET /api/widgets` shows it)
+- `api.ts` (`/api/made-widgets*`).
 
 ### src/space/manifest/
 

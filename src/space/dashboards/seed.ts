@@ -10,8 +10,8 @@ import { type DashboardItem, HOME_DASHBOARD, defaultSize, firstTitle, parseRef }
  * screens, which stay as they are.
  */
 
-/** What a card can show of the apps: ids in the panel's order, a widget with its size. */
-export type Catalogue = { apps: string[]; widgets: { id: string; size: string }[] };
+/** What a card can show of the apps: ids in the panel's order, a widget with its size; `title` on a made one, which no app's name tells. */
+export type Catalogue = { apps: string[]; widgets: { id: string; size: string; title?: string }[] };
 export type Seed = { dashboards: { id: string; title: string; items: DashboardItem[] }[]; rail: string[] };
 
 /** As many cards as Home begins with, and as many as come to it by themselves. */
