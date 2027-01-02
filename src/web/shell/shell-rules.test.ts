@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, railRows, saysStay, somethingWaits, startWith, withBegun, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type PaneState, type Panes, alonePane, besideApp, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, railRows, saysStay, somethingWaits, startWith, talkPane, withBegun, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
@@ -119,6 +119,32 @@ test("a page without tabs is forgotten, and the page used longest ago makes room
   expect(withPane(all, "c5", NO_PANE).c5).toBeUndefined();
   expect(paneKey({ at: "talk", id: "david/3" })).toBe("david/3");
   expect(paneKey({ at: "start", agent: "space/director" })).toBe("start");
+});
+
+test("a conversation of an app opens beside the app, unless the person left it as the page", () => {
+  const self = { kind: "talk" as const, id: "c1" }, app = { kind: "app" as const, id: "todo" }, files = { kind: "files" as const, session: 3 };
+  const at = (kept: PaneState | undefined, fits = true) => talkPane(kept, "c1", "todo", fits);
+  expect(at(undefined)).toEqual({ tabs: [self], at: 0 });
+  expect(besideApp(at(undefined), "c1")).toBe(true);
+  // Kept with the app as its tab, by this browser before or by opening the app beside it: the two change places.
+  expect(at({ tabs: [app], at: 0 })).toEqual({ tabs: [self], at: 0 });
+  expect(at({ tabs: [files, app], at: 1 })).toEqual({ tabs: [files, self], at: 1 });
+  expect(at({ tabs: [self, files, app], at: 2 })).toEqual({ tabs: [self, files], at: 0 });
+  expect(at({ tabs: [app, files], at: 1 })).toEqual({ tabs: [self, files], at: 1 });
+  // Alone, or with something else beside it: it stays the page.
+  expect(at(NO_PANE)).toEqual(NO_PANE);
+  expect(besideApp(at({ tabs: [files], at: 0 }), "c1")).toBe(false);
+  expect(withPane({}, "c1", NO_PANE, true).c1).toEqual(NO_PANE);
+  expect(alonePane({ tabs: [self, files], at: 1 }, "c1", "todo")).toEqual({ tabs: [files], at: 0 });
+});
+
+test("without room, or an app that can be shown, the conversation is the page", () => {
+  const self = { kind: "talk" as const, id: "c1" }, app = { kind: "app" as const, id: "todo" };
+  expect(talkPane(undefined, "c1", "todo", false)).toEqual(NO_PANE);
+  expect(talkPane({ tabs: [self], at: 0 }, "c1", "todo", false)).toEqual(NO_PANE);
+  expect(talkPane({ tabs: [self, app], at: 1 }, "c1", "todo", false)).toEqual({ tabs: [app], at: 0 });
+  // One of no app keeps its tabs as they are.
+  expect(talkPane({ tabs: [app], at: 0 }, "c1", null, true)).toEqual({ tabs: [app], at: 0 });
 });
 
 const agents = [agent("space/director"), agent("david/space/engineer", { peer: "david" })];

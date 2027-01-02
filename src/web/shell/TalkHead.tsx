@@ -55,7 +55,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
     { key: "pin", label: t(view.pinned ? "talk.unpin" : "talk.pin"), onPick: () => onPatch({ pinned: !view.pinned }) },
     ...(onFork ? [{ key: "fork", label: t("talk.fork"), onPick: onFork }] : []),
     { key: "archive", label: t(view.archived ? "talk.unarchive" : "talk.archive"), onPick: () => onPatch({ archived: !view.archived }) },
-    compact ? { key: "main", label: t("talk.openMain"), apart: true, onPick: () => shell.go({ at: "talk", id: view.id }) } : { key: "beside", label: t("talk.asTab"), apart: true, onPick: () => shell.openTab({ kind: "talk", id: view.id }) },
+    compact ? { key: "main", label: t("talk.openMain"), apart: true, onPick: () => (shell.showAlone ? shell.showAlone(view.id) : shell.go({ at: "talk", id: view.id })) } : { key: "beside", label: t("talk.asTab"), apart: true, onPick: () => shell.openTab({ kind: "talk", id: view.id }) },
     { key: "link", label: t(copied ? "talk.copied" : "talk.copyLink"), onPick: () => void copyText(link).then((ok) => ok && (setCopied(true), setTimeout(() => setCopied(false), 2000))) },
     ...(view.source === "develop" && !view.machine ? [{ key: "develop", label: t("talk.openDevelop"), onPick: () => shell.go({ at: "tool" as const, name: "develop" as const, ...(view.ref !== null ? { ref: String(view.ref) } : {}) }) }] : []),
     ...(view.source === "topic" && !view.machine ? [{ key: "orders", label: t("talk.openOrders"), onPick: () => shell.go({ at: "tool" as const, name: "orders" as const, ...(view.ref !== null ? { ref: String(view.ref) } : {}) }) }] : []),

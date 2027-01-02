@@ -191,11 +191,35 @@ export const panes: Decoder<Panes> = record(object({ tabs: array(paneTab), at: (
 /** Pages whose tabs are kept; the one left longest ago goes first. */
 export const MAX_PANES = 60;
 
-/** `all` with this page's tabs (none forgets it), the page moved to the end as the last used. */
-export function withPane(all: Panes, key: string, p: PaneState): Panes {
+/** `all` with this page's tabs (none forgets it, unless `none` is what to keep), the page moved to the end as the last used. */
+export function withPane(all: Panes, key: string, p: PaneState, none = false): Panes {
   const rest = Object.entries(all).filter(([k]) => k !== key);
-  return Object.fromEntries([...rest, ...(p.tabs.length ? [[key, p] as const] : [])].slice(-MAX_PANES));
+  return Object.fromEntries([...rest, ...(p.tabs.length || none ? [[key, p] as const] : [])].slice(-MAX_PANES));
 }
+
+const isTab = (kind: "app" | "talk", id: string) => (t: PaneTab) => t.kind === kind && t.id === id;
+
+/**
+ * What a conversation's pane shows. One with an agent of `app` stands where it does when it begins there: the
+ * app is the page and the conversation a tab beside it, its own (`besideApp`). So it opens when nothing is kept
+ * of it, and so does one kept with the app as its tab. `fits`: there is room for both and the app can be shown.
+ */
+export function talkPane(kept: PaneState | undefined, talk: string, app: string | null, fits: boolean): PaneState {
+  if (!app) return kept ?? NO_PANE;
+  const own = isTab("talk", talk), itsApp = isTab("app", app), self: PaneTab = { kind: "talk", id: talk };
+  if (!kept) return fits ? { tabs: [self], at: 0 } : NO_PANE;
+  const as = (t: PaneTab) => (fits && itsApp(t) ? self : t);
+  const tabs = kept.tabs.map(as).filter((t, i, all) => (own(t) ? fits && all.findIndex(own) === i : true));
+  const front = kept.tabs[kept.at] && tabKey(as(kept.tabs[kept.at]!));
+  return { tabs, at: Math.max(0, tabs.findIndex((t) => tabKey(t) === front)) };
+}
+/** Whether the conversation is a tab of its own pane, so that its app is the page. */
+export const besideApp = (p: PaneState, talk: string): boolean => p.tabs.some(isTab("talk", talk));
+/** The pane of a conversation that is the page itself: neither it nor its app is a tab. */
+export const alonePane = (p: PaneState, talk: string, app: string | null): PaneState => {
+  const i = p.tabs.findIndex((t) => isTab("talk", talk)(t) || (app !== null && isTab("app", app)(t)));
+  return i < 0 ? p : alonePane(withoutTab(p, i), talk, app);
+};
 
 /** The page a pane belongs to: one per conversation; a new conversation's until it has an id. */
 export const paneKey = (r: Route) => (r.at === "talk" ? r.id : r.at === "start" ? "start" : `${r.at}:${"id" in r ? r.id : ""}`);
