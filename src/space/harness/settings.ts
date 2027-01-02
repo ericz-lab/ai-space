@@ -116,7 +116,7 @@ function readText(text: string, source: string, notes: string[]): File {
 const fieldsOf = (text: string, source: string) => decode(text.replace(/^\uFEFF/, "") || "{}", fields, source);
 
 /** The tools a rule would be written for. */
-const TOOLS = ["Agent", "Bash", "Edit", "Glob", "Grep", "LS", "MultiEdit", "NotebookEdit", "Read", "Skill", "StartSession", "Task", "WebFetch", "Write"];
+const TOOLS = ["Agent", "Bash", "Edit", "Glob", "Grep", "LS", "MultiEdit", "NotebookEdit", "Read", "Screenshot", "Skill", "StartSession", "Task", "WebFetch", "Write"];
 
 /** What looks like a rule or a list of rules and has no effect, in the person's words: one that forbids would be missed only when it is too late. */
 function slips(raw: Fields, source: string): string[] {

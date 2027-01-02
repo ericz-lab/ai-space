@@ -51,6 +51,9 @@ async function addressesOf(url: URL): Promise<string[] | string> {
   return proxyFor(host, 443, process.env) ? [] : found.sort((a, b) => isIP(a) - isIP(b)).slice(0, 3);
 }
 
+/** Whether the host is out on the internet: neither this machine nor its network. */
+export const publicHost = async (url: URL): Promise<boolean> => typeof (await addressesOf(url)) !== "string";
+
 async function request(url: URL, privateToo: boolean, signal: AbortSignal): Promise<Response | string> {
   const addresses = privateToo ? [] : await addressesOf(url);
   if (typeof addresses === "string") return addresses;

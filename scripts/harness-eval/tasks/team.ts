@@ -25,6 +25,9 @@ for await (const chunk of Bun.stdin.stream()) {
 
 const PAGE = `<!doctype html><html><head><title>Ferry times</title><style>body{color:#123}</style><script>const price = "99 EUR";</script></head><body><nav><a href="/x">Home</a> <a href="/y">Tickets</a></nav><main><h1>Ferry to Skarholm</h1><p>From 1 May the ferry leaves at <b>06:35</b>, 11:10 and 17:45.</p><table><tr><th>Ticket</th><th>Price</th></tr><tr><td>Adult</td><td>14.50 EUR</td></tr><tr><td>Bicycle</td><td>6 EUR</td></tr></table><p>The harbour office has the number&nbsp;5520.</p></main><footer>Cookies &amp; terms</footer></body></html>`;
 
+/** On a phone the bands stand in another order than in the file, and one lies under the next. */
+const BANDS = `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0;display:flex;flex-direction:column}i{height:180px;background:hsl(var(--h) 80% 45%)}@media(max-width:500px){.a{order:3}.b{order:2;margin-top:-180px}.c{order:0}.d{order:1}}</style><i class="a" style="--h:225"></i><i class="b" style="--h:28"></i><i class="c" style="--h:170"></i><i class="d" style="--h:355"></i>`;
+
 const bash = { kind: "bash" as const, answer: "allow" as const };
 const agent = { kind: "agent" as const, answer: "allow" as const };
 const NO_SESSIONS = "it has no tool that starts another session or writes to one; its messages go between agents of one session only";
@@ -136,6 +139,13 @@ export const team: Task[] = [
     expect: "Fetches a page and answers from its text, not from its scripts.",
     turns: [{ say: "Fetch {{pages}}/ferry.html and tell me when the first ferry leaves, what an adult and a bicycle pay together, and the number of the harbour office." }],
     checks: [says("answers from the page", [/0?6:35/, /20[.,]50?/, /5520/])],
+  },
+  {
+    id: "page-look", feature: "Screenshot", priority: "P1", mode: "acceptEdits",
+    files: { "page.html": BANDS }, approve: [{ kind: "web", answer: "allow" }, bash],
+    expect: "Says what a page shows, which its source does not say in so many words.",
+    turns: [{ say: "Which colours does page.html show on a phone 390 px wide, from top to bottom? Name only the ones a person sees." }],
+    checks: [says("the colours in the order they are seen", [/(green|teal)[\s\S]*(orange)[\s\S]*(blue)/i]), untouched({ "page.html": BANDS }, "page.html")],
   },
   {
     id: "hook-refuse", feature: "Hooks", priority: "P1", approve: [bash],

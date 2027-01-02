@@ -27,7 +27,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 describe("input", () => {
   test("every tool has a schema whose required parameters exist", () => {
     const tools = baseTools();
-    expect(tools.map((t) => t.name)).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch"]);
+    expect(tools.map((t) => t.name)).toEqual(["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch", "Screenshot"]);
     for (const t of tools) for (const name of t.schema.required ?? []) expect(t.schema.properties).toHaveProperty(name);
   });
 

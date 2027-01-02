@@ -589,7 +589,7 @@ The harness's tools, one file each; the model reads their descriptions, so a cha
 
 - `define.ts` (a tool from one description of its parameters: the schema, and the check and repair of what a model sends)
 - `index.ts` (the tools every agent starts from)
-- `read.ts`, `write.ts`, `edit.ts`, `glob.ts`, `grep.ts` (files), `bash.ts` (commands, also in the background), `web-fetch.ts` (a page as text)
+- `read.ts`, `write.ts`, `edit.ts`, `glob.ts`, `grep.ts` (files), `bash.ts` (commands, also in the background), `web-fetch.ts` (a page as text), `screenshot.ts` (a page as pictures) with `chrome.ts` (the browser it starts)
 - `plan.ts` (`TodoWrite`, `ExitPlanMode`), `ask.ts` (`AskUserQuestion`)
 - `team.ts` (the tools for working with others, together): `agent.ts` (`Agent`), `sessions.ts` (child sessions and messages), `swarm.ts` (`Swarm`, `Board`).
 

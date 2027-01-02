@@ -83,7 +83,7 @@ export function trimOldResults(messages: Message[], { tokens, trimmed, model, en
 }
 
 /** They only look, so they may be called again to see the same. */
-const LOOKING = new Set(["Read", "Grep", "Glob", "WebFetch"]);
+const LOOKING = new Set(["Read", "Grep", "Glob", "WebFetch", "Screenshot"]);
 
 function removed(result: Extract<Block, { type: "tool_result" }>, name: string): string {
   const text = plain(result.content);

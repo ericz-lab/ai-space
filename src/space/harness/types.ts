@@ -73,7 +73,8 @@ export type Access =
   | { kind: "write"; paths: string[] }
   /** `cwd`: where it starts, the conversation's directory when absent. `outside`: the call asks to run it without the sandbox, which is always the person's to allow. */
   | { kind: "command"; command: string; cwd?: string; outside?: boolean }
-  | { kind: "network"; url: string }
+  /** `paths`: files it reads besides. `anywhere`: what it opens may load from and send to any site, so that a rule for one does not allow it. */
+  | { kind: "network"; url: string; paths?: string[]; anywhere?: boolean }
   /** A tool of an MCP server; `readOnly` is what the server says of it. */
   | { kind: "mcp"; server: string; readOnly: boolean }
   /** Always the person's: a question, a plan to approve. */
