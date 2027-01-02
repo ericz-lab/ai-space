@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { asSaid, correct, correctNamed, type Doc, pieces, type Said, shown, toggle, toShown, toText, typed, typedShown, unsure } from "./spoken-edits.ts";
+import { asSaid, correct, correctNamed, type Doc, pieces, RULES, type Said, shown, toggle, toShown, toText, typed, typedShown, unsure } from "./spoken-edits.ts";
 
 const doc = (text: string): Doc => ({ text, marks: [] });
-const made = (text: string, from = 0) => correct(doc(text), from);
+/** With every rule; what is in use is tested by itself. */
+const made = (text: string, from = 0) => correct(doc(text), from, [], false, RULES);
 /** Struck words in [ ], the rest as it stands. */
 const drawn = (d: Doc) => pieces(d).map((p) => (p.struck ? `[${p.text}]` : p.text)).join("");
 
@@ -62,7 +63,7 @@ describe("what is plainly a correction", () => {
 });
 
 test("while more is said: another time at once, words taken back or spelled when they are over", () => {
-  const live = (text: string) => drawn(correct(doc(text), 0, [], true));
+  const live = (text: string) => drawn(correct(doc(text), 0, [], true, RULES));
   expect(live("明天3点开会，不对，是4")).toBe("明天[3]4点开会");
   expect(live("先改标题，再改颜色，后半句不要")).toBe("先改标题，再改颜色，后半句不要");
   expect(live("先改标题，再改颜色，后半句不要了，加个按钮")).toBe("先改标题[，再改颜色]，加个按钮");
@@ -151,6 +152,29 @@ describe("what is not one", () => {
   });
 });
 
+describe("in use: said again, and spelled", () => {
+  const used = (text: string) => correct(doc(text), 0, []);
+  test("these are made", () => {
+    expect(drawn(used("明天3点开会，不对，是4点。"))).toBe("明天[3点]4点开会。");
+    expect(drawn(used("约小王下午见，不是小王，是小李。"))).toBe("约[小王]小李下午见。");
+    expect(drawn(used("用 cloud code 来写，拼写是 C L A U D E。"))).toBe("用 [cloud]claude code 来写。");
+    expect(drawn(used("用 cloud code 来写，把 cloud 改成 C L A U D E。"))).toBe("用 [cloud]claude code 来写。");
+  });
+  const left = ["先改标题。再改颜色。把最后这一句删掉。", "先改标题，再改颜色，后半句不要了。", "明天叫上小王。把小王改成小李。", "联系一下章伟，弓长张，伟大的伟。", "下午3点开会，前面加上周五。", "第一点改标题，换行，第二点改颜色。", "明天能来吗，问号。", "文件名是 readme，全部大写。", "Add a button. Make it red. Scratch that."];
+  for (const said of left)
+    test(`left, and no model asked: ${said}`, () => {
+      expect(used(said)).toEqual(doc(said));
+      expect(unsure(doc(said))).toBe(false);
+    });
+  test("nor when a model names one", () => {
+    expect(correct(doc("先改标题。再改颜色。把颜色那句删掉。"), 0, [{ kind: "delete", old: "再改颜色。", now: "", said: "把颜色那句删掉。" }]).marks).toEqual([]);
+    expect(correctNamed(doc("约小李，时间改成周五。"), [{ kind: "replace", old: "小李", now: "周五", said: "时间改成周五" }]).marks).toEqual([]);
+  });
+  test("words that only sound like a correction ask no model", () => {
+    for (const said of ["我觉得这个方案不对，要再想想。", "这应该是前端的问题。", "There is no meeting, I think.", "这不是问题。"]) expect(unsure(doc(said))).toBe(false);
+  });
+});
+
 describe("the person's own words back", () => {
   test("off and on again, as it was", () => {
     for (const said of ["明天下午3点开个会，不对，是4点。", "先改标题，再改颜色，算了，后半句不要了。", "打开 AI spec，是 A I S P A C E。", "看 Kubernetes，拼写是 K U B E R N E T E S。"]) {
@@ -203,7 +227,7 @@ describe("writing around it", () => {
 });
 
 describe("what a model names", () => {
-  const ask = (text: string, ...said: Said[]) => correct(doc(text), 0, said);
+  const ask = (text: string, ...said: Said[]) => correct(doc(text), 0, said, false, RULES);
   test("taken when the words are there", () => {
     expect(drawn(ask("下周去上海，不对，北京。", { kind: "fix", old: "上海", now: "北京", said: "不对，北京" }))).toBe("下周去[上海]北京。");
     expect(drawn(ask("找章伟，弓长张。", { kind: "char", old: "章伟", now: "张伟", said: "弓长张" }))).toBe("找[章]张伟。");
@@ -226,7 +250,7 @@ describe("what a model names", () => {
   });
   test("asked only when there may be one", () => {
     expect(unsure(doc("下周去上海，不对，北京。"))).toBe(true);
-    expect(unsure(doc("找章伟，伟大的伟。"))).toBe(true);
+    expect(unsure(doc("找章伟，伟大的伟。"), 0, RULES)).toBe(true);
     expect(unsure(doc("下周去上海开会。"))).toBe(false);
     expect(unsure(made("明天3点开会，不对，是4点。"))).toBe(false);
   });

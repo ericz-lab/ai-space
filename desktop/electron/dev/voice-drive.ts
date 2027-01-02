@@ -10,8 +10,7 @@
  * into dist/shots/voice (and Preferences › Voice through dev/screenshots.ts's own run).
  *
  * `--film` instead says one sentence with a correction, its words coming a second apart as a real recognizer's do,
- * and saves the card every 200 ms into dist/shots/voice-film: what the person sees while they speak (`--commands`: a
- * word spelled, a new line, a name put in and a sentence deleted).
+ * and saves the card every 200 ms into dist/shots/voice-film: what the person sees while they speak.
  *
  * Quick Order's box (src/main/features/quick-order.ts `drive`) is driven here too, as it sends to
  * the same capture routes: opened on the stand-in screen (never the real one), words typed, Send
@@ -127,15 +126,7 @@ if (argv.includes("--shots")) {
     ["嗯，明", "嗯，明天早上八", "嗯，明天早上八点开", "嗯，明天早上八点开个会", "嗯，明天早上八点开个会。"],
     ["不对，是", "不对，是九点", "不对，是九点，然后呢？", "不对，是九点。然后呢？呃，那个", "不对，是九点。然后呢？呃，那个叫上", "不对，是九点。然后呢？呃，那个叫上小王。"],
   ];
-  const commands = [
-    ["第一点", "第一点，用 cloud code 改标题", "第一点，用 cloud code 改标题，拼写是 C L A U D E", "第一点，用 cloud code 改标题，拼写是 C L A U D E。"],
-    ["换行", "换行。"],
-    ["第二点", "第二点，叫上小王", "第二点，叫上小王。"],
-    ["在小王后面加上小李", "在小王后面加上小李。"],
-    ["顺便把上个月的周报也整理好发给大家看一下", "顺便把上个月的周报也整理好发给大家看一下。"],
-    ["把最后这一句", "把最后这一句删掉", "把最后这一句删掉。"],
-  ];
-  ok = await run("said and corrected, word by word", { flow: "field", lang: "zh", voice: { language: "zh" }, results: argv.includes("--commands") ? commands : results, hold: 12_500, film });
+  ok = await run("said and corrected, word by word", { flow: "field", lang: "zh", voice: { language: "zh" }, results, hold: 12_500, film });
 } else {
   ok = (await run("hold, talk, let go (live)", { flow: "field" })) && ok;
   ok = (await run("a correction said on the way", { flow: "field", voice: { language: "zh" }, heard: ["明天下午3点开个会，不对，是4点。"] })) && ok;
