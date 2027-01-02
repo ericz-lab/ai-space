@@ -287,7 +287,8 @@ struct PhoneWidgetView: View {
                     .foregroundStyle(check.done ? Theme.accent : Theme.text.opacity(0.55)).widgetAccentable()
                     // Room for a finger around it.
                     .padding(6).contentShape(Rectangle())
-                    .accessibilityLabel(Text(verbatim: check.label.text())).accessibilityValue(check.done ? Text("Done") : Text(verbatim: ""))
+                    // The same word stands on every check of a list ("Bought"), and sounds like one that is ticked.
+                    .accessibilityLabel(Text(verbatim: block.label.text())).accessibilityValue(check.done ? Text("Done") : Text("Not done"))
             ))
             .padding(-6)
         } else if block.type == .status {
@@ -303,7 +304,8 @@ struct PhoneWidgetView: View {
                 Text(verbatim: action.label.text()).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(1)
                     .padding(.horizontal, 10).frame(minHeight: 24).background(Capsule().fill(Theme.accent.opacity(0.14))).contentShape(Capsule())
             )
-            if PhoneWidgetRules.sendable(action, of: widget) != nil { control(action, label) } else { label }
+            Group { if PhoneWidgetRules.sendable(action, of: widget) != nil { control(action, label) } else { label } }
+                .accessibilityLabel(Text(verbatim: "\(action.label.text()), \(block.label.text())"))
         }
     }
 
