@@ -183,10 +183,10 @@ function items(raw: unknown): WidgetItem[] {
     const path = `items[${i}]`;
     if (!isFields(r)) return refuse(`${path} must be { text, url?, time? }`);
     for (const key of Object.keys(r)) if (!["text", "url", "time"].includes(key)) refuse(`${path}.${key} is not a field of an item, which has text, url, time`);
-    link(r, path);
+    // An empty url or time is how an app's item says it has none, and how this one is read back.
+    if (r.url !== "") link(r, path);
     const text = typeof r.text === "string" ? r.text.trim() : "";
     if (!text || text.length > MAX_ITEM_TEXT) refuse(`${path}.text must be text of 1 to ${MAX_ITEM_TEXT} characters`);
-    // An empty url or time is how an app's item says it has none.
     if (r.time && !isInstant(r.time)) refuse(wanted(path, "time"));
     return { text, url: typeof r.url === "string" ? r.url : "", time: typeof r.time === "string" ? r.time : "" };
   });

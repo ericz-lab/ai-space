@@ -30,6 +30,12 @@ describe("a made widget's content", () => {
     expect(readPayload(JSON.stringify(kept))).toEqual(kept);
   });
 
+  test("items are taken as they are read back, with the url and the time they do not have", () => {
+    const kept = checkPayload({ items: [{ text: "Milk" }, { text: "Bread", url: "https://example.com/b", time: "2026-12-08T00:00:00Z" }] });
+    expect(kept.items![0]).toEqual({ text: "Milk", url: "", time: "" });
+    expect(checkPayload(readPayload(JSON.stringify(kept)))).toEqual(kept);
+  });
+
   test("a name every object has, and a nesting without end, are refused as any other mistake", () => {
     for (const type of ["constructor", "toString", "__proto__"]) expect(why({ blocks: [{ type, label: "x", value: 1 }] })).toContain("blocks[0].type must be one of metric");
     expect(why({ blocks: [{ type: "metric", label: "x", value: 1, action: { id: "a", kind: "check", label: "x", constructor: 1 } }] })).toBe("blocks[0].action.constructor is not a field here");
