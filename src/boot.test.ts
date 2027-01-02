@@ -182,6 +182,28 @@ describe("boot, built-in sign-in", () => {
   });
 });
 
+test("a made widget is the person's: a hub reads it in the snapshot and can neither make, change nor tick one", async () => {
+  const hub = "hub-token-of-the-test";
+  const b = await boot({ SPACE_HUB_TOKEN: hub });
+  const call = (method: string, path: string, body?: unknown, token?: string) =>
+    fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const payload = { blocks: [{ type: "status", label: "Milk", value: "today", action: { id: "milk", kind: "check", label: "Bought" } }] };
+  const made = await call("POST", "/api/made-widgets", { title: "Shopping", payload });
+  expect(made.status).toBe(201);
+  const { widget } = (await made.json()) as { widget: { id: string } };
+  const one = `/api/made-widgets/${widget.id}`, tick = `/api/widgets/space/made-${widget.id}/action`;
+
+  const snapshot = await call("GET", "/api/peer/snapshot", undefined, hub);
+  expect(snapshot.status).toBe(200);
+  expect(await snapshot.text()).toContain(`space/made-${widget.id}`);
+  for (const token of [hub, "no-such-token"]) {
+    const answers = [await call("POST", "/api/made-widgets", { title: "x", payload }, token), await call("PATCH", one, { title: "x" }, token), await call("DELETE", one, undefined, token), await call("POST", tick, { action: "milk" }, token)];
+    expect(answers.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+  }
+  expect((await call("POST", tick, { action: "milk" })).status).toBe(200);
+  expect(await (await call("GET", one)).json()).toMatchObject({ widget: { title: "Shopping", payload: { blocks: [{ action: { id: "milk", done: true } }] } } });
+});
+
 describe("a new Space, with the Director and the Engineer out of the sidebar", () => {
   /** The live stand-in as the Space's Claude Code; each process leaves its agent and its run token in `turns`. */
   const standIn = async (home: string) => {
@@ -237,5 +259,36 @@ process.exit(await p.exited);
 
     // Using them pins nothing: the sidebar is the person's.
     expect(await rail()).toEqual(first);
+  });
+
+  test("the first turn of a scheduled order updates the widget its text names, and a turn of another order does not", async () => {
+    const b = await boot({ FAKE_LIVE_SESSION: "unique" }, standIn);
+    const call = async <T>(method: string, path: string, body: unknown, token?: string) => {
+      const r = await fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+      return { status: r.status, body: (await r.json()) as T };
+    };
+    const payload = (value: number) => ({ blocks: [{ type: "metric", label: "Pages", value }] });
+    const made = await call<{ widget: { id: string } }>("POST", "/api/made-widgets", { title: "Reading", payload: payload(1) });
+    const widget = `/api/made-widgets/${made.body.widget.id}`;
+    /** The token of the one turn that runs `start`'s order; the stand-in's `wait` keeps it running. */
+    const tokenOf = async (start: () => Promise<unknown>) => {
+      const turns = async () => ((await Bun.file(join(b.home, "turns")).exists()) ? (await Bun.file(join(b.home, "turns")).text()).trim().split("\n") : []);
+      const before = (await turns()).length;
+      await start();
+      for (const end = Date.now() + 30_000; Date.now() < end; await Bun.sleep(50)) {
+        const line = (await turns())[before];
+        if (line) return line.split(" ")[1]!;
+      }
+      throw new Error(`no turn started\n${b.output()}`);
+    };
+    const schedule = async (text: string) => {
+      const r = await call<{ schedule: { id: number } }>("POST", "/api/orders/schedules", { title: "Daily", text, schedule: { kind: "every", everyMs: 3_600_000 } });
+      return () => call("POST", `/api/orders/schedules/${r.body.schedule.id}/run`, {});
+    };
+    const other = await tokenOf(await schedule("wait"));
+    expect((await call("PATCH", widget, { payload: payload(2) }, other)).status).toBe(403);
+    const named = await tokenOf(await schedule(`Keep made-${made.body.widget.id} current.\nwait`));
+    expect((await call("PATCH", widget, { payload: payload(3) }, named)).status).toBe(200);
+    expect((await call("DELETE", widget, {}, named)).status).toBe(403);
   });
 });

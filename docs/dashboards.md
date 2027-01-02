@@ -109,7 +109,7 @@ An agent makes a widget from data, without an app behind it: the payload an app'
 
 **Keeping one current.** A widget shows what was last written; the page has a change at once, a phone within about half an hour, when it next reads. For one that should stay current the person gets a scheduled order ([orders.md](orders.md#scheduled-orders)) whose text says where the data comes from and runs `space widget update made-<id>`. Another agent than the widget's maker carries out that order (the Director, or the team member it hands the work to), so an agent of the Space (`space/…`) may also update a widget that a scheduled order of its topic names by `made-<id>`. The person wrote or approved that text. It may not delete the widget, and an app's agent never changes another agent's.
 
-**On a hub.** A peer's made widgets are among its other widgets, as `<peer>/space/made-<id>`. Like every peer widget's their actions are left out, so the ticks are only on the machine that has them. Their links to a conversation or an app lead to the peer's, and a link to another page of that Space is left out.
+**On a hub.** A hub can neither make, change nor tick a peer's made widgets, also not with its token. A peer's made widgets are among its other widgets, as `<peer>/space/made-<id>`. Like every peer widget's their actions are left out, so the ticks are only on the machine that has them. Their links to a conversation or an app lead to the peer's, and a link to another page of that Space is left out.
 
 ## A card in a conversation
 

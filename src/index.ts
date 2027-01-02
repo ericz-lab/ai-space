@@ -887,7 +887,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     layout,
     widgets,
     ownWidgets: async (req) => (work && (await callerApp(req)) === null ? [work.widget(), ...madeWidgets.views()] : []),
-    madeWidgets: { act: async (req, id, action) => ((await callerApp(req)) === null ? madeWidgets.act(id, action) : { ok: false, status: 403, error: "only the person ticks a check" }), refresh: (id) => madeWidgets.refresh(id) },
+    madeWidgets: { act: async (req, id, action) => ((await widgetOwner(req)) === undefined ? madeWidgets.act(id, action) : { ok: false, status: 403, error: "only the person ticks a check" }), refresh: (id) => madeWidgets.refresh(id) },
     // The Space's mood for the desk pets (docs/app-spec.md#space-mood); `feedback` is made below and read on a request.
     mood: new SpaceMood({
       running: () => agentRuns.running(),
@@ -967,6 +967,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
   };
+  /** A hub acts as the owner on most `self` routes; the made widgets are not its to make, change or tick (docs/dashboards.md#made-widgets). */
+  const widgetOwner = async (req: Request): Promise<Response | undefined> => {
+    const refusal = "made widgets are the owner's or a turn's";
+    return tokenEquals(bearer(req), config.hubToken) ? Response.json({ ok: false, error: refusal }, { status: 403 }) : selfOwner(refusal)(req);
+  };
   // Dashboards and the components agents make for them (docs/dashboards.md), and how the shell around them looks (docs/interface.md).
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
@@ -991,7 +996,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     conversationOf,
     scheduled: (by) => {
-      const { topicId } = delegations.bindingOf(by);
+      // The run first: a new topic's first turn has no session in the topic's row yet.
+      const topicId = ordersStore.topicOfRun(by.runId)?.id ?? delegations.bindingOf(by).topicId;
       return topicId === null ? [] : ordersStore.scheduledTexts(topicId);
     },
   });
@@ -1754,7 +1760,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Dashboards and components: the owner, or an agent's turn with its run token (docs/dashboards.md#who-may-call).
       ["self", createDashboardRoutes({ service: dashboards, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("dashboards are the owner's or a turn's") })],
       ["self", createComponentRoutes({ service: components, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("components are the owner's or a turn's") })],
-      ["self", createMadeWidgetRoutes({ service: madeWidgets, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("made widgets are the owner's or a turn's") })],
+      ["self", createMadeWidgetRoutes({ service: madeWidgets, runCaller: (t) => runTokens.callerOf(t), owner: widgetOwner })],
       ["self", createInterfaceRoutes({ service: shellInterface, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("the interface is the owner's or a turn's") })],
       ["self", createWorktreePrRoutes({
         prs: worktreePrs,
