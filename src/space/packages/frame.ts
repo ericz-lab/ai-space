@@ -7,8 +7,17 @@ import { LOOPBACK_IP, hostName } from "../auth/hosts.ts";
 import { FRAME_PATH, type FrameState, frameMessage } from "./frame-protocol.ts";
 import { sha256 } from "./pack.ts";
 
-/** Every framed session's cookie starts with this; `__Host-` keeps another host of the domain from setting one. */
-export const FRAME_COOKIE = "__Host-space-package-frame-";
+/** A framed session's cookie starts with this; `__Host-` keeps another host of the domain from setting one. */
+const FRAME_COOKIE = "__Host-space-package-frame-";
+/**
+ * And with this on this machine's own names, which are plain http. A phone's WebView (133, measured) takes a `Secure` and
+ * `Partitioned` cookie from `*.localhost` but refuses the prefix there, and no app could be shown in the shell.
+ */
+const LOCAL_FRAME_COOKIE = "__space-package-frame-";
+/** `host`: the app's, as a Host header has it. */
+const prefixAt = (host: string) => (onThisMachine(hostName(host)) ? LOCAL_FRAME_COOKIE : FRAME_COOKIE);
+/** Whether a cookie of this name is a framed session's, on any origin. */
+export const isFrameCookie = (name: string) => name.startsWith(FRAME_COOKIE) || name.startsWith(LOCAL_FRAME_COOKIE);
 
 /**
  * An origin that may embed an application: https, or http on this machine, written as a browser writes it. Checked
@@ -47,18 +56,20 @@ export const fromOwnPage = (req: Request, origin: string) => {
 };
 
 /**
- * The cookie of a framed session, one per embedder, so two panels of one domain do not end each other's. It names the
+ * The cookie of a framed session on the app's `host`, one per embedder, so two panels of one domain do not end each other's. It names the
  * embedder, which the page that says the session ended needs when the gateway has forgotten everything else.
  * `sameSite`: the browser found the panel and the app on one site. Else only `None` reaches the frame, and `Partitioned`
  * keeps it under that panel's site.
  */
-export function frameCookie(token: string, embedder: string, sameSite: boolean): string {
-  return `${FRAME_COOKIE}${sha256(new TextEncoder().encode(embedder)).slice(0, 12)}=${token}.${Buffer.from(embedder).toString("base64url")}; HttpOnly; Secure; Path=/; ${sameSite ? "SameSite=Strict" : "SameSite=None; Partitioned"}`;
+export function frameCookie(token: string, host: string, embedder: string, sameSite: boolean): string {
+  return `${prefixAt(host)}${sha256(new TextEncoder().encode(embedder)).slice(0, 12)}=${token}.${Buffer.from(embedder).toString("base64url")}; HttpOnly; Secure; Path=/; ${sameSite ? "SameSite=Strict" : "SameSite=None; Partitioned"}`;
 }
 /** The framed sessions a request names, live or not. */
 export function frameCookies(req: Request): { token: string; embedder: string }[] {
-  return (req.headers.get("cookie") ?? "").split(";").flatMap((part) => {
-    const [, token, named] = /^__Host-space-package-frame-[0-9a-f]{12}=([\w-]+)\.([\w-]+)$/.exec(part.trim()) ?? [];
+  const prefix = prefixAt(req.headers.get("host") ?? "");
+  return (req.headers.get("cookie") ?? "").split(";").flatMap((raw) => {
+    const part = raw.trim();
+    const [, token, named] = (part.startsWith(prefix) && /^[0-9a-f]{12}=([\w-]+)\.([\w-]+)$/.exec(part.slice(prefix.length))) || [];
     const embedder = named && frameOrigin(Buffer.from(named, "base64url").toString());
     return token && embedder ? [{ token, embedder }] : [];
   });
