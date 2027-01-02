@@ -409,6 +409,28 @@ struct PhoneWidgetReaderTests {
         }
     }
 
+    @Test func whatTheHomeScreenNeverDrawsIsNotKept() async throws {
+        let desk = Desk()
+        let block = { (label: String) in #"{"type":"metric","label":"\#(label)","value":1,"url":"https://a.example/\#(label)","copy":"long text"}"# }
+        let sent = #"{"id":"a/w","app":"a","name":"w","title":"T","kind":"items","ok":true,"blocks":[\#(block("other"))],"actions":[{"id":"add","kind":"input","label":"Add"}],"views":[{"id":"!","label":"Bad","blocks":[]},{"id":"day","label":"Day","blocks":[\#(block("day"))]},{"id":"week","label":"Week","blocks":[\#(block("week"))]}]}"#
+        desk.answer = { list(sent) }
+        _ = await desk.state()
+        let kept = try #require(desk.store.content(space)?.widget("a/w")), whole = try widget(sent)
+        // The picture is the same.
+        var plain = PhoneWidgetRules.lines(whole)
+        if case .block(var b) = plain[0] { b.copy = nil; plain[0] = .block(b) }
+        #expect(PhoneWidgetRules.lines(kept) == plain && plain.count == 1)
+        #expect(kept.views == nil && kept.actions == nil)
+    }
+
+    @Test func anAnswerIsTakenApartWithoutReadingItWhole() {
+        func elements(_ s: String) -> [String]? { JSONPieces.elements(of: "widgets", in: Data(s.utf8))?.map { String(decoding: $0, as: UTF8.self) } }
+        #expect(elements(#" { "ok" : true, "n": -1.5e3, "x": {"widgets": [1]}, "widgets" : [ {"a":"]}\"\\"} , [1,[2]], "s,", 12 ,null ] , "z": 1}"#) == [#"{"a":"]}\"\\"}"#, "[1,[2]]", #""s,""#, "12 ", "null "])
+        #expect(elements(#"{"widgets":[]}"#) == [])
+        #expect(elements(#"{"widgets":[{"标题":"今天"}]}"#) == [#"{"标题":"今天"}"#])
+        for bad in ["", "<html>", "[]", "{}", #"{"ok":true}"#, #"{"widgets":{}}"#, #"{"widgets":[1,2"#, #"{"widgets":[{"a":"]}"#, #"{"widgets":[1,]}"#, #"{"widgets":"x\"#] { #expect(elements(bad) == nil) }
+    }
+
     @Test func aNewPlaceStartsWithTheWidgetTheAppWasAskedFor() throws {
         let desk = Desk()
         #expect(desk.store.wished(noon) == nil)

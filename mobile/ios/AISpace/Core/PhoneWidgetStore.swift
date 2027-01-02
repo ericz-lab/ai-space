@@ -12,14 +12,16 @@ struct PhoneWidgetStore {
         /// The person may have changed something since, or a touch was sent whose answer is not here: the next look
         /// asks the Space, however new this is.
         var isDue: Bool
-        var widgets: [CatalogWidget]
+        fileprivate var pieces: [Piece]
         /// When a widget whose app fails now last said what is kept of it.
         var kept: [String: Date] = [:]
         var notes: [String: PhoneWidgetNote] = [:]
         /// When a touch on a widget was last over.
         var touched: [String: Date] = [:]
 
-        func widget(_ id: String) -> CatalogWidget? { widgets.first { $0.id == id } }
+        /// Every one, to pick from. What is placed asks for its own alone: an extension has 30 MB for everything.
+        var widgets: [CatalogWidget] { pieces.compactMap(\.widget) }
+        func widget(_ id: String) -> CatalogWidget? { pieces.first { $0.id == id }?.widget }
         func readAt(_ id: String) -> Date { kept[id] ?? readAt }
         func isNew(_ now: Date) -> Bool { !isDue && abs(now.timeIntervalSince(readAt)) < PhoneWidgetRules.shared }
         /// What came of a touch is drawn before anything is asked: a Space that is slow would hold up the tick.
@@ -28,7 +30,36 @@ struct PhoneWidgetStore {
         }
     }
 
-    /// The file, with each widget as the Space sent it: what this version cannot read is kept for the next one.
+    /// One widget, as the Space sent it but for what the Home Screen never draws.
+    fileprivate struct Piece: Codable {
+        var id: String
+        /// Its app answered.
+        var ok: Bool
+        var json: Data
+
+        var widget: CatalogWidget? { try? JSONDecoder().decode(CatalogWidget.self, from: json) }
+
+        /// Nil for a page of its app, since the Home Screen draws lists, and for what this version cannot read.
+        init?(_ data: Data) {
+            guard let w = try? JSONDecoder().decode(CatalogWidget.self, from: data), !w.id.isEmpty, w.kind == "items",
+                  var raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            if let first = w.cardViews?.first, let view = (raw["views"] as? [Any])?.lazy.compactMap({ $0 as? [String: Any] }).first(where: { $0["id"] as? String == first.id }) {
+                raw["blocks"] = view["blocks"]
+            }
+            raw["views"] = nil
+            raw["actions"] = nil
+            if let blocks = raw["blocks"] as? [Any] {
+                raw["blocks"] = blocks.map { block -> Any in
+                    guard var b = block as? [String: Any] else { return block }
+                    b["copy"] = nil
+                    return b
+                }
+            }
+            guard let json = try? JSONSerialization.data(withJSONObject: raw) else { return nil }
+            (id, ok, self.json) = (w.id, w.ok != false, json)
+        }
+    }
+
     private struct File: Codable {
         var born = UUID()
         var readAt: Date
@@ -39,15 +70,15 @@ struct PhoneWidgetStore {
         var kept: [String: Date] = [:]
         var notes: [String: PhoneWidgetNote] = [:]
         var touched: [String: Date] = [:]
-        var widgets: Data
+        var widgets: [Piece]
     }
 
     let directory: URL
 
     func content(_ space: UUID) -> Content? {
-        guard let file = file(space), let list = try? JSONDecoder().decode(Lossy<CatalogWidget>.self, from: file.widgets) else { return nil }
+        guard let file = file(space) else { return nil }
         return Content(born: file.born, readAt: file.readAt, isDue: file.due != nil || !file.sent.isEmpty,
-                       widgets: list.elements.filter { !$0.id.isEmpty }, kept: file.kept, notes: file.notes, touched: file.touched)
+                       pieces: file.widgets, kept: file.kept, notes: file.notes, touched: file.touched)
     }
 
     /// Takes an answer of `GET /api/widgets`; false when it is none. `allowed` is asked with the file held, so that
@@ -56,29 +87,27 @@ struct PhoneWidgetStore {
     /// brought after it is newer.
     @discardableResult
     func save(_ body: Data, at now: Date, asked: Date? = nil, for space: UUID, after before: UUID? = nil, allowed: () -> Bool = { true }) throws -> Bool {
-        guard let all = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["widgets"] as? [[String: Any]] else { return false }
-        // The Home Screen draws lists; a widget that is a page of its app is none.
-        var widgets = all.filter { $0["kind"] as? String == "items" }
+        guard let all = JSONPieces.elements(of: "widgets", in: body) else { return false }
+        // One at a time: taken apart all together they are ten times as large.
+        var widgets = all.compactMap { piece in autoreleasepool { Piece(piece) } }
         try change(space) { old in
             guard allowed(), before == nil || old?.born == before else { return nil }
-            guard let old else { return File(readAt: now, widgets: try JSONSerialization.data(withJSONObject: widgets)) }
+            guard let old else { return File(readAt: now, widgets: widgets) }
             let asked = asked ?? now
             var file = old
             file.readAt = now
             file.kept = [:]
-            let last = Self.objects(old.widgets)
             for (i, w) in widgets.enumerated() {
-                guard let id = w["id"] as? String else { continue }
-                let isTouched = old.kept[id].map { $0 > asked } ?? false
-                guard isTouched || w["ok"] as? Bool == false, let before = last.first(where: { $0["id"] as? String == id }), before["ok"] as? Bool != false else { continue }
+                let isTouched = old.kept[w.id].map { $0 > asked } ?? false
+                guard isTouched || !w.ok, let before = old.widgets.first(where: { $0.id == w.id }), before.ok else { continue }
                 widgets[i] = before
-                file.kept[id] = old.kept[id] ?? old.readAt
+                file.kept[w.id] = old.kept[w.id] ?? old.readAt
             }
             if let due = old.due, due <= asked { file.due = nil }
             file.sent = old.sent.filter { $0.value > asked }
             file.notes = old.notes.filter { $0.value.ends > now }
             file.touched = old.touched.filter { abs(now.timeIntervalSince($0.value)) < PhoneWidgetRules.justTouched }
-            file.widgets = try JSONSerialization.data(withJSONObject: widgets)
+            file.widgets = widgets
             return file
         }
         return true
@@ -97,15 +126,14 @@ struct PhoneWidgetStore {
     /// and a word about it. Without a card the Space is asked what is true (`isDue`).
     func settle(_ id: String, with answer: Data? = nil, note: PhoneWidgetNote? = nil, at now: Date, in space: UUID, of born: UUID) throws {
         let card = answer.flatMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["widget"] as? [String: Any] }
+            .flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap(Piece.init)
         try change(space) { old in
             guard var file = old, file.born == born else { return nil }
             file.sent[id] = nil
             file.notes[id] = note
             file.touched[id] = now
-            var widgets = Self.objects(file.widgets)
-            if let card, card["id"] as? String == id, card["ok"] as? Bool != false, let i = widgets.firstIndex(where: { $0["id"] as? String == id }) {
-                widgets[i] = card
-                file.widgets = try JSONSerialization.data(withJSONObject: widgets)
+            if let card, card.ok, card.id == id, let i = file.widgets.firstIndex(where: { $0.id == id }) {
+                file.widgets[i] = card
                 // The others are as old as they were; this one counts from now.
                 file.kept[id] = now
             } else {
@@ -162,8 +190,75 @@ struct PhoneWidgetStore {
             try SharedFiles.write(JSONEncoder().encode(next), to: path(space))
         }
     }
+}
 
-    private static func objects(_ data: Data) -> [[String: Any]] {
-        (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+/// The parts of a JSON text without taking the whole of it apart.
+enum JSONPieces {
+    /// The elements of the array at `key` of the outermost object, each as it is written; nil when there is none, or
+    /// the text ends before it does. Whether an element is good JSON is for its reader to say.
+    static func elements(of key: String, in data: Data) -> [Data]? {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [Data]? in
+            let name = Array("\"\(key)\"".utf8)
+            var i = 0
+            func at(_ c: Character) -> Bool { i < bytes.count && bytes[i] == c.asciiValue }
+            func space() { while i < bytes.count, [0x20, 0x09, 0x0a, 0x0d].contains(bytes[i]) { i += 1 } }
+            /// Over one value, and what it is made of; false when the text ends in it.
+            func value() -> Bool {
+                var depth = 0
+                while i < bytes.count {
+                    switch bytes[i] {
+                    case UInt8(ascii: "\""):
+                        i += 1
+                        while i < bytes.count, bytes[i] != UInt8(ascii: "\"") { i += bytes[i] == UInt8(ascii: "\\") ? 2 : 1 }
+                        guard i < bytes.count else { return false }
+                    case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1
+                    case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                        // The end of what holds a number or a word.
+                        if depth == 0 { return true }
+                        depth -= 1
+                    case UInt8(ascii: ",") where depth == 0, UInt8(ascii: ":") where depth == 0: return true
+                    default:
+                        i += 1
+                        continue
+                    }
+                    i += 1
+                    if depth == 0 { return true }
+                }
+                return false
+            }
+            space()
+            guard at("{") else { return nil }
+            i += 1
+            while true {
+                space()
+                let start = i
+                guard at("\""), value() else { return nil }
+                let isIt = bytes[start..<i].elementsEqual(name)
+                space()
+                guard at(":") else { return nil }
+                i += 1
+                space()
+                if isIt { break }
+                guard value() else { return nil }
+                space()
+                guard at(",") else { return nil }
+                i += 1
+            }
+            guard at("[") else { return nil }
+            i += 1
+            var out: [Data] = []
+            space()
+            if at("]") { return out }
+            while true {
+                space()
+                let start = i
+                guard value(), i > start else { return nil }
+                out.append(Data(bytes[start..<i]))
+                space()
+                if at("]") { return out }
+                guard at(",") else { return nil }
+                i += 1
+            }
+        }
     }
 }
