@@ -19,6 +19,7 @@ import dev.aispace.android.core.AgentGroups
 import dev.aispace.android.core.CatalogueCache
 import dev.aispace.android.core.CatalogueEntry
 import dev.aispace.android.core.CreatedApp
+import dev.aispace.android.core.LocalPages
 import dev.aispace.android.core.StoreRules
 import dev.aispace.android.live.AppAdmin
 import dev.aispace.android.live.CatalogChange
@@ -497,7 +498,7 @@ class AppModel(private val context: Context) {
         selectedID = store.defaultConnection?.id
         // The web profiles of Spaces removed in an earlier launch: WebView keeps a profile it has loaded
         // in this process, so their files go before any profile is loaded, once the first frame is up.
-        SpaceProfile.schedule(context) { store.connections.value.map { it.id } }
+        SpaceProfile.schedule(context) { store.connections.value.flatMap { listOf(it.id, LocalPages.profile(it.id)) } }
         screens.records.onEach { publishQuickActions() }.launchIn(scope)
     }
 
@@ -703,7 +704,7 @@ class AppModel(private val context: Context) {
     /** The Space's shells open on this phone, kept while the app runs as the chats are. */
     fun terminal(connection: Connection): TerminalStore =
         terminals.getOrPut(connection.id) {
-            TerminalStore(loader(connection).api, scope, AppPaths.terminals(connection.id)).also { it.openLink = { url -> openInBrowser(url) } }
+            TerminalStore(loader(connection).api, scope, AppPaths.terminals(connection.id)).also { it.openLink = { url -> leave(url, connection) } }
         }
 
     /**
@@ -748,7 +749,7 @@ class AppModel(private val context: Context) {
     fun panel(connection: Connection): WebSession {
         panels[connection.id]?.let { if (it.space == connection.url) return it }
         val s = WebSession(context, connection.url, null, profile(connection.id), remote = remote(connection)) { hosts(connection) }
-        s.openExternally = { openInBrowser(it) }
+        s.openExternally = { leave(it, connection) }
         // Signing in on the panel is what lets the native catalogue in: refresh it right away.
         s.onStateChange = { state ->
             if (state == SpaceState.Unpaired) unpaired(connection)
@@ -961,7 +962,7 @@ class AppModel(private val context: Context) {
             context, connection.url, ShellAddress.home(connection.url), profile(connection.id),
             isShell = true, background = if (prefs.contains(ground)) prefs.getInt(ground, 0) else null, remote = remote(connection),
         ) { hosts(connection) }
-        s.openExternally = { openInBrowser(it) }
+        s.openExternally = { leave(it, connection) }
         s.openTab = { openTab(it, connection) }
         s.addWidget = { addWidget(connection, it) }
         s.openLink = { url -> if (MicAccess.isSwitch(url)) openAppSettings(context) else DeepLink.parse(url)?.let { handle(it) } }
@@ -1103,6 +1104,8 @@ class AppModel(private val context: Context) {
             profile.empty(gone.url)
             delay(1000)
             SpaceProfile.delete(context, id)
+            profiles.remove(LocalPages.profile(id))
+            SpaceProfile.delete(context, LocalPages.profile(id))
         }
         publishQuickActions()
     }
@@ -1137,6 +1140,7 @@ class AppModel(private val context: Context) {
             // The built-in sign-in's session ends on the Space too, while its cookie is still here.
             loader?.api?.let { AccountStore.logOut(it) }
             profile.clear()
+            profiles[LocalPages.profile(connection.id)]?.clear() ?: SpaceProfile.delete(context, LocalPages.profile(connection.id))
             // Again, for a refresh that started while the cookies were still there.
             loader?.forget()
             settings[connection.id]?.forget()
@@ -1378,16 +1382,29 @@ class AppModel(private val context: Context) {
         if (shellSupport(connection) == ShellSupport.Yes) {
             ShellAddress.fragment(url, connection.url)?.let { return showShell(connection, it) }
         }
-        if (!hosts(connection).contains(url)) {
-            openInBrowser(url)
-            return
-        }
+        if (!hosts(connection).contains(url)) return leave(url, connection)
         appTabs.firstOrNull { it.connection == connection.id && it.key == key && it.session.home == url }?.let {
             showTab(it.id)
             return
         }
-        val session = WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) }
-        session.openExternally = { openInBrowser(it) }
+        addTab(title, key, connection, WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) })
+    }
+
+    /**
+     * An address that is none of the Space's. Of a Space on this phone, what runs beside it opens here, in a tab
+     * that knows nothing of the Space's sign-in; any other address is the browser's. So is a page beside it where
+     * WebView has one profile for everything, which would hand it that sign-in.
+     */
+    private fun leave(url: URI, connection: Connection) {
+        LocalPages.own(url, connection.url)?.takeIf { hosts(connection).contains(it) }?.let { return open(it, "", null, connection) }
+        if (!LocalPages.isBeside(url, connection.url) || !SpaceProfile.supported) return openInBrowser(url)
+        appTabs.firstOrNull { it.connection == connection.id && it.session.isBeside && it.session.home == url }?.let { return showTab(it.id) }
+        val hosts = SpaceHosts(url)
+        addTab("", null, connection, WebSession(context, connection.url, url, profile(LocalPages.profile(connection.id)), isBeside = true) { hosts })
+    }
+
+    private fun addTab(title: String, key: String?, connection: Connection, session: WebSession) {
+        session.openExternally = { leave(it, connection) }
         session.toShell = { place -> (shellSupport(connection) == ShellSupport.Yes).also { if (it) showShell(connection, place) } }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { state ->
